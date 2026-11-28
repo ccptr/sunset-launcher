@@ -16,6 +16,7 @@ Minecraft version, major modpack version, and so on.
 | Version channels | Releases and snapshots | Releases and snapshots | — |
 | Platforms | Every platform Minecraft: Java Edition officially supports | Same | Android, maybe |
 | Imports | — | — | Prism Launcher instances |
+| Game runtimes | Java Edition | Java Edition | Rust rewrites of Minecraft (planned; designed for from the start, see ARCHITECTURE.md) |
 
 ### Platforms
 
@@ -172,7 +173,17 @@ Two problems need real design:
 
 Supported from v0.1, alongside Modrinth.
 
-- **API key.** Undecided; see [Open decisions](#open-decisions).
+- **API key.** Optional at build time, overridable by the user:
+  - The build reads a key from an environment variable
+    (`SUNSET_CURSEFORGE_API_KEY`, via `option_env!`) and embeds it. Official
+    release builds get it from a CI secret, so it never sits in the repository.
+    Builds without it still compile and work.
+  - A user setting overrides the embedded key, or supplies one when the build
+    has none.
+  - With no key from either, CurseForge features are disabled, and the UI says
+    why and points at the setting. Modrinth works regardless.
+  - An embedded key can be pulled out of the binary; every launcher that ships
+    one accepts that. If it's revoked, users can still enter their own.
 - **Blocked downloads.** Mod authors can disallow third-party distribution.
   For those files the API returns no download URL. The launcher then lists the
   files the user has to download in a browser, watches the downloads folder,
@@ -231,25 +242,24 @@ GPL-2.0-or-later. The full text is in `COPYING`. Crates declare
 `license = "GPL-2.0-or-later"` (through `[workspace.package]`), and source
 files start with `// SPDX-License-Identifier: GPL-2.0-or-later`.
 
-## To verify
+## Minecraft in 2026
 
-- **Version naming.** Mojang may have moved to year-based numbers (26.1 and so
-  on) and stopped obfuscating the game. If so, the version-range parser can't
-  assume `1.x.y`, and the loader landscape may have shifted. Confirm the
-  current state before designing that part.
+Checked on 2026-11-28:
 
-## Open decisions
+- **Version naming.** From 26.1, releases are numbered by year and drop
+  (`26.1`, `26.1.2`) and snapshots are named `26.1-snapshot-N`, replacing
+  `1.21.x` and `25w41a`. The launcher orders versions by Mojang's manifest,
+  not by parsing names (ARCHITECTURE.md, Versions).
+- **No obfuscation.** 26.1 is the first unobfuscated release. Fabric no longer
+  needs Intermediary mappings for it, and it requires Java 25.
+- **A clean break for mods.** No mod built for 1.21.11 or older works on 26.1.
+  That's exactly the situation this launcher is for: a "track latest"
+  instance would have moved to 26.1 vanilla straight away and picked mods
+  back up as they were ported.
 
-1. **Language and structure.** The GUI is `ossteam-ui` (decided), so the
-   launcher is Rust. Suggestion: a workspace with a synchronous core library,
-   a CLI built on it first, then the GUI.
-2. **CurseForge API key.** PolyMC has no key of its own: it downloads
-   CurseForge's own launcher key from `cf.polymc.org`, and its prompt tells the
-   user this breaks CurseForge's Terms of Service. The alternative is to apply
-   for our own key through CurseForge's developer console, as Prism Launcher
-   did. Either way, a setting lets the user supply their own key.
+## Structure
 
-## Next step
-
-Once the open decisions are answered: write up the architecture — data model,
-instance file format and update state machine.
+A Rust workspace split into crates where there's a real boundary: a
+synchronous core, a CLI built on it first, then the GUI. The crate list, data
+model, instance file format and update state machine are in
+[ARCHITECTURE.md](ARCHITECTURE.md).
