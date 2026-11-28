@@ -46,7 +46,7 @@ a dependency that only some of the tree needs.
 | `sunset-launch` | The `Runtime` trait; the Java runtime: JRE install, classpath, arguments, spawning, logs | types, net, mojang, loader |
 | `sunset-core` | Ties it together: jobs, the update state machine, events | all of the above |
 | `sunset-cli` | `sunset` binary: commands over `sunset-core` | core |
-| `sunset-gui` | `sunset-gui` binary on `ossteam-ui` | core, `ossteam-ui` |
+| `sunset-gui` | `sunset-gui` binary on `ossteam-ui` (v0.2) | core, `ossteam-ui` |
 
 `sunset-resolve` depends only on `sunset-types` on purpose: it sees the world
 through a `Catalog` trait (below) and never touches the network, files or the

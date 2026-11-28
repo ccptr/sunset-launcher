@@ -11,6 +11,7 @@ Minecraft version, major modpack version, and so on.
 
 | | v0.1 | 1.0 | After 1.0 |
 |---|---|---|---|
+| Front ends | CLI only; the GUI follows in v0.2 | CLI and GUI | — |
 | Loaders | Fabric | Fabric and NeoForge at minimum | More (Quilt, Forge) as wanted |
 | Content sources | Modrinth and CurseForge | Modrinth and CurseForge | — |
 | Version channels | Releases and snapshots | Releases and snapshots | — |
@@ -48,8 +49,9 @@ version, the launcher:
    Modrinth. Mods without one are **suspended**: left out of the launch set,
    but still remembered, not deleted.
 4. **Cascades through dependencies.** If Sodium is suspended, Iris and anything
-   else that depends on it get suspended too. Fabric API is a special case
-   because nearly everything depends on it.
+   else that depends on it get suspended too. Fabric API is treated like any
+   other mod; because nearly everything depends on it, suspending it suspends
+   most of the instance.
 5. **Restores mods automatically.** On each launch or background check, it
    re-checks suspended mods and brings them back once compatible versions
    exist.
@@ -197,7 +199,8 @@ Supported from v0.1, alongside Modrinth.
 
 ## GUI: `ossteam-ui`
 
-The GUI is built on `ossteam-ui`, our own toolkit from the OSSteam workspace
+The GUI arrives in v0.2; v0.1 ships the CLI only. It is built on
+`ossteam-ui`, our own toolkit from the OSSteam workspace
 (`~/p/OSSteam/crates/ossteam-ui`, see its ADR 0004). What that means here:
 
 - **Stack.** winit for windows and input. Two renderers: Vulkan through `ash`
