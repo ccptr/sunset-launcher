@@ -7,6 +7,30 @@ worlds in instances that only carry non-world-altering mods (Sodium, Iris,
 other optimization and QoL mods). Modpacks support auto-updates constrained by
 Minecraft version, major modpack version, and so on.
 
+## Scope and milestones
+
+| | v0.1 | 1.0 | After 1.0 |
+|---|---|---|---|
+| Loaders | Fabric | Fabric and NeoForge at minimum | More (Quilt, Forge) as wanted |
+| Content sources | Modrinth and CurseForge | Modrinth and CurseForge | — |
+| Version channels | Releases and snapshots | Releases and snapshots | — |
+| Platforms | Every platform Minecraft: Java Edition officially supports | Same | Android, maybe |
+| Imports | — | — | Prism Launcher instances |
+
+### Platforms
+
+Minecraft: Java Edition officially supports Windows, macOS and Linux. The
+launcher targets each of those on every CPU architecture Mojang ships natives
+for: x86-64 everywhere and arm64 (Apple Silicon, Windows on ARM, Linux arm64).
+Older versions lack arm64 natives (LWJGL 2 on Apple Silicon, for example), so
+the launcher needs replacement natives for them, as Prism Launcher does.
+
+Android isn't an official Java Edition platform. Supporting it means what
+PojavLauncher and its forks do: a JRE built for Android, a patched LWJGL, and
+OpenGL translated onto the device's GLES or Vulkan driver. It also needs
+`ossteam-ui` to run on Android, which it doesn't yet. That puts Android after
+1.0 at the earliest.
+
 ## Core idea: "track latest, drop what doesn't fit"
 
 Each instance gets a **version policy**. For the primary use case it's
@@ -29,11 +53,25 @@ version, the launcher:
    re-checks suspended mods and brings them back once compatible versions
    exist.
 
+### Snapshots
+
+`track: latest-snapshot` follows whichever is newest across snapshots,
+pre-releases, release candidates and releases, so a release that follows the
+last snapshot is picked up too. April Fools versions are excluded unless the
+user asks for them. Two things make snapshots riskier than releases, and the
+launcher should say so when the channel is chosen:
+
+- Snapshots change world formats more often, and a world opened in one can't
+  go back. Backing up before each bump matters even more here.
+- Few mods support snapshots. Fabric Loader usually does, Fabric API often
+  does, and most other mods don't. A snapshot-tracking instance spends more of
+  its time vanilla or with mods suspended.
+
 ### Safety boundary: droppable vs. required mods
 
 Dropping Sodium is harmless. Dropping a mod that adds blocks, items or world
 generation deletes or corrupts content in the world. So every mod needs a
-**droppable** flag:
+**droppable** flag, guessed automatically and overridable by the user:
 
 - **Automatic guess:** Modrinth metadata includes `client_side` and
   `server_side`. A mod marked client-required and server-unsupported (Sodium,
@@ -49,6 +87,47 @@ generation deletes or corrupts content in the world. So every mod needs a
 Try to launch a mod on a version it doesn't declare support for (using
 Fabric's dependency overrides) and fall back automatically if the game
 crashes. Many mods work fine across minor version bumps. Out of scope for v1.
+
+## Instance contents: groups
+
+An instance's mods are held in **groups**, and a modpack is its own group,
+bundled and separate from mods the user adds. An instance has at most one
+pack.
+
+- **Pack group.** Everything the pack installed. It updates as a unit under the
+  pack's update policy (below) and is removed as a unit. The user can disable
+  individual mods in it; that choice is kept as an overlay that survives pack
+  updates, but the user can't change the versions of the pack's mods.
+- **User group.** Mods the user added. Each follows the instance's version
+  policy on its own, as in the core idea above.
+
+How groups interact:
+
+- **Dependencies resolve across groups.** A user mod can depend on Fabric API
+  from the pack group. If the pack drops it, the user mod is suspended and the
+  user is told why.
+- **Duplicates.** If the user adds a mod the pack already has, the pack's copy
+  wins and the user's entry is marked as shadowed, so it comes back if a pack
+  update removes the mod.
+- **The instance decides the Minecraft version.** An instance with a pack
+  defaults to `follow-pack`: the Minecraft version is whatever the pack's
+  update policy selects. It can instead be set to `latest-release`,
+  `latest-snapshot` or `exact`, like any instance; the pack's policy then only
+  chooses among pack versions for that Minecraft version.
+- **Suspending a pack that falls behind.** A pack group is droppable when every
+  mod in it is, overridable like a single mod. When the instance tracks latest
+  and the pack has no version for the new Minecraft, a droppable pack is
+  suspended whole and the user group carries on without it. Once the pack
+  publishes a compatible version, it is restored at the newest version its
+  policy allows. A non-droppable pack blocks the bump.
+
+On disk, groups live in the launcher's own store, not in the instance's `mods`
+folder. Files are stored once, keyed by hash, and shared between instances. At
+launch the launcher assembles the `mods` folder from the active, non-suspended
+mods of every group, using hard links where the file system allows and copies
+otherwise (symlinks need extra privileges on Windows). Suspending, restoring
+and shadowing then never move files the user can see as "theirs", and a pack
+update can't touch the user group.
 
 ## Modpack auto-updates
 
@@ -72,7 +151,8 @@ Two problems need real design:
   hash for every file the pack installed. On update:
   - Files the user never touched get replaced.
   - Config files the user edited are kept, or the user is asked.
-  - Mods the user added are kept.
+  - Mods the user added are in their own group, so a pack update never
+    touches them. The user's disabled-mod overlay on the pack group is kept.
   - If the update changes the Minecraft version, the worlds get backed up
     first, same as above.
 
@@ -86,7 +166,23 @@ Two problems need real design:
 | Fabric / Quilt install | Easy | The meta API returns a ready-made profile JSON |
 | NeoForge / Forge install | Hard | Requires running the installer's processors |
 | Modrinth (search, versions, hash lookup, dependencies) | Easy | Open API, no key needed |
-| CurseForge | Annoying | Needs an API key, and some mods block third-party downloads |
+| CurseForge | Annoying | Needs an API key (see [CurseForge](#curseforge)), and some mods block third-party downloads |
+
+## CurseForge
+
+Supported from v0.1, alongside Modrinth.
+
+- **API key.** Undecided; see [Open decisions](#open-decisions).
+- **Blocked downloads.** Mod authors can disallow third-party distribution.
+  For those files the API returns no download URL. The launcher then lists the
+  files the user has to download in a browser, watches the downloads folder,
+  and picks each file up by hash, as Prism Launcher does.
+- **Identifying files.** CurseForge identifies installed files by a Murmur2
+  fingerprint (with whitespace stripped), not by SHA-1 or SHA-512 as Modrinth
+  does. The launcher computes both.
+- **Packs.** CurseForge modpacks use a zip with `manifest.json` and an
+  `overrides` folder, not `.mrpack`. Both formats feed the same pack-update
+  logic.
 
 ## GUI: `ossteam-ui`
 
@@ -147,15 +243,11 @@ files start with `// SPDX-License-Identifier: GPL-2.0-or-later`.
 1. **Language and structure.** The GUI is `ossteam-ui` (decided), so the
    launcher is Rust. Suggestion: a workspace with a synchronous core library,
    a CLI built on it first, then the GUI.
-2. **Loaders for v1.** Suggestion: Fabric only, since Sodium, Iris and Lithium
-   are Fabric-first; add Quilt and NeoForge later.
-3. **Content sources.** Modrinth only at first, or CurseForge from day one?
-4. **Snapshots.** Should "track latest" support snapshots too, or only
-   releases?
-5. **Droppable classification.** Automatic guess with manual override, or treat
-   mods as required unless explicitly marked droppable (stricter and safer)?
-6. **Platforms.** Linux, Windows and macOS?
-7. **Importing.** Import instances from Prism or the official launcher?
+2. **CurseForge API key.** PolyMC has no key of its own: it downloads
+   CurseForge's own launcher key from `cf.polymc.org`, and its prompt tells the
+   user this breaks CurseForge's Terms of Service. The alternative is to apply
+   for our own key through CurseForge's developer console, as Prism Launcher
+   did. Either way, a setting lets the user supply their own key.
 
 ## Next step
 
