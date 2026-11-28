@@ -126,7 +126,14 @@ The GUI is built on `ossteam-ui`, our own toolkit from the OSSteam workspace
   checked in as compiled `.spv`, so building doesn't need `slangc`.
 - **License.** `ossteam-ui` and `ossteam-dbus` are LGPL-2.1-or-later, so they
   allow the launcher to use any license; the rest of OSSteam is
-  GPL-2.0-or-later and isn't used.
+  GPL-2.0-or-later and isn't used. The launcher itself is GPL-2.0-or-later
+  (see [License](#license)).
+
+## License
+
+GPL-2.0-or-later. The full text is in `COPYING`. Crates declare
+`license = "GPL-2.0-or-later"` (through `[workspace.package]`), and source
+files start with `// SPDX-License-Identifier: GPL-2.0-or-later`.
 
 ## To verify
 
@@ -139,7 +146,7 @@ The GUI is built on `ossteam-ui`, our own toolkit from the OSSteam workspace
 
 1. **Language and structure.** The GUI is `ossteam-ui` (decided), so the
    launcher is Rust. Suggestion: a workspace with a synchronous core library,
-   a CLI built on it first, then the GUI. Also pick the launcher's license.
+   a CLI built on it first, then the GUI.
 2. **Loaders for v1.** Suggestion: Fabric only, since Sodium, Iris and Lithium
    are Fabric-first; add Quilt and NeoForge later.
 3. **Content sources.** Modrinth only at first, or CurseForge from day one?
