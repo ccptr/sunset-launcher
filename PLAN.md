@@ -14,6 +14,8 @@ Minecraft version, major modpack version, and so on.
 | Front ends | CLI only; the GUI follows in v0.2 | CLI and GUI | — |
 | Loaders | Fabric | Fabric and NeoForge at minimum | More (Quilt, Forge) as wanted |
 | Content sources | Modrinth and CurseForge | Modrinth and CurseForge | — |
+| Content | Mods, resource packs, shader packs | Same | — |
+| Minecraft versions | 1.14 and newer | 1.14 and newer | Older |
 | Version channels | Releases and snapshots | Releases and snapshots | — |
 | Platforms | Every platform Minecraft: Java Edition officially supports | Same | Android, maybe |
 | Imports | — | — | Prism Launcher instances |
@@ -25,7 +27,10 @@ Minecraft: Java Edition officially supports Windows, macOS and Linux. The
 launcher targets each of those on every CPU architecture Mojang ships natives
 for: x86-64 everywhere and arm64 (Apple Silicon, Windows on ARM, Linux arm64).
 Older versions lack arm64 natives (LWJGL 2 on Apple Silicon, for example), so
-the launcher needs replacement natives for them, as Prism Launcher does.
+the launcher needs replacement natives for them, as Prism Launcher does. Those
+come after v0.1, so v0.1 on arm64 runs only versions Mojang ships arm64 natives
+for. v0.1 launches Minecraft 1.14 and newer, everything Fabric runs on, and
+refuses older versions with a clear message.
 
 Android isn't an official Java Edition platform. Supporting it means what
 PojavLauncher and its forks do: a JRE built for Android, a patched LWJGL, and
@@ -80,10 +85,15 @@ generation deletes or corrupts content in the world. So every mod needs a
   `server_side`. A mod marked client-required and server-unsupported (Sodium,
   Iris, Zoom, most HUD mods) is almost certainly safe to drop. A mod that runs
   on the server side is suspect.
+- **Dependencies inherit:** a mod present only as a dependency is droppable when
+  every mod depending on it is, whatever its own metadata says. Modrinth lists
+  Fabric API, Cloth Config and YACL as optional on both sides, so the guess
+  alone would block every bump on them.
 - **User override:** the user can mark any mod as droppable or required.
-- **Enforcement:** an instance set to "track latest" refuses to bump if any
-  non-droppable mod would be suspended. It blocks the update and explains why,
-  rather than breaking the world.
+- **Enforcement:** an instance set to "track latest" never bumps to a version
+  where a non-droppable mod would be suspended. It moves to the newest version
+  that isn't blocked, never below the current one, keeps updating mods there,
+  and explains what blocks the newer versions.
 
 ### Possible later feature: optimistic mode
 
@@ -109,9 +119,10 @@ How groups interact:
 - **Dependencies resolve across groups.** A user mod can depend on Fabric API
   from the pack group. If the pack drops it, the user mod is suspended and the
   user is told why.
-- **Duplicates.** If the user adds a mod the pack already has, the pack's copy
-  wins and the user's entry is marked as shadowed, so it comes back if a pack
-  update removes the mod.
+- **Duplicates.** Mods are matched by the mod id in their jar, so this works
+  across Modrinth and CurseForge. If the user adds a mod the pack already has,
+  the pack's copy wins and the user's entry is marked as shadowed, so it comes
+  back if a pack update removes the mod.
 - **The instance decides the Minecraft version.** An instance with a pack
   defaults to `follow-pack`: the Minecraft version is whatever the pack's
   update policy selects. It can instead be set to `latest-release`,
@@ -153,7 +164,8 @@ Two problems need real design:
 - **Updating without destroying the user's changes.** The launcher records a
   hash for every file the pack installed. On update:
   - Files the user never touched get replaced.
-  - Config files the user edited are kept, or the user is asked.
+  - Config files the user edited are kept. If the pack changed the file too,
+    its new version is saved beside it as `<name>.pack-new` and reported.
   - Mods the user added are in their own group, so a pack update never
     touches them. The user's disabled-mod overlay on the pack group is kept.
   - If the update changes the Minecraft version, the worlds get backed up
@@ -163,7 +175,7 @@ Two problems need real design:
 
 | Component | Difficulty | Notes |
 |---|---|---|
-| Microsoft auth (OAuth → Xbox Live → XSTS → Minecraft token) | Medium | **Biggest real-world blocker:** new Azure app IDs have to be approved by Mojang before they can call the Minecraft API. Apply early; development can use the device-code flow while waiting. |
+| Microsoft auth (OAuth → Xbox Live → XSTS → Minecraft token) | Medium | **Biggest real-world blocker:** new Azure app IDs have to be approved by Mojang before they can call the Minecraft API. Not applied for yet (2026-11-28). An unapproved ID is refused whichever sign-in flow it uses, so until then debug builds borrow Prism Launcher's session (ARCHITECTURE.md, Authentication). |
 | Version manifest, libraries, assets, OS rules, argument templating | Medium | Lots of detail, but well documented |
 | Java runtime management | Easy–Medium | Use Mojang's runtime manifest or Adoptium, picking the Java version each Minecraft version requires |
 | Fabric / Quilt install | Easy | The meta API returns a ready-made profile JSON |
@@ -186,6 +198,8 @@ Supported from v0.1, alongside Modrinth.
     why and points at the setting. Modrinth works regardless.
   - An embedded key can be pulled out of the binary; every launcher that ships
     one accepts that. If it's revoked, users can still enter their own.
+- **Testing.** Live tests use a developer's key from the environment. It never
+  goes in the repository or in recorded fixtures.
 - **Blocked downloads.** Mod authors can disallow third-party distribution.
   For those files the API returns no download URL. The launcher then lists the
   files the user has to download in a browser, watches the downloads folder,

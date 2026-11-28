@@ -74,8 +74,9 @@ data root so hard links work between the store and instances.
 <config>/settings.toml           launcher settings (CurseForge key override, paths…)
 ```
 
-Tokens don't go in files: they go in the OS keyring (Secret Service, Windows
-Credential Manager, macOS Keychain).
+Tokens go in the OS keyring (Secret Service, Windows Credential Manager, macOS
+Keychain). When there's no keyring, the launcher warns and stores the refresh
+token in a file only the user can read (mode 0600).
 
 ### Assembling `mods/`
 
@@ -85,8 +86,13 @@ Before each launch, `sunset-instance` makes `game/mods/` match the lock:
 2. Hard-link every active mod from the store; copy when hard links fail (a
    different file system, or a file system without them).
 3. Files in `mods/` that no lock put there are the user's. They're imported
-   into the user group as `source = "local"` and stay where they are, so
-   dropping a jar in by hand keeps working.
+   into the user group as `source = "local"`: the jar moves into the store and
+   is linked back like any other mod, so suspending or shadowing it works. It's
+   also looked up by hash on Modrinth and CurseForge, and a match is offered as
+   a tracked mod. Without one, its jar metadata alone decides compatibility.
+
+`resourcepacks/` and `shaderpacks/` get their managed files the same way.
+Unmanaged files there are left alone.
 
 ## Data model
 
@@ -124,6 +130,18 @@ enabled = true
 [[mod]]
 source = "local"
 file = "sha512:9f2c…"            # a jar the user dropped in
+
+[[resource-pack]]                # also [[shader-pack]]; always droppable
+source = "modrinth"
+project = "…"
+policy = "latest"
+
+[updates]                        # optional, overrides settings.toml
+at-launch = "ask"                # ask | before | after
+
+[backups]                        # optional, overrides settings.toml
+keep = 5                         # per world
+# size-budget = "20 GiB"         # absent = no limit
 ```
 
 ### `instance.lock`
@@ -138,6 +156,7 @@ resolved-at = 2026-11-28T14:02:11Z
 [game]
 version = "26.1.2"
 data-version = 4671              # the world version this game writes (example value)
+# held = true                    # set by a rollback, cleared by `sunset resume`
 
 [loader]
 version = "0.18.1"
@@ -153,6 +172,7 @@ hash = "sha512:…"
 
 [[mod]]
 key = "modrinth:AANobbMI"
+mod-id = "sodium"                # from the jar; what duplicates and dependencies match on
 group = "user"                   # user | pack
 version-id = "…"
 file = "sha512:…"
@@ -194,9 +214,10 @@ A version belongs to a **family** for ranges like `mc: 1.21.x` or `mc: 26.x`:
 
 Each version's JSON (inside the client jar, `version.json`) gives its world
 data version. Each world's `level.dat` (NBT) records the data version it was
-last saved with. The **downgrade guard** refuses to launch a world whose data
-version is newer than the game's, whatever the policy says, and offers the
-latest backup older than that instead.
+last saved with. The player picks the world inside the game, so the **downgrade
+guard** works per instance: before launching, it warns about every world in
+`saves/` newer than the game, offers the latest backup the game can open, and
+then launches.
 
 ### Pack version ranges
 
@@ -227,10 +248,17 @@ tests build one by hand.
 
 ### `resolve()`
 
+A held instance (see [Rollback](#rollback)) is `UpToDate` without resolving.
+
+For a tracking policy, the steps below run for each candidate game version,
+newest first, stopping at the first that isn't blocked and never going below
+the current one. The plan reports what blocked the newer ones. It is `Blocked`
+only when the current version is blocked too.
+
 Steps, in order:
 
 1. **Game version.** From `game.policy`. `follow-pack` takes it from the pack
-   version chosen in step 3, so steps 2–3 run first for those instances.
+   version chosen in step 2, so step 2 runs first for those instances.
 2. **Pack version.** The newest pack version matching the pack's range and
    channel that targets the game version (or, for `follow-pack`, any game
    version allowed). No match: the pack is suspended if droppable, otherwise
@@ -240,7 +268,8 @@ Steps, in order:
    vanilla; if any mod is not droppable, the plan is blocked instead.
 4. **Mods.** For each user mod, the newest version that matches its policy,
    game version and loader. None: suspended with `no-version-for`. Pack mods
-   take the pack version's files as given.
+   take the pack version's files as given. Resource and shader packs resolve the
+   same way, without a loader or dependencies, and are always droppable.
 5. **Duplicates.** A user mod the active pack also has is `shadowed`.
 6. **Dependencies.** Required dependencies are checked across both groups,
    repeatedly until nothing changes: any mod whose dependency is missing,
@@ -254,11 +283,21 @@ The result:
 
 ```rust
 enum Plan {
-    UpToDate,
-    Change(Change),          // the new lock, plus what differs and why
+    UpToDate { passed_over: Vec<Blocker> },  // newer versions that are blocked
+    Change(Change),          // the new lock, what differs and why, and passed_over
     Blocked(Vec<Blocker>),   // why the instance can't move forward
 }
 ```
+
+### Two passes
+
+Platform metadata has no mod ids and can be looser than the jar's own
+requirements, and Fabric Loader refuses to start when those aren't met. So
+resolving runs in two passes: the first uses platform metadata; its files are
+downloaded to the store and their jars read; then `resolve()` runs again on a
+catalog that includes the jars' mod ids, dependencies and version ranges. If
+that picks new files, the pass repeats until it picks none. Nothing is
+committed before then, and jar metadata is cached by hash.
 
 `Change` lists the decisions a person should see: a game version bump (so a
 world backup), mods suspended or restored, pack config conflicts, and
@@ -267,7 +306,7 @@ CurseForge files that need a manual download.
 ### Guessing droppable
 
 `droppable = "auto"` is decided from the signals available, most specific
-first:
+first. "Optional on both sides" counts as nothing conclusive.
 
 1. The jar's own metadata: `"environment": "client"` in `fabric.mod.json`.
    NeoForge has no direct field; `displayTest = "IGNORE_ALL_VERSION"` in
@@ -276,7 +315,9 @@ first:
 2. Modrinth's `client_side` / `server_side`: client required or optional and
    server `unsupported` → droppable.
 3. CurseForge's environment tags on the file (`Client` without `Server`).
-4. Nothing conclusive → **not droppable**. A wrong "no" only blocks an update
+4. Nothing conclusive, and the mod is there only as a dependency → droppable
+   when every mod that depends on it is.
+5. Nothing conclusive → **not droppable**. A wrong "no" only blocks an update
    and asks the user; a wrong "yes" can damage a world.
 
 ## The update state machine
@@ -309,17 +350,34 @@ One instance's update, run by `sunset-core` on a worker thread:
           └─────┬──────┘  files, record history ──────────────┘
 ```
 
-- **Confirming** only stops when the user has to decide: pack config
-  conflicts, manual CurseForge downloads, or a setting that asks before game
-  version bumps. By default bumps apply on their own, after the backup.
+- **Confirming** only stops when the user has to decide: manual CurseForge
+  downloads, or a setting that asks before game version bumps. By default bumps
+  apply on their own, after the backup. Pack config conflicts don't stop it: the
+  user's file is kept and the pack's is saved as `<name>.pack-new`. A launch-time
+  update also follows `at-launch` (below).
 - **BackingUp** archives every world the bump would touch, as `.tar.zst`.
-  Retention is a setting (by default the last 5 per world).
+  Backups are made only for version bumps. `keep` sets how many are kept per
+  world (5 by default), and an optional `size-budget` deletes the oldest first
+  but never a world's newest.
 - **Downloading** writes into the store, verified by hash. Nothing in the
   instance changes yet.
 - **Committing** is the only step that changes the instance: pack files
   (three-way, from the old lock's `pack.file` hashes), then the lock by
   rename. The previous lock is kept as `instance.lock.prev` for a one-step
   rollback of the mod set (worlds roll back through backups, not this).
+
+When a launch-time check finds a change, the `at-launch` setting decides:
+`before` applies it and then launches; `after` launches now, downloads while
+the game runs, and backs up and commits once it exits; `ask` (the default)
+prompts. Flags override it, and without a terminal `ask` means `before`. Nothing
+is backed up or committed while the game is running.
+
+### Rollback
+
+Rolling back sets `held` in the lock and leaves `instance.toml` alone. A held
+instance gets no updates until `sunset resume`, and status shows the hold.
+
+### Check time limit
 
 At launch, the check has a short time limit (a few seconds). If it runs out,
 the game launches from the current lock and the check carries on in the
@@ -342,12 +400,12 @@ The **Java runtime** (`sunset-launch`):
    NeoForge's after its installer processors have run).
 2. Filter libraries by OS and architecture rules; download libraries, assets
    and the client jar; extract natives for versions that still ship them
-   separately. Replace missing arm64 natives for old versions.
+   separately. Replacing missing arm64 natives comes after v0.1.
 3. Pick the JRE from the version's `javaVersion.component` (Java 25 for 26.1)
    and install it from Mojang's runtime manifest if missing. A user-chosen
    Java overrides it.
 4. Fill in argument templates (`${auth_access_token}`, `${game_directory}`…),
-   and handle the old `minecraftArguments` string for old versions.
+   and (after v0.1) handle the old `minecraftArguments` string.
 5. Spawn with the game directory as the working directory; stream stdout and
    stderr into a per-launch log, parsing log4j's XML layout when enabled.
 
@@ -375,7 +433,16 @@ are re-derived as they expire. Several accounts can be signed in, with one
 default and an optional per-instance choice.
 
 The Azure app registration needs Mojang's approval before it can call the
-Minecraft API, which takes time: apply before v0.1 work reaches launching.
+Minecraft API. Until then, **debug builds only** can:
+
+- **Borrow Prism Launcher's session.** Read the Minecraft access token from the
+  developer's own Prism `accounts.json`, read-only. It is never logged, copied
+  elsewhere or used in fixtures, and never refreshed: the refresh token belongs
+  to Prism's app ID. When it has expired, the launcher says to open Prism.
+- **Start offline** with a placeholder session.
+
+Release builds contain neither. They allow offline play only for an account
+that has signed in through the launcher and owns the game.
 
 ## Rust rewrites
 
@@ -398,6 +465,15 @@ changes:
   loaders are keyed by runtime; and the resolver treats "loader" and "mods" as
   optional, so a runtime without them still resolves.
 
+## Project
+
+- **Hosting.** `github.com/ccptr/sunset-launcher`, with GitHub Actions on Linux,
+  Windows and macOS.
+- **User-Agent.** `sunset-launcher/<version> (+https://github.com/ccptr/sunset-launcher)`,
+  with no other contact details.
+- **Build order.** `sunset-types` and `sunset-resolve` first, then Modrinth, the
+  store and instances, then launching, then sign-in.
+
 ## Testing
 
 - `sunset-resolve`: table-driven tests over hand-built catalogs, one per rule
@@ -407,7 +483,6 @@ changes:
   contains a mod whose dependency isn't active.
 - API clients: recorded responses, replayed offline.
 - `sunset-mojang` and `sunset-launch`: argument building checked against
-  recorded version JSONs from several eras (pre-1.6, 1.13 argument rules,
-  1.21, 26.1).
+  recorded version JSONs from several eras (1.14, 1.17, 1.21, 26.1).
 - `sunset-instance`: crash-safety tests that kill the commit at each step and
   check the instance is either fully old or fully new.
