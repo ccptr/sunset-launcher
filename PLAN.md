@@ -88,6 +88,46 @@ Two problems need real design:
 | Modrinth (search, versions, hash lookup, dependencies) | Easy | Open API, no key needed |
 | CurseForge | Annoying | Needs an API key, and some mods block third-party downloads |
 
+## GUI: `ossteam-ui`
+
+The GUI is built on `ossteam-ui`, our own toolkit from the OSSteam workspace
+(`~/p/OSSteam/crates/ossteam-ui`, see its ADR 0004). What that means here:
+
+- **Stack.** winit for windows and input. Two renderers: Vulkan through `ash`
+  (MoltenVK on macOS) and a software renderer, chosen with
+  `--renderer auto|vulkan|software` or `OSSTEAM_UI_RENDERER`. taffy for
+  flexbox layout, cosmic-text and swash for text. On Linux it uses the desktop
+  portal (through `ossteam-dbus`) for the colour scheme and folder picker; on
+  Windows and macOS it uses `rfd`.
+- **Model.** Views are plain functions from `&state` to an `Element` tree.
+  Event handlers get `&mut state` after the frame. It is synchronous: no
+  executor and no futures in the GUI. Background threads wake the UI by sending
+  messages through `ossteam_ui::Sender`, and an idle window doesn't redraw.
+- **Consequence for the core.** Downloads, Modrinth calls and update checks run
+  on worker threads and report progress to the GUI as messages. That favours
+  a synchronous core (blocking HTTP such as `ureq`, plus a thread pool) over
+  an async runtime bolted onto the side of the GUI.
+- **Images are the app's job.** The toolkit doesn't cache images; the launcher
+  decodes and scales mod icons and pack thumbnails itself and hands over
+  `Arc<Image>`s. That needs a small thumbnail cache with eviction (OSSteam's
+  `thumbnails.rs` is the reference).
+- **Dependency.** It isn't published, so the launcher depends on it by git:
+
+  ```toml
+  ossteam-ui = { git = "https://github.com/ccptr/OSSteam.git" }
+  ```
+
+  `Cargo.lock` pins the revision; bump it deliberately with
+  `cargo update -p ossteam-ui`. For working on both at once, a local
+  `[patch."https://github.com/ccptr/OSSteam.git"]` pointing at
+  `../OSSteam/crates/ossteam-ui` can override it without being committed. It
+  inherits OSSteam's workspace settings: Rust 1.98.1 (pinned in OSSteam's `rust-toolchain.toml`), edition
+  2024. The launcher should pin the same toolchain. The Slang shaders are
+  checked in as compiled `.spv`, so building doesn't need `slangc`.
+- **License.** `ossteam-ui` and `ossteam-dbus` are LGPL-2.1-or-later, so they
+  allow the launcher to use any license; the rest of OSSteam is
+  GPL-2.0-or-later and isn't used.
+
 ## To verify
 
 - **Version naming.** Mojang may have moved to year-based numbers (26.1 and so
@@ -97,8 +137,9 @@ Two problems need real design:
 
 ## Open decisions
 
-1. **Language and UI.** Suggestion: a Rust core library with a CLI first, then
-   a GUI (Tauri, iced or egui).
+1. **Language and structure.** The GUI is `ossteam-ui` (decided), so the
+   launcher is Rust. Suggestion: a workspace with a synchronous core library,
+   a CLI built on it first, then the GUI. Also pick the launcher's license.
 2. **Loaders for v1.** Suggestion: Fabric only, since Sodium, Iris and Lithium
    are Fabric-first; add Quilt and NeoForge later.
 3. **Content sources.** Modrinth only at first, or CurseForge from day one?
