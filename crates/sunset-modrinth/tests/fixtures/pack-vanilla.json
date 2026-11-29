@@ -1,0 +1,32 @@
+[
+  {
+    "id": "cI7lkHeh",
+    "project_id": "IswAxbxA",
+    "name": "Miami Beach 1.0.0",
+    "version_number": "1.0.0",
+    "version_type": "release",
+    "status": "listed",
+    "date_published": "2026-02-23T02:29:13.009384Z",
+    "game_versions": [
+      "1.21.11"
+    ],
+    "loaders": [
+      "minecraft"
+    ],
+    "environment": "server_only",
+    "dependencies": [],
+    "files": [
+      {
+        "hashes": {
+          "sha1": "dc2729be5aec7b3c94c0d537398aecc850f6e579",
+          "sha512": "f5f7f3e94e9e901d1536ff457524b24930c0bd84d13ddf4d4361913d8286fe73f4bfa38fab52538354b45e6be58103a02fd1cc82bc9ef9aacd30d2d734e935b6"
+        },
+        "url": "https://cdn.modrinth.com/data/IswAxbxA/versions/cI7lkHeh/Miami%20Beach.mrpack",
+        "filename": "Miami Beach.mrpack",
+        "primary": true,
+        "size": 94418651,
+        "file_type": null
+      }
+    ]
+  }
+]

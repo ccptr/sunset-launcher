@@ -361,8 +361,9 @@ first. "Optional on both sides" counts as nothing conclusive.
    NeoForge has no direct field; `displayTest = "IGNORE_ALL_VERSION"` in
    `neoforge.mods.toml` (the mod doesn't need to be on the server) is a hint,
    weaker than the platform signals below.
-2. Modrinth's `client_side` / `server_side`: client required or optional and
-   server `unsupported` → droppable.
+2. The version's `environment` on Modrinth (its `client_side` and `server_side`
+   are deprecated): `client_only` → droppable. Others aren't, including
+   `singleplayer_only`, which runs on singleplayer's own server.
 3. CurseForge's environment tags on the file (`Client` without `Server`).
 4. Nothing conclusive, and the mod is there only as a dependency → droppable
    when every mod that depends on it is.
@@ -448,6 +449,12 @@ allowed, also after a redirect.
   (size, SHA-512 or SHA-1), synced to disk and then renamed into place. A file
   can have several URLs. The first failure stops the batch; files that had
   finished stay.
+
+Modrinth's data is read cautiously: a channel it adds later counts as alpha, an
+environment as unknown, and a pack for an unknown loader is not a vanilla pack.
+It renames 12 of Mojang's versions (`1.14-pre1` for `1.14 Pre-Release 1`), which
+`sunset-modrinth` translates both ways. File names that could leave their folder
+are refused.
 
 ## Launching
 

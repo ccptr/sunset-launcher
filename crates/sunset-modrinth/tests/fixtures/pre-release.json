@@ -1,0 +1,32 @@
+[
+  {
+    "id": "5XLBQVFI",
+    "project_id": "P7dR8mSH",
+    "name": "[1.14 Pre-Release 1] Fabric API 0.2.7 build 122",
+    "version_number": "0.2.7+build.122",
+    "version_type": "beta",
+    "status": "listed",
+    "date_published": "2021-01-23T16:20:36.704144Z",
+    "game_versions": [
+      "1.14-pre1"
+    ],
+    "loaders": [
+      "fabric"
+    ],
+    "environment": "client_or_server_prefers_both",
+    "dependencies": [],
+    "files": [
+      {
+        "hashes": {
+          "sha1": "aa87f62220585d904aa781408bdd9d2208e9884b",
+          "sha512": "094c2db06e2ba327a0961920f208435522338ad82bf9a3df60d8d2eef2597a41c8afee528c9253776a35e98f31626064634c2cded25e891b63afcb130db2c7b8"
+        },
+        "url": "https://cdn.modrinth.com/data/P7dR8mSH/versions/0.2.7%2Bbuild.122/fabric-0.2.7%2Bbuild.122.jar",
+        "filename": "fabric-0.2.7%2Bbuild.122.jar",
+        "primary": false,
+        "size": 251577,
+        "file_type": null
+      }
+    ]
+  }
+]

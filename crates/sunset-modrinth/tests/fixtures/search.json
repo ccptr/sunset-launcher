@@ -1,0 +1,39 @@
+{
+  "hits": [
+    {
+      "project_id": "AANobbMI",
+      "project_type": "mod",
+      "all_project_types": [
+        "mod"
+      ],
+      "slug": "sodium",
+      "title": "Sodium",
+      "description": "A high-performance rendering engine replacement for Minecraft, which greatly improves frame rates and reduces micro-stutter.",
+      "downloads": 258050739,
+      "client_side": "required",
+      "server_side": "unsupported",
+      "environment": [
+        "client_only"
+      ]
+    },
+    {
+      "project_id": "PtjYWJkn",
+      "project_type": "mod",
+      "all_project_types": [
+        "mod"
+      ],
+      "slug": "sodium-extra",
+      "title": "Sodium Extra",
+      "description": "A Sodium addon that adds features that shouldn't be in Sodium.",
+      "downloads": 109500854,
+      "client_side": "required",
+      "server_side": "unsupported",
+      "environment": [
+        "client_only"
+      ]
+    }
+  ],
+  "offset": 0,
+  "limit": 2,
+  "total_hits": 90
+}

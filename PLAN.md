@@ -81,9 +81,9 @@ Dropping Sodium is harmless. Dropping a mod that adds blocks, items or world
 generation deletes or corrupts content in the world. So every mod needs a
 **droppable** flag, guessed automatically and overridable by the user:
 
-- **Automatic guess:** Modrinth metadata includes `client_side` and
-  `server_side`. A mod marked client-required and server-unsupported (Sodium,
-  Iris, Zoom, most HUD mods) is almost certainly safe to drop. A mod that runs
+- **Automatic guess:** Modrinth says for each version where it runs (its
+  `environment`). A mod marked as client only (Sodium, Iris, Zoom, most HUD
+  mods) is almost certainly safe to drop. A mod that runs
   on the server side is suspect.
 - **Dependencies inherit:** a mod present only as a dependency is droppable when
   every mod depending on it is, whatever its own metadata says. Modrinth lists

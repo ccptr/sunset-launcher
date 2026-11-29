@@ -1,0 +1,103 @@
+[
+  {
+    "id": "AszGeL09",
+    "project_id": "fD4qYEW0",
+    "name": "Phantom RO loadout 5.0.0",
+    "version_number": "5.0.0",
+    "version_type": "release",
+    "status": "listed",
+    "date_published": "2026-01-14T12:01:53.940140Z",
+    "game_versions": [
+      "1.21.11"
+    ],
+    "loaders": [
+      "datapack",
+      "fabric",
+      "iris",
+      "minecraft"
+    ],
+    "environment": "client_or_server_prefers_both",
+    "dependencies": [
+      {
+        "version_id": "gl30uZvp",
+        "project_id": "gvQqBUqZ",
+        "file_name": null,
+        "dependency_type": "embedded"
+      },
+      {
+        "version_id": "fpGe4KN7",
+        "project_id": "kYuIpRLv",
+        "file_name": null,
+        "dependency_type": "embedded"
+      },
+      {
+        "version_id": "hOdwb79n",
+        "project_id": "xM96NJmk",
+        "file_name": null,
+        "dependency_type": "embedded"
+      }
+    ],
+    "files": [
+      {
+        "hashes": {
+          "sha512": "f99ea85f80123d324751352b7d5f38bb2ad9ccee637fcbcb0312e14768d12a6ecdf8fc6bba1d88af572bd61888b692fc2ab1fb810d33b052e938d620e40745a2",
+          "sha1": "91654ce3b63e7da84617c83d3a43e1fd04ffa42a"
+        },
+        "url": "https://cdn.modrinth.com/data/fD4qYEW0/versions/AszGeL09/Phantom%20Loadout%205.0.mrpack",
+        "filename": "Phantom Loadout 5.0.mrpack",
+        "primary": true,
+        "size": 103665118,
+        "file_type": null
+      }
+    ]
+  },
+  {
+    "id": "NFvjp3ez",
+    "project_id": "fD4qYEW0",
+    "name": "Phantom RO loadout 6.2",
+    "version_number": "6.2",
+    "version_type": "release",
+    "status": "listed",
+    "date_published": "2026-04-05T10:42:52.531612Z",
+    "game_versions": [
+      "1.21.11"
+    ],
+    "loaders": [
+      "fabric"
+    ],
+    "environment": "client_or_server_prefers_both",
+    "dependencies": [
+      {
+        "version_id": "fDpuVzVr",
+        "project_id": "YL57xq9U",
+        "file_name": null,
+        "dependency_type": "embedded"
+      },
+      {
+        "version_id": "7QKG3cei",
+        "project_id": "MIKwzoiY",
+        "file_name": null,
+        "dependency_type": "embedded"
+      },
+      {
+        "version_id": null,
+        "project_id": "9gNVPfzw",
+        "file_name": null,
+        "dependency_type": "embedded"
+      }
+    ],
+    "files": [
+      {
+        "hashes": {
+          "sha512": "cdad7950c92eece1d293dfa9dda5500844a0f994bdf86e4a4fe909104a19ed47d9204832bd442834dea91c615e8295586d33f707a5fe07e05b8cf755fc0d408c",
+          "sha1": "500d2cc44d9f49d959ede078c14632db87c45a52"
+        },
+        "url": "https://cdn.modrinth.com/data/fD4qYEW0/versions/NFvjp3ez/Phantom%20Loadout%206.2.mrpack",
+        "filename": "Phantom Loadout 6.2.mrpack",
+        "primary": true,
+        "size": 114532056,
+        "file_type": null
+      }
+    ]
+  }
+]

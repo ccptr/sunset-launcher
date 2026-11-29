@@ -1,0 +1,16 @@
+[
+  {
+    "id": "YL57xq9U",
+    "slug": "iris",
+    "title": "Iris Shaders",
+    "description": "A modern shader pack loader for Minecraft intended to be compatible with existing OptiFine shader packs",
+    "project_type": "mod"
+  },
+  {
+    "id": "AANobbMI",
+    "slug": "sodium",
+    "title": "Sodium",
+    "description": "A high-performance rendering engine replacement for Minecraft, which greatly improves frame rates and reduces micro-stutter.",
+    "project_type": "mod"
+  }
+]

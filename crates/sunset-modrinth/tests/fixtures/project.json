@@ -1,0 +1,12 @@
+{
+  "id": "AANobbMI",
+  "slug": "sodium",
+  "title": "Sodium",
+  "description": "A high-performance rendering engine replacement for Minecraft, which greatly improves frame rates and reduces micro-stutter.",
+  "project_type": "mod",
+  "client_side": "required",
+  "server_side": "unsupported",
+  "environment": [
+    "client_only"
+  ]
+}

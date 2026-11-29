@@ -1,0 +1,62 @@
+[
+  {
+    "id": "TX0XBjIG",
+    "project_id": "rQiXwLhB",
+    "name": "BattleArmory TACZ 26.0.5",
+    "version_number": "26.0.5",
+    "version_type": "beta",
+    "status": "listed",
+    "date_published": "2026-08-21T08:52:37.011813Z",
+    "game_versions": [
+      "1.20.1"
+    ],
+    "loaders": [
+      "forge"
+    ],
+    "environment": "client_and_server",
+    "dependencies": [],
+    "files": [
+      {
+        "hashes": {
+          "sha512": "65aa2ba34b059d5eefa609a31ed823a0fe792675e38f4b842096c19d1f11bed660c9ac4badd2006bbad54dbc824f577f7535bb40dbcd7a8d6d43f71e40747bac",
+          "sha1": "356e4bbce700730e5cbf8b50097afb39f92d27b2"
+        },
+        "url": "https://cdn.modrinth.com/data/rQiXwLhB/versions/TX0XBjIG/BattleArmory%20TACZ%2026.0.5.mrpack",
+        "filename": "BattleArmory TACZ 26.0.5.mrpack",
+        "primary": true,
+        "size": 355708364,
+        "file_type": null
+      }
+    ]
+  },
+  {
+    "id": "TQIsQXtg",
+    "project_id": "rQiXwLhB",
+    "name": "BattleArmory 1.3.1",
+    "version_number": "1.3.1",
+    "version_type": "release",
+    "status": "listed",
+    "date_published": "2025-08-13T14:51:40.760440Z",
+    "game_versions": [
+      "1.20.1"
+    ],
+    "loaders": [
+      "neoforge"
+    ],
+    "environment": "client_and_server",
+    "dependencies": [],
+    "files": [
+      {
+        "hashes": {
+          "sha1": "a4d887b44a7b63a1df30e42b6b8e28bb122782e2",
+          "sha512": "028d93b136d82abf98cd5c9e240f472bad4bd59f8044bd5098ac086737e44f8a8c79ecefaeb18bcd7c0341ff510eefe586d340d0d5666aeebdec59c85155eeff"
+        },
+        "url": "https://cdn.modrinth.com/data/rQiXwLhB/versions/TQIsQXtg/BattleArmory%201.3.1.mrpack",
+        "filename": "BattleArmory 1.3.1.mrpack",
+        "primary": true,
+        "size": 335314474,
+        "file_type": null
+      }
+    ]
+  }
+]

@@ -11,6 +11,7 @@ repository = "https://github.com/ccptr/sunset-launcher"
 publish = false
 
 [workspace.dependencies]
+sunset-modrinth = { path = "crates/sunset-modrinth" }
 sunset-net = { path = "crates/sunset-net" }
 sunset-resolve = { path = "crates/sunset-resolve" }
 sunset-types = { path = "crates/sunset-types" }

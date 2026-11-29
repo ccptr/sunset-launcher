@@ -1,0 +1,45 @@
+[
+  {
+    "id": "vgceLbdH",
+    "project_id": "AANobbMI",
+    "name": "Sodium 0.4.10",
+    "version_number": "mc1.20-0.4.10",
+    "version_type": "release",
+    "status": "listed",
+    "date_published": "2023-06-07T00:18:50.320813Z",
+    "game_versions": [
+      "1.20",
+      "1.20.1"
+    ],
+    "loaders": [
+      "fabric",
+      "quilt"
+    ],
+    "environment": "client_only",
+    "dependencies": [],
+    "files": [
+      {
+        "hashes": {
+          "sha512": "9aef1bde780a608724bc707e2124907a12399ea118dc4dbc70efe6234ec8f13ab7bd53ebaab424d8cf91eab98934be7e8f175bf615820d4ee3a08ec0f925964f",
+          "sha1": "b11e18bb09f06c3f8028fa2c090072976fa326d0"
+        },
+        "url": "https://cdn.modrinth.com/data/AANobbMI/versions/vgceLbdH/sodium-fabric-mc1.20-0.4.10%2Bbuild.27.jar",
+        "filename": "sodium-fabric-mc1.20-0.4.10+build.27.jar",
+        "primary": true,
+        "size": 717030,
+        "file_type": null
+      },
+      {
+        "hashes": {
+          "sha512": "18b1b895eda1fab244dfe8b3169903e1a913c665eeda8ba0e8d0ae328e83cdda212488607bcc1e9df00212173473ab5911b3444fdfe517d0c2619b70c66f655b",
+          "sha1": "1c32a3524a9309615366f025dc5c1df0ccef9468"
+        },
+        "url": "https://cdn.modrinth.com/data/AANobbMI/versions/vgceLbdH/sodium-fabric-mc1.20-0.4.10%2Bbuild.27-sources.jar",
+        "filename": "sodium-fabric-mc1.20-0.4.10+build.27-sources.jar",
+        "primary": false,
+        "size": 322223,
+        "file_type": null
+      }
+    ]
+  }
+]
