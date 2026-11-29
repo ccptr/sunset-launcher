@@ -100,23 +100,46 @@ the store until a good one replaces it.
 
 ### Assembling `mods/`
 
-Before each launch, `sunset-instance` makes `game/mods/` match the lock:
+Jars in `mods/` that the launcher didn't place, or that changed since (a mod
+that updates itself), are the user's. Before resolving, `sunset-instance`
+**imports** them: each is copied into the store and added to the user group as
+`source = "local"`, so suspending or shadowing it works like for any other mod.
+It's also looked up by hash on Modrinth and CurseForge, and a match is offered
+as a tracked mod. Without one, its jar metadata alone decides compatibility. The
+jar itself stays where it is for now. One that can't be read, or has no metadata
+for a loader we know, isn't imported, only reported.
 
-1. Remove the files listed in `instance.placed`, except those that changed.
-2. Check every active mod (above) and hard-link it from the store, under the
-   file name in the lock. When hard
-   links fail (a different file system or Btrfs subvolume, or a file system
-   without them), reflink it, or copy it where reflinks don't work either.
-3. Files in `mods/` that aren't in `instance.placed`, or changed since (a mod
-   that updates itself), are the user's. They're imported
-   into the user group as `source = "local"`: the jar moves into the store and
-   is linked back like any other mod, so suspending or shadowing it works. It's
-   also looked up by hash on Modrinth and CurseForge, and a match is offered as
-   a tracked mod. Without one, its jar metadata alone decides compatibility.
+If the instance already has that mod, the tracked one wins and the new jar is
+shadowed, so a mod that updates itself doesn't stop following its platform. The
+user is told, and can switch to the jar.
 
-`instance.placed` lists the path and hash of every file the launcher placed. It
-is written before the files are, so a crash can't make one of ours look like the
-user's. A listed file that isn't there, or has another hash, is never removed.
+If what was written to is a local jar, linked from the store, the store's only
+copy of it is gone. The new jar then takes the old one's place in the spec.
+
+Before each launch, after resolving, `game/mods/` is **assembled** to match the
+lock:
+
+1. Every active mod is checked (above). If one is missing or damaged, nothing is
+   changed.
+2. What to do is worked out. An imported jar is removed once the lock has its
+   hash, or if an active mod has the same mod id; until then (a held instance,
+   say) it stays, and the game loads it. Something at a path the launcher placed
+   a jar at that isn't a readable mod any more is renamed to `<name>.changed`.
+   Subfolders, links, `.jar.disabled` files and everything else are left alone.
+3. `instance.placed` is written, with both what it listed before and what will be
+   placed.
+4. Files the launcher placed that aren't wanted any more are removed, and the
+   missing ones are hard-linked from the store under the file name in the lock.
+   When hard links fail (a different file system or Btrfs subvolume, or a file
+   system without them), reflink it, or copy it where reflinks don't work either.
+   A name that is taken, ignoring case, by a file that stays or an earlier mod
+   gets the start of the file's hash added.
+5. `instance.placed` is written again, with only what was placed.
+
+`instance.placed` lists the path and hash of every file the launcher placed.
+Since it has the old and new ones while files change, a crash can't make one of
+ours look like the user's. A listed file that has another hash is never removed
+unless it has been imported.
 
 `resourcepacks/` and `shaderpacks/` get their managed files the same way.
 Unmanaged files there are left alone.
@@ -159,6 +182,7 @@ enabled = true
 [[mod]]
 source = "local"
 file = "sha512:9f2c…"            # a jar the user dropped in
+file-name = "my-mod.jar"         # what it was called
 
 [[resource-pack]]                # also [[shader-pack]]; always droppable
 source = "modrinth"

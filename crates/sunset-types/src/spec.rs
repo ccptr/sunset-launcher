@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Droppable, FileHash, GamePolicy, GameVersionId, Loader, LoaderPolicy, ModKey, PackPolicy,
-    Source, VersionId, VersionPolicy,
+    Droppable, FileHash, FileName, GamePolicy, GameVersionId, Loader, LoaderPolicy, ModKey,
+    PackPolicy, Source, VersionId, VersionPolicy,
 };
 
 /// The format version of `instance.toml` and `instance.lock`.
@@ -66,6 +66,8 @@ pub struct PackSpec {
 #[serde(try_from = "RawMod", into = "RawMod")]
 pub struct ModSpec {
     pub key: ModKey,
+    /// What a local file was called. Only local ones have it.
+    pub file_name: Option<FileName>,
     pub policy: VersionPolicy,
     pub version: Option<VersionId>,
     pub droppable: Droppable,
@@ -76,6 +78,7 @@ impl ModSpec {
     pub fn new(key: ModKey) -> Self {
         Self {
             key,
+            file_name: None,
             policy: VersionPolicy::Latest,
             version: None,
             droppable: Droppable::Auto,
@@ -125,6 +128,8 @@ pub enum SpecError {
     LocalPack,
     #[error("source = \"local\" needs file, and nothing else does")]
     LocalFile,
+    #[error("only source = \"local\" has a file-name")]
+    LocalName,
     #[error("source = \"modrinth\" and source = \"curseforge\" need project")]
     NoProject,
     #[error("{0} is listed twice")]
@@ -267,6 +272,8 @@ struct RawMod {
     project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<FileHash>,
+    #[serde(default, rename = "file-name", skip_serializing_if = "Option::is_none")]
+    file_name: Option<FileName>,
     #[serde(default, skip_serializing_if = "is_default")]
     policy: VersionPolicy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -281,6 +288,9 @@ impl TryFrom<RawMod> for ModSpec {
     type Error = SpecError;
 
     fn try_from(raw: RawMod) -> Result<Self, SpecError> {
+        if raw.file_name.is_some() && raw.source != Source::Local {
+            return Err(SpecError::LocalName);
+        }
         Ok(Self {
             key: match (raw.source, raw.project, raw.file) {
                 (Source::Local, None, Some(file)) => ModKey::Local(Box::new(file)),
@@ -289,6 +299,7 @@ impl TryFrom<RawMod> for ModSpec {
                 (Source::CurseForge, Some(id), None) => ModKey::CurseForge(id),
                 (_, None, None) => return Err(SpecError::NoProject),
             },
+            file_name: raw.file_name,
             policy: raw.policy,
             version: raw.version,
             droppable: raw.droppable,
@@ -308,6 +319,7 @@ impl From<ModSpec> for RawMod {
             source,
             project,
             file,
+            file_name: spec.file_name,
             policy: spec.policy,
             version: spec.version,
             droppable: spec.droppable,

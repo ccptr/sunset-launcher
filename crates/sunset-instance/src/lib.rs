@@ -2,18 +2,23 @@
 //! Instances on disk: their spec, their lock, and changing them so that a crash
 //! leaves one either fully old or fully new.
 
+mod assemble;
 mod claim;
 mod edit;
 mod file;
 mod id;
 mod instance;
+mod placed;
 
 use std::io;
 use std::path::PathBuf;
 
+pub use assemble::{Assembled, Import, ImportedJar, SkippedJar, WhySkipped};
 pub use claim::Claim;
 pub use id::InstanceId;
 pub use instance::{Instance, Instances};
+use sunset_store::Health;
+use sunset_types::{FileHash, ModKey};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -34,4 +39,18 @@ pub enum Error {
     Invalid(Box<toml::de::Error>),
     #[error("can't be written as TOML: {0}")]
     Unwritable(#[from] toml::ser::Error),
+    #[error(transparent)]
+    Store(#[from] sunset_store::Error),
+    #[error("{0} is active, but has no file")]
+    NoFile(ModKey),
+    #[error("{} of the instance's files are missing or damaged", .0.len())]
+    BadFiles(Vec<BadFile>),
+}
+
+/// A file that has to be downloaded again, or imported if it's a local one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadFile {
+    pub key: ModKey,
+    pub hash: FileHash,
+    pub health: Health,
 }

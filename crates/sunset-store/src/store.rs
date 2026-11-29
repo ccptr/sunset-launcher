@@ -122,8 +122,7 @@ impl Store {
         if before.is_some() && before == recorded {
             return Ok(Health::Good);
         }
-        let found = File::open(&path).and_then(|mut f| hash_into(&mut f, &mut io::sink()));
-        if found.map_err(|e| file_error(&path, e))? != *hash {
+        if hash_file(&path)? != *hash {
             return Ok(Health::Damaged);
         }
         // Not if it was written to meanwhile.
@@ -131,6 +130,19 @@ impl Store {
             self.record(hash);
         }
         Ok(Health::Good)
+    }
+
+    /// Whether the file at `path` is the one with this hash. It isn't read if it
+    /// is a link to the store's. Having the same size and modification time isn't
+    /// enough: several files can get them at once.
+    pub fn is(&self, hash: &FileHash, path: &Path) -> Result<bool, Error> {
+        // Something written through a link changed the store's as well.
+        if same_file::is_same_file(path, self.path(hash)).unwrap_or(false)
+            && self.check(hash)? == Health::Good
+        {
+            return Ok(true);
+        }
+        Ok(hash_file(path)? == *hash)
     }
 
     /// Puts a file at `to`, replacing what is there: a hard link if possible,
@@ -243,6 +255,12 @@ fn stamp(path: &Path) -> Option<String> {
     let meta = fs::metadata(path).ok()?;
     let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(format!("{} {}", meta.len(), modified.as_nanos()))
+}
+
+/// The hash of a file anywhere.
+pub fn hash_file(path: &Path) -> Result<FileHash, Error> {
+    let found = File::open(path).and_then(|mut f| hash_into(&mut f, &mut io::sink()));
+    found.map_err(|e| file_error(path, e))
 }
 
 fn hash_into(from: &mut impl Read, to: &mut impl Write) -> io::Result<FileHash> {

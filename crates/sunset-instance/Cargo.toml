@@ -11,10 +11,14 @@ publish.workspace = true
 [dependencies]
 jiff.workspace = true
 serde.workspace = true
+sunset-store.workspace = true
 sunset-types.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
+
+[dev-dependencies]
+zip.workspace = true
 
 [lints]
 workspace = true

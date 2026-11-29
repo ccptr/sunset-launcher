@@ -39,6 +39,7 @@ enabled = true
 [[mod]]
 source = "local"
 file = "{HASH}"
+file-name = "mine.jar"
 
 [[resource-pack]]
 source = "curseforge"
@@ -64,6 +65,7 @@ fn spec_reads_and_round_trips() {
     assert_eq!(pack.policy.mc, GameAxis::Same, "pack given without mc");
     assert_eq!(spec.mods[0], ModSpec::new(ModKey::Modrinth("AANobbMI".into())));
     assert_eq!(spec.mods[1].key, ModKey::Local(Box::new(HASH.parse().unwrap())));
+    assert_eq!(spec.mods[1].file_name, Some("mine.jar".parse().unwrap()));
     assert_eq!(spec.resource_packs[0].policy, VersionPolicy::Range("0.6.x".parse().unwrap()));
     assert_eq!(spec.updates.at_launch, Some(AtLaunch::Ask));
 
@@ -89,6 +91,12 @@ fn spec_mistakes_are_explained() {
                 "[[mod]]\nsource = \"modrinth\"\nproject = \"x\"\n"
             ),
             "listed twice",
+        ),
+        (
+            format!(
+                "format = 1\nname = \"a\"\n{game}[[mod]]\nsource = \"modrinth\"\nproject = \"x\"\nfile-name = \"x.jar\""
+            ),
+            "has a file-name",
         ),
         (format!("format = 1\nname = \"a\"\n{game}verson = \"1\""), "unknown field"),
     ];

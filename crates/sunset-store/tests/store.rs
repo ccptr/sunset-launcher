@@ -293,3 +293,25 @@ fn jars_are_limited() {
     let many = zip(&[("fabric.mod.json", many.as_bytes()), ("a.jar", &fabric("b", ""))]);
     assert!(matches!(read(&many), Err(JarError::TooMany)));
 }
+
+#[test]
+fn telling_whether_a_file_is_the_stores() {
+    let dir = Dir::new("is");
+    let store = dir.store();
+    let hash = store.import(&dir.file("a", b"hello")).unwrap();
+    let to = dir.0.join("mods/a.jar");
+    store.place(&hash, &to).unwrap();
+    assert!(store.is(&hash, &to).unwrap());
+    // Another file with the same contents is too.
+    assert!(store.is(&hash, &dir.file("b", b"hello")).unwrap());
+    assert!(!store.is(&hash, &dir.file("c", b"other")).unwrap());
+    // Of the same size, and made at the same time.
+    let modified = fs::metadata(&to).unwrap().modified().unwrap();
+    let twin = dir.file("d", b"jello");
+    OpenOptions::new().write(true).open(&twin).unwrap().set_modified(modified).unwrap();
+    assert!(!store.is(&hash, &twin).unwrap());
+    // Through the link, so the store's is changed the same way.
+    overwrite(&to, 0, b"hello, longer");
+    assert!(!store.is(&hash, &to).unwrap());
+    assert!(store.is(&hash, &dir.0.join("nope")).is_err());
+}

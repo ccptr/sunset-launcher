@@ -812,10 +812,12 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "serde",
+ "sunset-store",
  "sunset-types",
  "thiserror",
  "toml",
  "toml_edit",
+ "zip",
 ]
 
 [[package]]
@@ -858,6 +860,7 @@ name = "sunset-store"
 version = "0.1.0"
 dependencies = [
  "reflink-copy",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",

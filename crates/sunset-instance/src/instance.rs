@@ -152,6 +152,10 @@ impl Instance {
         self.folder.join("instance.journal")
     }
 
+    pub(crate) fn placed_path(&self) -> PathBuf {
+        self.folder.join("instance.placed")
+    }
+
     pub(crate) fn busy_path(&self) -> PathBuf {
         self.folder.join("instance.busy")
     }

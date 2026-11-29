@@ -10,7 +10,8 @@ use std::time::UNIX_EPOCH;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use sunset_types::FORMAT;
+use sunset_store::Store;
+use sunset_types::{FORMAT, FileHash};
 
 use crate::Error;
 
@@ -92,12 +93,32 @@ fn try_write(part: &Path, path: &Path, text: &str) -> io::Result<()> {
 
 /// Does nothing if there is no such file.
 pub fn remove(path: &Path) -> Result<(), Error> {
+    match delete(path)? {
+        true => sync(path.parent().unwrap_or(Path::new("."))),
+        false => Ok(()),
+    }
+}
+
+/// Like [`remove`], without making it last. Whether there was such a file.
+pub fn delete(path: &Path) -> Result<bool, Error> {
     step().map_err(error(path))?;
     match fs::remove_file(path) {
-        Ok(()) => sync(path.parent().unwrap_or(Path::new("."))),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(error(path)(e)),
     }
+}
+
+pub fn rename(from: &Path, to: &Path) -> Result<(), Error> {
+    step().map_err(error(from))?;
+    fs::rename(from, to).map_err(error(from))
+}
+
+/// Puts a file of the store somewhere.
+pub fn place(store: &Store, hash: &FileHash, to: &Path) -> Result<(), Error> {
+    step().map_err(error(to))?;
+    store.place(hash, to)?;
+    Ok(())
 }
 
 /// Makes what was renamed or removed in a folder last. Windows can't, and
