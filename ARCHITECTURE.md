@@ -250,14 +250,15 @@ In a pack's policy, `mc` defaults to `exact` when `pack` is given and to
 ```rust
 trait Catalog {
     fn game_versions(&self) -> &[GameVersion];               // manifest order
-    fn loader_versions(&self, loader: Loader, game: &GameVersion) -> Vec<LoaderVersion>;
-    fn mod_versions(&self, key: &ModKey) -> Vec<ModVersion>; // with game versions, loaders, deps, sides
-    fn pack_versions(&self, key: &ModKey) -> Vec<PackVersion>;
+    fn loader_versions(&self, loader: Loader, game: &GameVersionId) -> &[LoaderVersion];
+    fn mod_versions(&self, key: &ModKey) -> &[ModVersion]; // with game versions, loaders, deps, sides
+    fn pack_versions(&self, key: &ModKey) -> &[PackVersion];
 }
 ```
 
-`sunset-core` builds a catalog snapshot from cached and freshly fetched data;
-tests build one by hand.
+`sunset-core` builds a catalog snapshot from cached and freshly fetched data,
+including the versions the lock names even if their platform has since removed
+them; tests build one by hand.
 
 ### `resolve()`
 
@@ -274,21 +275,27 @@ Steps, in order:
    version chosen in step 2, so step 2 runs first for those instances.
 2. **Pack version.** The newest pack version matching the pack's range and
    channel that targets the game version (or, for `follow-pack`, any game
-   version allowed). No match: the pack is suspended if droppable, otherwise
-   the plan is **blocked** with the reason.
+   version allowed). An installed pack never goes back to an older pack version
+   for the same game version. No match: the pack is suspended if droppable,
+   otherwise the plan is **blocked** with the reason.
 3. **Loader.** The newest loader version for the game version, or the pinned
    one. None: every mod is suspended for this launch and the instance runs
    vanilla; if any mod is not droppable, the plan is blocked instead.
 4. **Mods.** For each user mod, the newest version that matches its policy,
-   game version and loader. None: suspended with `no-version-for`. Pack mods
+   game version and loader, from the most stable channel that has one. None:
+   suspended with `no-version-for`. Pack mods
    take the pack version's files as given. Resource and shader packs resolve the
    same way, without a loader or dependencies, and are always droppable.
-5. **Duplicates.** A user mod the active pack also has is `shadowed`.
+5. **Duplicates.** A user mod the active pack also has is `shadowed`, even if
+   the user disabled the pack's copy. So is the second of two user mods that
+   turn out to have the same mod id.
 6. **Dependencies.** Required dependencies are checked across both groups,
    repeatedly until nothing changes: any mod whose dependency is missing,
    suspended or disabled is suspended with `needs`. Missing dependencies that
    are available get added automatically, in the same group as the mod
-   needing them.
+   needing them. What a mod depends on is what its jar says; the platform's
+   list only says where to get it. Then version conflicts are settled (see
+   [Version conflicts](#version-conflicts)).
 7. **Droppable check.** Any non-droppable mod or pack that ended up suspended
    blocks the plan.
 
@@ -297,7 +304,8 @@ The result:
 ```rust
 enum Plan {
     UpToDate { passed_over: Vec<Blocker> },  // newer versions that are blocked
-    Change(Change),          // the new lock, what differs and why, and passed_over
+    Change(Box<Change>),     // the new lock, what differs and why, and passed_over
+    NeedsFiles(Vec<NeededFile>), // read these, then resolve again (see Two passes)
     Blocked(Vec<Blocker>),   // why the instance can't move forward
 }
 ```
@@ -306,11 +314,39 @@ enum Plan {
 
 Platform metadata has no mod ids and can be looser than the jar's own
 requirements, and Fabric Loader refuses to start when those aren't met. So
-resolving runs in two passes: the first uses platform metadata; its files are
-downloaded to the store and their jars read; then `resolve()` runs again on a
-catalog that includes the jars' mod ids, dependencies and version ranges. If
-that picks new files, the pass repeats until it picks none. Nothing is
-committed before then, and jar metadata is cached by hash.
+resolving runs in passes. While it meets a jar that hasn't been read,
+`resolve()` returns `NeedsFiles`; those are downloaded to the store and read,
+and it runs again on a catalog that includes their mod ids, dependencies and
+version ranges. The mods the user selected (and the pack) are asked for first,
+so that their jars decide as soon as possible what else is needed; then what
+those depend on; then, if versions conflict, others to try. Nothing is
+committed before a pass asks for nothing, and jar metadata is cached by hash.
+No files are asked for a game version that is blocked whatever they contain.
+
+### Version conflicts
+
+Fabric Loader refuses to start when a jar's `depends` range isn't met or when
+something in its `breaks` is present. `conflicts` only logs a warning and is
+ignored. A range on `minecraft` or `fabricloader` just rules that version of
+the mod out. Between two mods:
+
+1. **Other versions are tried first**, taking the fewest steps from the
+   preferred ones, as long as that suspends nothing. So Sodium stays at the
+   newest version that accepts the installed Iris. Less stable channels come
+   after every release. `exact` pins and the pack's versions don't move, only
+   the other side does. A file the user would have to fetch by hand isn't asked
+   for just to try it, and neither is an older version that can't help (an
+   older Iris, when Sodium breaks `iris <=1.12.0`).
+2. **If no versions fit a `depends` range**, the mod that has it is suspended
+   with `needs-mod`.
+3. **If no versions fit a `breaks`**, the droppable side that takes fewer mods
+   down with it is suspended with `incompatible-with`; if equal, the one named
+   in `breaks`.
+4. **If neither side is droppable**, the game version is blocked and both are
+   named. A side counts as droppable only if all it takes down is.
+
+A search looks at no more than 200 combinations of versions. Past that, the
+conflicts are settled one at a time, so that independent ones don't multiply.
 
 `Change` lists the decisions a person should see: a game version bump (so a
 world backup), mods suspended or restored, pack config conflicts, and

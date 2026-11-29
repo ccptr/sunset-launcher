@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sunset-types"]
+members = ["crates/sunset-types", "crates/sunset-resolve"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,9 +11,11 @@ repository = "https://github.com/ccptr/sunset-launcher"
 publish = false
 
 [workspace.dependencies]
+sunset-resolve = { path = "crates/sunset-resolve" }
 sunset-types = { path = "crates/sunset-types" }
 
 jiff = { version = "0.2", default-features = false, features = ["std"] }
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2"
