@@ -14,11 +14,13 @@ publish = false
 sunset-modrinth = { path = "crates/sunset-modrinth" }
 sunset-net = { path = "crates/sunset-net" }
 sunset-resolve = { path = "crates/sunset-resolve" }
+sunset-store = { path = "crates/sunset-store" }
 sunset-types = { path = "crates/sunset-types" }
 
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 percent-encoding = "2.3.2"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
+reflink-copy = "0.1.33"
 # TLS is rustls with the ring provider and the platform verifier, as in OSSteam.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -29,6 +31,7 @@ thiserror = "2.0.21"
 toml = "1.2"
 # sunset-net uses its `unversioned` modules, so a minor update may need changes there.
 ureq = { version = "3.5.2", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

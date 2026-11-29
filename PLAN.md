@@ -138,8 +138,8 @@ How groups interact:
 On disk, groups live in the launcher's own store, not in the instance's `mods`
 folder. Files are stored once, keyed by hash, and shared between instances. At
 launch the launcher assembles the `mods` folder from the active, non-suspended
-mods of every group, using hard links where the file system allows and copies
-otherwise (symlinks need extra privileges on Windows). Suspending, restoring
+mods of every group, using hard links where the file system allows and reflinks
+or copies otherwise (symlinks need extra privileges on Windows). Suspending, restoring
 and shadowing then never move files the user can see as "theirs", and a pack
 update can't touch the user group.
 

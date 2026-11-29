@@ -62,7 +62,10 @@ data root so hard links work between the store and instances.
 ```
 <data>/
   store/sha512/ab/cdef…          every mod, pack file and resource pack, stored once
+  store/checked/ab/cdef…         each one's size and time when last known good
+  store/incoming/                files on their way into the store
   meta/                          cached manifests and API responses, with fetch times
+  meta/jars/ab/cdef…             cached jar metadata
   mojang/libraries/              shared, in Mojang's layout
   mojang/assets/                 shared asset objects and indexes
   runtimes/java/<component>/     Mojang-provided JREs
@@ -79,13 +82,26 @@ Tokens go in the OS keyring (Secret Service, Windows Credential Manager, macOS
 Keychain). When there's no keyring, the launcher warns and stores the refresh
 token in a file only the user can read (mode 0600).
 
+### Checking the store
+
+A file that is hard-linked into an instance is the same file there, so
+something that writes to it in place (rather than replacing it, as most
+updaters do) changes the store and every other instance that has it.
+
+So before a file is placed, `sunset-store` compares its size and modification
+time with those recorded when its contents were last known to be right, and
+hashes it again only if they differ. A damaged file is downloaded again, or
+reported if it's a local jar, which nothing else has a copy of. It is left in
+the store until a good one replaces it.
+
 ### Assembling `mods/`
 
 Before each launch, `sunset-instance` makes `game/mods/` match the lock:
 
 1. Remove the files the previous lock put there (the lock records them).
-2. Hard-link every active mod from the store; copy when hard links fail (a
-   different file system, or a file system without them).
+2. Check every active mod (above) and hard-link it from the store. When hard
+   links fail (a different file system or Btrfs subvolume, or a file system
+   without them), reflink it, or copy it where reflinks don't work either.
 3. Files in `mods/` that no lock put there are the user's. They're imported
    into the user group as `source = "local"`: the jar moves into the store and
    is linked back like any other mod, so suspending or shadowing it works. It's
