@@ -163,21 +163,9 @@ struct Hashes {
 impl File {
     fn read(&self) -> Option<RemoteFile> {
         let hash = FileHash::from_hex(self.hashes.sha512.as_deref()?).ok()?;
-        is_file_name(&self.filename).then(|| RemoteFile {
-            url: self.url.clone(),
-            name: self.filename.clone(),
-            size: self.size,
-            hash,
-        })
+        let name = self.filename.parse().ok()?;
+        Some(RemoteFile { url: self.url.clone(), name, size: self.size, hash })
     }
-}
-
-/// Whether a name stays in the folder it's put in, on every platform.
-fn is_file_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.chars().any(|c| c.is_control() || "/\\:".contains(c))
 }
 
 impl Version {
@@ -222,6 +210,7 @@ impl Version {
                 requires,
                 sides: self.environment.sides(),
                 file: Some(file.hash),
+                file_name: Some(file.name.clone()),
                 manual_download: false,
                 jar: Jar::Unread,
             },
@@ -287,16 +276,6 @@ mod tests {
         ] {
             assert_eq!(game_to_modrinth(&mojang.into()), modrinth);
             assert_eq!(game_from_modrinth(modrinth).as_str(), mojang);
-        }
-    }
-
-    #[test]
-    fn file_names_stay_in_their_folder() {
-        for name in ["sodium-fabric-0.8.14+mc1.21.1.jar", "a b.zip", "..a.jar", "ü.jar"] {
-            assert!(is_file_name(name), "{name}");
-        }
-        for name in ["", ".", "..", "../a.jar", "/a", "a\\b.jar", "C:a.jar", "a\0", "a\nb"] {
-            assert!(!is_file_name(name), "{name:?}");
         }
     }
 }

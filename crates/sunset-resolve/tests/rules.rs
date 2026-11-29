@@ -1195,6 +1195,29 @@ fn resource_packs_are_always_droppable() {
     assert_eq!(lock.resource_packs[0].version_id, Some("rp-1".into()));
 }
 
+// --- File names ---
+
+#[test]
+fn what_is_left_out_keeps_the_name_of_its_last_good_file() {
+    let mut c = catalog(GG);
+    add(&mut c, "sodium", &[G], &[]);
+    c.mods.insert(
+        key("rp"),
+        vec![ModVersion { loaders: vec![], ..version("rp-1", 1, G, Sides::default()) }],
+    );
+    let mut s = release(&["sodium"]);
+    s.resource_packs = vec![ModSpec::new(key("rp"))];
+    let names = |l: &Lock| {
+        (l.mods[0].file_name.clone().unwrap(), l.resource_packs[0].file_name.clone().unwrap())
+    };
+    let expected = ("sodium-1.jar".parse().unwrap(), "rp-1.jar".parse().unwrap());
+    let old = install(&s, &before(&c));
+    assert_eq!(names(&old), expected);
+    let lock = change(&s, Some(&old), &c).lock;
+    assert_suspended(&lock, "sodium", no_version(GG[0]));
+    assert_eq!(names(&lock), expected);
+}
+
 #[test]
 fn a_runtime_without_loader_or_mods_resolves() {
     let s = Spec { loader: None, ..release(&[]) };

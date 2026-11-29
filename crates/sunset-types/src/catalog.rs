@@ -5,7 +5,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::{Channel, FileHash, GameVersionId, ModKey, Predicate, VersionId};
+use crate::{Channel, FileHash, FileName, GameVersionId, ModKey, Predicate, VersionId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -121,6 +121,8 @@ pub struct ModVersion {
     /// Absent when the platform doesn't give a SHA-512 (CurseForge) and the
     /// file isn't downloaded yet.
     pub file: Option<FileHash>,
+    /// What the file is called in an instance.
+    pub file_name: Option<FileName>,
     /// The author blocks third-party downloads, so the user has to fetch it.
     pub manual_download: bool,
     pub jar: Jar,

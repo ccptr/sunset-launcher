@@ -54,6 +54,7 @@ pub fn version(id: &str, published: i64, games: &[&str], sides: Sides) -> ModVer
         requires: Vec::new(),
         sides,
         file: None,
+        file_name: Some(format!("{id}.jar").parse().unwrap()),
         manual_download: false,
         jar: Jar::NoMetadata,
     }

@@ -147,6 +147,7 @@ mod-id = "sodium"
 group = "user"
 version-id = "v1"
 file = "{HASH}"
+file-name = "sodium.jar"
 droppable = true
 status = "suspended"
 reason = {{ no-version-for = "26.2" }}
@@ -161,6 +162,7 @@ shadowed-by = "pack"
     );
     let lock: Lock = toml::from_str(&text).unwrap();
     assert_eq!(lock.mods[0].reason, Some(Reason::NoVersionFor("26.2".into())));
+    assert_eq!(lock.mods[0].file_name, Some("sodium.jar".parse().unwrap()));
     assert_eq!(lock.mods[1].shadowed_by, Some(ShadowedBy::Pack(PackWord::Pack)));
     let written = toml::to_string(&lock).unwrap();
     assert!(written.contains("resolved-at = 2026-11-28T14:02:11Z"), "{written}");

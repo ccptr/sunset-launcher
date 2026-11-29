@@ -43,6 +43,37 @@ string_id! {
     VersionId
 }
 
+/// The name of a file. It stays in the folder it's put in, on every platform.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FileName(String);
+
+impl FileName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for FileName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl FromStr for FileName {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, ParseError> {
+        let stays = !matches!(s, "" | "." | "..")
+            && !s.chars().any(|c| c.is_control() || "/\\:".contains(c));
+        match stays {
+            true => Ok(Self(s.to_owned())),
+            false => Err(ParseError::new("file name", s)),
+        }
+    }
+}
+
+serde_as_string!(FileName);
+
 /// Where content comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -97,3 +128,18 @@ impl FromStr for ModKey {
 }
 
 serde_as_string!(ModKey);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_stay_in_their_folder() {
+        for name in ["sodium-fabric-0.8.14+mc1.21.1.jar", "a b.zip", "..a.jar", "ü.jar"] {
+            assert_eq!(name.parse::<FileName>().unwrap().as_str(), name);
+        }
+        for name in ["", ".", "..", "../a.jar", "/a", "a\\b.jar", "C:a.jar", "a\0", "a\nb"] {
+            assert!(name.parse::<FileName>().is_err(), "{name:?}");
+        }
+    }
+}

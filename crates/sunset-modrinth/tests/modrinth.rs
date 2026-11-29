@@ -141,6 +141,7 @@ fn a_version() {
             requires: vec![],
             sides: Sides { client: Support::Required, server: Support::Unsupported },
             file: Some(hash),
+            file_name: Some("sodium-fabric-0.9.3+mc26.3.jar".parse().unwrap()),
             manual_download: false,
             jar: Jar::Unread,
         }
@@ -149,7 +150,7 @@ fn a_version() {
         v.file,
         RemoteFile {
             url: file["url"].as_str().unwrap().to_owned(),
-            name: "sodium-fabric-0.9.3+mc26.3.jar".to_owned(),
+            name: "sodium-fabric-0.9.3+mc26.3.jar".parse().unwrap(),
             size: file["size"].as_u64().unwrap(),
             hash,
         }
@@ -236,25 +237,25 @@ fn old_pre_releases_get_mojangs_names() {
     let versions = read(fixture!("pre-release"));
     assert_eq!(versions[0].version.game_versions, ["1.14 Pre-Release 1".into()]);
     // Its only file isn't marked as the main one.
-    assert_eq!(versions[0].file.name, "fabric-0.2.7%2Bbuild.122.jar");
+    assert_eq!(versions[0].file.name.as_str(), "fabric-0.2.7%2Bbuild.122.jar");
 }
 
 #[test]
 fn the_main_file() {
     let versions = read(fixture!("sodium-two-files"));
-    assert_eq!(versions[0].file.name, "sodium-fabric-mc1.20-0.4.10+build.27.jar");
+    assert_eq!(versions[0].file.name.as_str(), "sodium-fabric-mc1.20-0.4.10+build.27.jar");
     let mut raw: Vec<Value> = serde_json::from_str(fixture!("sodium-two-files")).unwrap();
     raw[0]["files"].as_array_mut().unwrap().reverse();
     let versions = read(&Value::from(raw.clone()).to_string());
-    assert_eq!(versions[0].file.name, "sodium-fabric-mc1.20-0.4.10+build.27.jar");
+    assert_eq!(versions[0].file.name.as_str(), "sodium-fabric-mc1.20-0.4.10+build.27.jar");
     raw[0]["files"][1]["primary"] = false.into();
     let versions = read(&Value::from(raw.clone()).to_string());
-    assert_eq!(versions[0].file.name, "sodium-fabric-mc1.20-0.4.10+build.27-sources.jar");
+    assert_eq!(versions[0].file.name.as_str(), "sodium-fabric-mc1.20-0.4.10+build.27-sources.jar");
     for file in raw[0]["files"].as_array_mut().unwrap() {
         file.as_object_mut().unwrap().remove("primary");
     }
     let versions = read(&Value::from(raw).to_string());
-    assert_eq!(versions[0].file.name, "sodium-fabric-mc1.20-0.4.10+build.27-sources.jar");
+    assert_eq!(versions[0].file.name.as_str(), "sodium-fabric-mc1.20-0.4.10+build.27-sources.jar");
 }
 
 #[test]
@@ -487,7 +488,7 @@ fn by_the_hash_of_another_of_its_files() {
     let server = Server::new(200, json!({ sources: raw[0] }).to_string());
     let hash = FileHash::from_hex(sources).unwrap();
     let found = server.modrinth().versions_by_hash(&[hash]).unwrap();
-    assert!(found[&hash].file.name.ends_with("-sources.jar"));
+    assert!(found[&hash].file.name.as_str().ends_with("-sources.jar"));
     assert_eq!(found[&hash].version.file, Some(hash));
 }
 

@@ -72,6 +72,10 @@ data root so hard links work between the store and instances.
   instances/<id>/
     instance.toml                spec (user-edited)
     instance.lock                state (launcher-written)
+    instance.lock.prev           the one before, for a rollback
+    instance.journal             a commit being carried out (see Committing)
+    instance.placed              what was placed in game/ (see Assembling mods/)
+    instance.busy                locked by the launcher that is working on it
     game/                        the game directory: saves, config, resourcepacks…
       mods/                      assembled at launch, never the source of truth
   backups/<instance>/<world>/<timestamp>.tar.zst
@@ -98,15 +102,21 @@ the store until a good one replaces it.
 
 Before each launch, `sunset-instance` makes `game/mods/` match the lock:
 
-1. Remove the files the previous lock put there (the lock records them).
-2. Check every active mod (above) and hard-link it from the store. When hard
+1. Remove the files listed in `instance.placed`, except those that changed.
+2. Check every active mod (above) and hard-link it from the store, under the
+   file name in the lock. When hard
    links fail (a different file system or Btrfs subvolume, or a file system
    without them), reflink it, or copy it where reflinks don't work either.
-3. Files in `mods/` that no lock put there are the user's. They're imported
+3. Files in `mods/` that aren't in `instance.placed`, or changed since (a mod
+   that updates itself), are the user's. They're imported
    into the user group as `source = "local"`: the jar moves into the store and
    is linked back like any other mod, so suspending or shadowing it works. It's
    also looked up by hash on Modrinth and CurseForge, and a match is offered as
    a tracked mod. Without one, its jar metadata alone decides compatibility.
+
+`instance.placed` lists the path and hash of every file the launcher placed. It
+is written before the files are, so a crash can't make one of ours look like the
+user's. A listed file that isn't there, or has another hash, is never removed.
 
 `resourcepacks/` and `shaderpacks/` get their managed files the same way.
 Unmanaged files there are left alone.
@@ -166,7 +176,7 @@ keep = 5                         # per world
 ### `instance.lock`
 
 Written only by the launcher, always whole, through a temporary file and a
-rename.
+rename. File names are in it so that launching needs no platform.
 
 ```toml
 format = 1
@@ -196,6 +206,7 @@ mod-id = "sodium"                # from the jar; what duplicates and dependencie
 group = "user"                   # user | pack
 version-id = "…"
 file = "sha512:…"
+file-name = "sodium-fabric-0.8.14+mc26.1.2.jar"
 droppable = true                 # the decision, after the guess and overrides
 status = "active"                # active | suspended | shadowed | disabled
 # reason = { no-version-for = "26.2" }      # when suspended
@@ -206,6 +217,9 @@ status = "active"                # active | suspended | shadowed | disabled
 # reason = "pack-suspended"
 # shadowed-by = "pack"                      # or another mod's key, when shadowed
 ```
+
+`instance.toml` belongs to the user: when the launcher changes it, only what
+changed is rewritten, and comments and layout stay.
 
 The lock keeps suspended mods' last good versions, so a restore that finds
 nothing newer can fall back to them if they turn out compatible again.
@@ -427,10 +441,8 @@ One instance's update, run by `sunset-core` on a worker thread:
   but never a world's newest.
 - **Downloading** writes into the store, verified by hash. Nothing in the
   instance changes yet.
-- **Committing** is the only step that changes the instance: pack files
-  (three-way, from the old lock's `pack.file` hashes), then the lock by
-  rename. The previous lock is kept as `instance.lock.prev` for a one-step
-  rollback of the mod set (worlds roll back through backups, not this).
+- **Committing** is the only step that changes the instance (see
+  [Committing](#committing)).
 
 When a launch-time check finds a change, the `at-launch` setting decides:
 `before` applies it and then launches; `after` launches now, downloads while
@@ -438,7 +450,31 @@ the game runs, and backs up and commits once it exits; `ask` (the default)
 prompts. Flags override it, and without a terminal `ask` means `before`. Nothing
 is backed up or committed while the game is running.
 
+### Committing
+
+A commit changes several files: the pack's files in `game/`, the lock, and
+`instance.lock.prev`. So it is first written down whole in `instance.journal`,
+which is renamed into place once every file it needs is in the store. That
+rename is the moment it happens:
+
+1. Before it, the instance is fully old.
+2. After it, the instance is fully new: whatever reads the lock takes the
+   journal's if there is one, and whoever opens the instance to change it
+   carries the journal out first. Each step can be done twice, so a crash in
+   the middle of that is fine too.
+3. Once everything is done, the journal is removed.
+
+Pack files are three-way, from the old lock's `pack.file` hashes. The journal
+says for each file which hash it expects to find, so one the user edits between
+a crash and carrying the journal out still counts as edited.
+
 ### Rollback
+
+`instance.lock.prev` allows a one-step rollback of the mod set (worlds roll back
+through backups, not this). It is a commit like any other, so the pack's files
+go back three-way too: those the user hasn't edited since get their old
+contents, which are in the store as long as a lock or `instance.lock.prev`
+names them. Rolling back again undoes it.
 
 Rolling back sets `held` in the lock and leaves `instance.toml` alone. A held
 instance gets no updates until `sunset resume`, and status shows the hold.

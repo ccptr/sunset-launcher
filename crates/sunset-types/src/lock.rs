@@ -4,7 +4,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::{FORMAT, FileHash, GameVersionId, ModKey, PackFile, VersionId};
+use crate::{FORMAT, FileHash, FileName, GameVersionId, ModKey, PackFile, VersionId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -141,6 +141,10 @@ pub struct LockedMod {
     pub version_id: Option<VersionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileHash>,
+    /// What it is called in the instance. Recorded so that launching needs no
+    /// platform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<FileName>,
     pub droppable: bool,
     pub status: Status,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,6 +162,8 @@ pub struct LockedContent {
     pub version_id: Option<VersionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileHash>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<FileName>,
     pub status: Status,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<Reason>,

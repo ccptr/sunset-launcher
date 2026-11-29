@@ -638,10 +638,11 @@ impl<'a> Attempt<'a> {
 
     fn locked_mod(&self, e: &Entry, droppable: bool) -> LockedMod {
         let running = e.version.filter(|_| e.active());
-        let (version_id, file) = match running {
-            Some(v) => (Some(v.id.clone()), v.file),
+        let (version_id, file, file_name) = match (running, e.locked) {
+            (Some(v), _) => (Some(v.id.clone()), v.file, v.file_name.clone()),
             // The last good version.
-            None => (e.locked.and_then(|l| l.version_id.clone()), e.locked.and_then(|l| l.file)),
+            (None, Some(l)) => (l.version_id.clone(), l.file, l.file_name.clone()),
+            (None, None) => (None, None, None),
         };
         let (status, reason, shadowed_by) = match &e.state {
             State::Active => (Status::Active, None, None),
@@ -662,6 +663,7 @@ impl<'a> Attempt<'a> {
             group: e.group,
             version_id,
             file,
+            file_name,
             droppable,
             status,
             reason,
@@ -687,6 +689,10 @@ impl<'a> Attempt<'a> {
                     file: match picked {
                         Some(v) => v.file,
                         None => locked.and_then(|l| l.file),
+                    },
+                    file_name: match picked {
+                        Some(v) => v.file_name.clone(),
+                        None => locked.and_then(|l| l.file_name.clone()),
                     },
                     status: match picked {
                         _ if !m.enabled => Status::Disabled,

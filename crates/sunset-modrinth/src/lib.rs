@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, HashMap};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use sunset_net::{Checksum, Client, Download, Error, encode};
-use sunset_types::{FileHash, GameVersionId, Loader, ModKey, ModVersion, PackVersion, VersionId};
+use sunset_types::{
+    FileHash, FileName, GameVersionId, Loader, ModKey, ModVersion, PackVersion, VersionId,
+};
 
 pub use raw::{Kind, Project, SearchHit, SearchResults};
 
@@ -60,7 +62,7 @@ pub struct Version {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteFile {
     pub url: String,
-    pub name: String,
+    pub name: FileName,
     pub size: u64,
     pub hash: FileHash,
 }
@@ -82,7 +84,7 @@ impl Version {
     /// or isn't a `.mrpack`.
     pub fn pack(&self) -> Option<PackVersion> {
         let v = &self.version;
-        let usable = !self.foreign && self.file.name.ends_with(".mrpack");
+        let usable = !self.foreign && self.file.name.as_str().ends_with(".mrpack");
         usable.then(|| PackVersion {
             id: v.id.clone(),
             number: v.number.clone(),

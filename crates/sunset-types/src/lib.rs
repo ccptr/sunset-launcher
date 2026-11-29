@@ -14,7 +14,7 @@ pub mod spec;
 pub use catalog::*;
 pub use game::{Family, GameRange, GameVersion, VersionKind};
 pub use hash::FileHash;
-pub use id::{GameVersionId, ModKey, Source, VersionId};
+pub use id::{FileName, GameVersionId, ModKey, Source, VersionId};
 pub use lock::*;
 pub use number::{Number, NumberRange};
 pub use policy::*;
