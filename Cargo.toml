@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sunset-types", "crates/sunset-resolve"]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,14 +11,23 @@ repository = "https://github.com/ccptr/sunset-launcher"
 publish = false
 
 [workspace.dependencies]
+sunset-net = { path = "crates/sunset-net" }
 sunset-resolve = { path = "crates/sunset-resolve" }
 sunset-types = { path = "crates/sunset-types" }
 
 jiff = { version = "0.2", default-features = false, features = ["std"] }
+percent-encoding = "2.3.2"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
+# TLS is rustls with the ring provider and the platform verifier, as in OSSteam.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha1 = "0.11.0"
+sha2 = "0.11.2"
 thiserror = "2.0.21"
 toml = "1.2"
+# sunset-net uses its `unversioned` modules, so a minor update may need changes there.
+ureq = { version = "3.5.2", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

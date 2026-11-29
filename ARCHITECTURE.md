@@ -432,6 +432,23 @@ At launch, the check has a short time limit (a few seconds). If it runs out,
 the game launches from the current lock and the check carries on in the
 background, applying next time.
 
+## Network
+
+`sunset-net` is the only crate that opens connections. TLS is rustls with ring
+and the platform's certificate verifier, as in OSSteam, and only HTTPS is
+allowed, also after a redirect.
+
+- **Retries.** Timeouts, dropped connections, 408, 429 and 5xx that can pass are
+  tried 4 times, waiting longer each time or as long as the server asks, up to
+  a minute. A host that can't be found counts as being offline and isn't
+  retried, so an offline launch isn't held up.
+- **Timeouts.** A download may take as long as it likes, but not go 30 seconds
+  without receiving anything.
+- **Downloads.** 8 at a time, each written beside its destination, checked
+  (size, SHA-512 or SHA-1), synced to disk and then renamed into place. A file
+  can have several URLs. The first failure stops the batch; files that had
+  finished stay.
+
 ## Launching
 
 ```rust
