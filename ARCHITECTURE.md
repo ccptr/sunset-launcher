@@ -474,7 +474,7 @@ a crash and carrying the journal out still counts as edited.
 through backups, not this). It is a commit like any other, so the pack's files
 go back three-way too: those the user hasn't edited since get their old
 contents, which are in the store as long as a lock or `instance.lock.prev`
-names them. Rolling back again undoes it.
+names them. Rolling back again goes forward again, still held.
 
 Rolling back sets `held` in the lock and leaves `instance.toml` alone. A held
 instance gets no updates until `sunset resume`, and status shows the hold.

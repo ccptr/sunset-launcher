@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Barrier;
+
+use sunset_instance::*;
+use sunset_types::*;
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let name = format!("sunset-instance-{name}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        Self(dir)
+    }
+
+    fn open(&self) -> Instances {
+        Instances::open(&self.0).unwrap()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn spec(name: &str) -> Spec {
+    toml::from_str(&format!(
+        "format = 1\nname = {name:?}\n[game]\npolicy = \"latest-release\"\n\
+         [[mod]]\nsource = \"modrinth\"\nproject = \"sodium\"\n"
+    ))
+    .unwrap()
+}
+
+fn lock(version: &str) -> Lock {
+    Lock::new(LockedGame { version: version.into(), data_version: Some(1), held: false })
+}
+
+fn installed(i: &Instance) -> String {
+    i.lock().unwrap().unwrap().game.version.to_string()
+}
+
+fn ids(instances: &Instances) -> Vec<String> {
+    instances.list().unwrap().iter().map(|i| i.id().to_string()).collect()
+}
+
+#[test]
+fn creating_and_finding() {
+    let dir = Dir::new("create");
+    let all = dir.open();
+    assert!(ids(&all).is_empty());
+    let first = all.create(&spec("Vanilla+")).unwrap();
+    let second = all.create(&spec("Vanilla!")).unwrap();
+    assert_eq!((first.id().as_str(), second.id().as_str()), ("vanilla", "vanilla-2"));
+    assert_eq!(ids(&all), ["vanilla", "vanilla-2"]);
+    assert_eq!(first.spec().unwrap(), spec("Vanilla+"));
+    assert!(first.game().is_dir());
+    assert_eq!(first.lock().unwrap(), None);
+    assert_eq!(all.get(second.id()).unwrap().spec().unwrap().name, "Vanilla!");
+    let e = all.get(&"nope".parse().unwrap()).unwrap_err();
+    assert!(matches!(e, Error::Missing(_)), "{e}");
+    let left: Vec<_> = fs::read_dir(dir.0.join("instances")).unwrap().collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+}
+
+#[test]
+fn what_isnt_an_instance_is_not_listed_or_replaced() {
+    let dir = Dir::new("others");
+    let all = dir.open();
+    let folder = dir.0.join("instances");
+    fs::create_dir(folder.join("empty")).unwrap();
+    fs::write(folder.join("file"), "").unwrap();
+    fs::create_dir(folder.join(".hidden")).unwrap();
+    fs::write(folder.join(".hidden/instance.toml"), "").unwrap();
+    // Broken ones are listed, or they'd seem to have disappeared.
+    fs::create_dir(folder.join("My Copy")).unwrap();
+    fs::write(folder.join("My Copy/instance.toml"), "nonsense").unwrap();
+    assert_eq!(ids(&all), ["My Copy"]);
+    assert!(all.list().unwrap()[0].spec().is_err());
+    assert_eq!(all.create(&spec("Empty")).unwrap().id().as_str(), "empty-2");
+    assert_eq!(all.create(&spec("File")).unwrap().id().as_str(), "file-2");
+}
+
+#[test]
+fn creating_at_the_same_time() {
+    let dir = Dir::new("race");
+    let all = dir.open();
+    let barrier = Barrier::new(8);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                barrier.wait();
+                all.create(&spec("Same")).unwrap();
+            });
+        }
+    });
+    assert_eq!(all.list().unwrap().len(), 8);
+}
+
+#[test]
+fn nonsense_is_not_created() {
+    let dir = Dir::new("nonsense");
+    let mut bad = spec("Bad");
+    bad.game.policy = GamePolicy::FollowPack;
+    let e = dir.open().create(&bad).unwrap_err();
+    assert!(e.to_string().contains("needs a [pack]"), "{e}");
+    assert_eq!(fs::read_dir(dir.0.join("instances")).unwrap().count(), 0);
+}
+
+#[test]
+fn one_claim_at_a_time() {
+    let dir = Dir::new("claim");
+    let all = dir.open();
+    let (i, other) = (all.create(&spec("A")).unwrap(), all.create(&spec("B")).unwrap());
+    let claim = i.claim().unwrap();
+    assert!(matches!(i.claim().unwrap_err(), Error::Busy(_)));
+    other.claim().unwrap();
+    // Reading needs no claim.
+    claim.commit(lock("26.1")).unwrap();
+    assert_eq!(installed(&i), "26.1");
+    drop(claim);
+    i.claim().unwrap();
+    fs::remove_dir_all(i.folder()).unwrap();
+    assert!(matches!(i.claim().unwrap_err(), Error::Missing(_)));
+}
+
+#[test]
+fn committing() {
+    let dir = Dir::new("commit");
+    let i = dir.open().create(&spec("A")).unwrap();
+    let claim = i.claim().unwrap();
+    claim.commit(lock("26.1")).unwrap();
+    assert!(i.previous().unwrap().is_none());
+    let written = i.lock().unwrap().unwrap();
+    assert!(written.resolved_at.is_some());
+    assert!(written.same_as(&lock("26.1")));
+    claim.commit(lock("26.2")).unwrap();
+    assert_eq!(installed(&i), "26.2");
+    assert_eq!(i.previous().unwrap(), Some(written));
+    let names: Vec<_> = fs::read_dir(i.folder())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.contains("journal") || n.contains("part"))
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
+}
+
+#[test]
+fn rolling_back_and_resuming() {
+    let dir = Dir::new("rollback");
+    let i = dir.open().create(&spec("A")).unwrap();
+    let claim = i.claim().unwrap();
+    let toml = fs::read_to_string(i.folder().join("instance.toml")).unwrap();
+    assert!(!claim.resume().unwrap());
+    assert!(matches!(claim.rollback().unwrap_err(), Error::NothingToRollBackTo(_)));
+    claim.commit(lock("26.1")).unwrap();
+    assert!(matches!(claim.rollback().unwrap_err(), Error::NothingToRollBackTo(_)));
+    claim.commit(lock("26.2")).unwrap();
+
+    let back = claim.rollback().unwrap();
+    assert!(back.game.held);
+    assert_eq!(i.lock().unwrap(), Some(back));
+    // And forward again, still held until it's resumed.
+    let forward = claim.rollback().unwrap();
+    assert_eq!(forward.game.version, "26.2".into());
+    assert!(forward.game.held);
+    assert!(claim.resume().unwrap());
+    assert!(!i.lock().unwrap().unwrap().game.held);
+    assert_eq!(installed(&i), "26.2");
+    assert!(!claim.resume().unwrap());
+    assert_eq!(fs::read_to_string(i.folder().join("instance.toml")).unwrap(), toml);
+}
+
+#[test]
+fn editing_keeps_comments() {
+    let dir = Dir::new("edit");
+    let i = dir.open().create(&spec("A")).unwrap();
+    let path = i.folder().join("instance.toml");
+    let text = fs::read_to_string(&path).unwrap() + "\n# mine\n";
+    fs::write(&path, &text).unwrap();
+    let claim = i.claim().unwrap();
+    claim.edit(|_| {}).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    let spec = claim.edit(|s| s.mods[0].enabled = false).unwrap();
+    assert_eq!(i.spec().unwrap(), spec);
+    assert!(!spec.mods[0].enabled);
+    assert!(fs::read_to_string(&path).unwrap().ends_with("# mine\n"));
+
+    let before = fs::read_to_string(&path).unwrap();
+    let e = claim.edit(|s| s.game.policy = GamePolicy::Exact).unwrap_err();
+    assert!(matches!(e, Error::Invalid(_)), "{e}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+}
+
+#[test]
+fn newer_formats_are_left_alone() {
+    let dir = Dir::new("newer");
+    let i = dir.open().create(&spec("A")).unwrap();
+    for (file, read) in [
+        ("instance.toml", (|i| i.spec().map(drop)) as fn(&Instance) -> Result<(), Error>),
+        ("instance.lock", |i| i.lock().map(drop)),
+        ("instance.lock.prev", |i| i.previous().map(drop)),
+        ("instance.journal", |i| i.lock().map(drop)),
+    ] {
+        // With something in it that this version doesn't know.
+        fs::write(i.folder().join(file), "format = 2\nnew = true\n").unwrap();
+        let e = read(&i).unwrap_err();
+        assert!(matches!(e, Error::Newer { format: 2, .. }), "{file}: {e}");
+    }
+    assert!(matches!(i.claim().unwrap_err(), Error::Newer { .. }));
+}
+
+#[test]
+fn damaged_files_say_which() {
+    let dir = Dir::new("damaged");
+    let i = dir.open().create(&spec("A")).unwrap();
+    fs::write(i.folder().join("instance.lock"), "format = 1\n[game").unwrap();
+    let e = i.lock().unwrap_err().to_string();
+    assert!(e.contains("instance.lock") && e.contains("TOML"), "{e}");
+}
