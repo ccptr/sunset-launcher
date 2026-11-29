@@ -18,7 +18,8 @@ this file says how the pieces fit.
   before that leaves the instance exactly as it was.
 - **Synchronous, with worker threads.** `ossteam-ui` has no async runtime
   (PLAN.md, GUI), so neither does the core. Blocking HTTP runs on a worker
-  pool; progress goes out as events.
+  pool; progress goes out as events. Nothing becomes async, in our code or
+  through a dependency, unless that's been decided for it specifically.
 - **The game isn't assumed to be Java.** Launching goes through a `Runtime`
   trait so Rust rewrites of Minecraft can be added later (see
   [Rust rewrites](#rust-rewrites)).
@@ -118,7 +119,8 @@ source = "modrinth"              # modrinth | curseforge
 project = "abc123"
 policy = { pack = "3.x", channel = "release" }   # see "Version ranges"
 droppable = "auto"               # auto | yes | no
-disabled = ["sodium-extra"]      # the user's overlay on the pack group
+disabled = ["sodium-extra"]      # the user's overlay: mod ids or keys
+# version = "Xy12…"              # with policy "exact"; absent = what's installed
 
 [[mod]]
 source = "modrinth"
@@ -126,6 +128,7 @@ project = "AANobbMI"             # Sodium
 policy = "latest"                # latest | exact | a range
 droppable = "auto"
 enabled = true
+# version = "…"                  # with policy = "exact"; absent = what's installed
 
 [[mod]]
 source = "local"
@@ -162,6 +165,7 @@ data-version = 4671              # the world version this game writes (example v
 version = "0.18.1"
 
 [pack]
+key = "modrinth:abc123"
 version-id = "Xy12…"
 version-number = "3.4.0"
 status = "active"                # active | suspended
@@ -180,7 +184,11 @@ droppable = true                 # the decision, after the guess and overrides
 status = "active"                # active | suspended | shadowed | disabled
 # reason = { no-version-for = "26.2" }      # when suspended
 # reason = { needs = "modrinth:P7dR8mSH" }  # suspended because a dependency is
-# shadowed-by = "pack"                      # when shadowed
+# reason = { needs-mod = "sodium" }         # the same, for a mod id its jar needs
+# reason = { no-loader-for = "26.2" }
+# reason = { incompatible-with = "modrinth:AANobbMI" }
+# reason = "pack-suspended"
+# shadowed-by = "pack"                      # or another mod's key, when shadowed
 ```
 
 The lock keeps suspended mods' last good versions, so a restore that finds
@@ -224,11 +232,16 @@ then launches.
 Pack version numbers aren't standardized, so ranges are checked leniently:
 
 1. Try to read a version as semver after stripping a leading `v` and taking
-   the first `\d+(\.\d+)*` run. `3.x` then means "major 3".
+   the first `\d+(\.\d+)*` run, skipping one that is a Minecraft version the
+   file targets if there's another (`mc1.21.1-0.6.0-fabric` is 0.6.0). `3.x`
+   then means "major 3". Mods use their jar's own version once it's been read.
 2. A pack whose versions mostly don't parse falls back to publish-date order,
    and only `latest` and `exact` are offered for it.
 3. The channel (`release`, `beta`, `alpha`) comes from the platform's own
    field, never from the version string.
+
+In a pack's policy, `mc` defaults to `exact` when `pack` is given and to
+`latest` otherwise. It only applies to `follow-pack` instances.
 
 ## Resolving
 

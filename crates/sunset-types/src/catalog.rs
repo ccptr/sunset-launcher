@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! What the platforms and the jars say exists. API clients fill these in; the
+//! resolver reads them.
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::{Channel, FileHash, GameVersionId, ModKey, Predicate, VersionId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Loader {
+    Fabric,
+    NeoForge,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoaderVersion {
+    pub version: String,
+    pub stable: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Support {
+    Required,
+    Optional,
+    Unsupported,
+    #[default]
+    Unknown,
+}
+
+/// Where a mod runs, according to its platform. CurseForge's `Client` tag
+/// without `Server` is client required, server unsupported.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sides {
+    pub client: Support,
+    pub server: Support,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Environment {
+    Any,
+    Client,
+    Server,
+}
+
+/// A mod id a jar provides, with its version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provided {
+    pub id: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JarDep {
+    pub id: String,
+    pub versions: Predicate,
+}
+
+/// What a jar's own metadata says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JarMeta {
+    pub id: String,
+    pub version: String,
+    pub environment: Environment,
+    /// Aliases (`provides`) and bundled jars.
+    pub provides: Vec<Provided>,
+    /// Required dependencies only, including `minecraft` and `fabricloader`.
+    pub depends: Vec<JarDep>,
+    /// What the loader refuses to start this mod with.
+    pub breaks: Vec<JarDep>,
+}
+
+impl JarMeta {
+    /// Every mod id the jar has, with its version. Its own comes first.
+    pub fn provided(&self) -> impl Iterator<Item = (&str, &str)> {
+        std::iter::once((self.id.as_str(), self.version.as_str()))
+            .chain(self.provides.iter().map(|p| (p.id.as_str(), p.version.as_str())))
+    }
+
+    pub fn satisfies(&self, dep: &JarDep) -> bool {
+        self.provided().any(|(id, version)| id == dep.id && dep.versions.matches(version))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Jar {
+    /// Not downloaded yet.
+    #[default]
+    Unread,
+    Read(JarMeta),
+    /// Read, and it has no metadata for a loader we know.
+    NoMetadata,
+}
+
+impl Jar {
+    pub fn meta(&self) -> Option<&JarMeta> {
+        match self {
+            Self::Read(meta) => Some(meta),
+            Self::Unread | Self::NoMetadata => None,
+        }
+    }
+}
+
+/// One version of a mod, resource pack or shader pack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModVersion {
+    pub id: VersionId,
+    /// The platform's version string, whatever it looks like.
+    pub number: String,
+    pub channel: Channel,
+    pub published: Timestamp,
+    pub game_versions: Vec<GameVersionId>,
+    /// Empty for resource and shader packs.
+    pub loaders: Vec<Loader>,
+    /// Required dependencies, as the platform lists them. Once the jar has
+    /// been read, they only say where to get what the jar depends on.
+    pub requires: Vec<ModKey>,
+    pub sides: Sides,
+    /// Absent when the platform doesn't give a SHA-512 (CurseForge) and the
+    /// file isn't downloaded yet.
+    pub file: Option<FileHash>,
+    /// The author blocks third-party downloads, so the user has to fetch it.
+    pub manual_download: bool,
+    pub jar: Jar,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackMod {
+    pub key: ModKey,
+    pub version: ModVersion,
+}
+
+/// A file a pack installs outside `mods/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackFile {
+    pub path: String,
+    pub hash: FileHash,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackContents {
+    pub mods: Vec<PackMod>,
+    pub files: Vec<PackFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackVersion {
+    pub id: VersionId,
+    pub number: String,
+    pub channel: Channel,
+    pub published: Timestamp,
+    pub game_versions: Vec<GameVersionId>,
+    pub loaders: Vec<Loader>,
+    pub manual_download: bool,
+    /// Absent until the pack file has been downloaded and read.
+    pub contents: Option<PackContents>,
+}
