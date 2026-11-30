@@ -10,7 +10,7 @@ use std::io;
 use std::path::PathBuf;
 
 pub use jar::{JarError, read_jar};
-pub use store::{Health, Placed, Store, hash_file};
+pub use store::{Health, Stamp, Store, hash_file};
 use sunset_types::FileHash;
 
 #[derive(Debug, thiserror::Error)]

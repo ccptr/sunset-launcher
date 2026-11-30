@@ -57,12 +57,12 @@ clock.
 
 Directories come from the platform convention (XDG on Linux, `%APPDATA%` on
 Windows, `~/Library/Application Support` on macOS). Everything sits under one
-data root so hard links work between the store and instances.
+data root so reflinks work between the store and instances.
 
 ```
 <data>/
   store/sha512/ab/cdef…          every mod, pack file and resource pack, stored once
-  store/checked/ab/cdef…         each one's size and time when last known good
+  store/checked/ab/cdef…         each one's size and time when last found good
   store/incoming/                files on their way into the store
   meta/                          cached manifests and API responses, with fetch times
   meta/jars/ab/cdef…             cached jar metadata
@@ -88,15 +88,20 @@ token in a file only the user can read (mode 0600).
 
 ### Checking the store
 
-A file that is hard-linked into an instance is the same file there, so
-something that writes to it in place (rather than replacing it, as most
-updaters do) changes the store and every other instance that has it.
+Files get from the store to an instance as a reflink, or as a copy where those
+don't work (ext4, NTFS, a different file system). They are never hard-linked: that
+would be the same file, so something that writes to it in place (rather than
+replacing it, as most updaters do) would change the store and every other
+instance that has it. The price is that without reflinks, each instance takes up
+the space of its own mods.
 
-So before a file is placed, `sunset-store` compares its size and modification
-time with those recorded when its contents were last known to be right, and
-hashes it again only if they differ. A damaged file is downloaded again, or
-reported if it's a local jar, which nothing else has a copy of. It is left in
-the store until a good one replaces it.
+Before a file is placed, `sunset-store` compares its size and modification time
+(its **stamp**) with those recorded when it was last found good, and hashes it
+again if they differ. A stamp less than about 2 seconds old is never recorded, as
+a later write could still get the same time, so a new file is hashed until it's
+that old. A program that writes to a file and restores its time isn't noticed. A
+damaged file is downloaded again, or reported if it's a local jar, which nothing
+else has a copy of. It is left in the store until a good one replaces it.
 
 ### Assembling `mods/`
 
@@ -113,9 +118,6 @@ If the instance already has that mod, the tracked one wins and the new jar is
 shadowed, so a mod that updates itself doesn't stop following its platform. The
 user is told, and can switch to the jar.
 
-If what was written to is a local jar, linked from the store, the store's only
-copy of it is gone. The new jar then takes the old one's place in the spec.
-
 Before each launch, after resolving, `game/mods/` is **assembled** to match the
 lock:
 
@@ -129,14 +131,17 @@ lock:
 3. `instance.placed` is written, with both what it listed before and what will be
    placed.
 4. Files the launcher placed that aren't wanted any more are removed, and the
-   missing ones are hard-linked from the store under the file name in the lock.
-   When hard links fail (a different file system or Btrfs subvolume, or a file
-   system without them), reflink it, or copy it where reflinks don't work either.
+   missing ones are reflinked or copied from the store under the file name in
+   the lock. What is to be removed is hashed first, whatever its stamp.
    A name that is taken, ignoring case, by a file that stays or an earlier mod
    gets the start of the file's hash added.
 5. `instance.placed` is written again, with only what was placed.
 
-`instance.placed` lists the path and hash of every file the launcher placed.
+`instance.placed` lists the path and hash of every file the launcher placed, and
+its stamp once it's old enough, so that unchanged files aren't read every launch.
+A file is synced when its stamp is first listed, not when it's placed: syncing
+150 fresh files takes a hard disk several seconds, and later on no time. Until
+then it's hashed, so one that a power cut left half-written is noticed.
 Since it has the old and new ones while files change, a crash can't make one of
 ours look like the user's. A listed file that has another hash is never removed
 unless it has been imported.

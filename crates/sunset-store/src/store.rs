@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
@@ -19,17 +19,9 @@ const JAR_FORMAT: u32 = 1;
 pub enum Health {
     Good,
     Missing,
-    /// Its contents aren't what its name says: something wrote to it, perhaps
-    /// through a hard link in an instance.
+    /// Its contents aren't what its name says: something wrote to it, or the disk
+    /// is failing.
     Damaged,
-}
-
-/// How a file got where it was placed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Placed {
-    Linked,
-    /// Hard links don't work there, so it was reflinked, or copied.
-    Copied,
 }
 
 /// `<data>/store` and the metadata kept about what is in it.
@@ -75,15 +67,13 @@ impl Store {
     /// Moves a file from [`incoming`](Self::incoming) into place. `hash` has to
     /// be its hash, from downloading it.
     pub fn adopt(&self, file: &Path, hash: &FileHash) -> Result<(), Error> {
-        // A good one stays, since instances are linked to it.
+        // A good one stays, with what is recorded about it.
         if self.check(hash)? == Health::Good {
             return fs::remove_file(file).map_err(|e| file_error(file, e));
         }
         let to = self.path(hash);
         create_parent(&to)?;
-        fs::rename(file, &to).map_err(|e| file_error(&to, e))?;
-        self.record(hash);
-        Ok(())
+        fs::rename(file, &to).map_err(|e| file_error(&to, e))
     }
 
     /// Copies a file into the store.
@@ -100,25 +90,18 @@ impl Store {
         Ok(hash)
     }
 
-    /// Remembers a file's size and modification time, once its contents are
-    /// known to be right. [`check`](Self::check) then needn't read it.
-    pub fn record(&self, hash: &FileHash) {
-        if let Some(stamp) = stamp(&self.path(hash)) {
-            self.write_cache(&sharded(&self.checked, hash), stamp.as_bytes());
-        }
-    }
-
-    /// Whether a file is still what it was. It is only read if its size or
-    /// modification time changed. A damaged one is left where it is, as it may
-    /// be the only copy; downloading it again replaces it.
+    /// Whether a file is still what it was. It is only read if its [`Stamp`] isn't
+    /// the one recorded when it was last found good. A damaged one is left where
+    /// it is, as it may be the only copy; downloading it again replaces it.
     pub fn check(&self, hash: &FileHash) -> Result<Health, Error> {
         let path = self.path(hash);
         let before = match fs::metadata(&path) {
-            Ok(_) => stamp(&path),
+            Ok(_) => Stamp::of(&path),
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Health::Missing),
             Err(e) => return Err(file_error(&path, e)),
         };
-        let recorded = fs::read_to_string(sharded(&self.checked, hash)).ok();
+        let record = sharded(&self.checked, hash);
+        let recorded = fs::read_to_string(&record).ok().map(Stamp);
         if before.is_some() && before == recorded {
             return Ok(Health::Good);
         }
@@ -126,54 +109,28 @@ impl Store {
             return Ok(Health::Damaged);
         }
         // Not if it was written to meanwhile.
-        if before == stamp(&path) {
-            self.record(hash);
+        if let Some(stamp) = before.filter(|before| Stamp::of(&path).as_ref() == Some(before)) {
+            self.write_cache(&record, stamp.0.as_bytes());
         }
         Ok(Health::Good)
     }
 
-    /// Whether the file at `path` is the one with this hash. It isn't read if it
-    /// is a link to the store's. Having the same size and modification time isn't
-    /// enough: several files can get them at once.
-    pub fn is(&self, hash: &FileHash, path: &Path) -> Result<bool, Error> {
-        // Something written through a link changed the store's as well.
-        if same_file::is_same_file(path, self.path(hash)).unwrap_or(false)
-            && self.check(hash)? == Health::Good
-        {
-            return Ok(true);
-        }
-        Ok(hash_file(path)? == *hash)
-    }
-
-    /// Puts a file at `to`, replacing what is there: a hard link if possible,
-    /// else a reflink, else a copy. [`check`](Self::check) it first.
-    pub fn place(&self, hash: &FileHash, to: &Path) -> Result<Placed, Error> {
-        self.place_with(hash, to, |from, to| fs::hard_link(from, to))
-    }
-
-    fn place_with(
-        &self,
-        hash: &FileHash,
-        to: &Path,
-        link: impl Fn(&Path, &Path) -> io::Result<()>,
-    ) -> Result<Placed, Error> {
-        let from = self.path(hash);
+    /// Puts a file at `to`, replacing what is there: a reflink if possible, else
+    /// a copy. Never a hard link, as whatever wrote to that would change the
+    /// store's. [`check`](Self::check) it first. It isn't synced, which takes long
+    /// for many files, so a power cut can leave half of it.
+    pub fn place(&self, hash: &FileHash, to: &Path) -> Result<(), Error> {
         if !self.contains(hash) {
             return Err(Error::Missing { hash: *hash });
         }
-        let folder = create_parent(to)?;
-        // Dropping it also matters after a rename: between two links to the
-        // same file, that does nothing and leaves both.
-        let part = Temp(unique(folder));
-        let placed = match link(&from, &part.0) {
-            Ok(()) => Placed::Linked,
-            Err(_) => {
-                reflink_copy::reflink_or_copy(&from, &part.0).map_err(|e| file_error(to, e))?;
-                Placed::Copied
-            }
-        };
-        fs::rename(&part.0, to).map_err(|e| file_error(to, e))?;
-        Ok(placed)
+        let part = Temp(unique(create_parent(to)?));
+        let error = |e| file_error(to, e);
+        reflink_copy::reflink_or_copy(self.path(hash), &part.0).map_err(error)?;
+        let file = File::options().write(true).open(&part.0).map_err(error)?;
+        // Some systems give it the time of the store's, which others may have.
+        file.set_modified(SystemTime::now()).map_err(error)?;
+        drop(file);
+        fs::rename(&part.0, to).map_err(error)
     }
 
     /// What a jar in the store says about itself. Each is only read once.
@@ -249,12 +206,30 @@ fn create_parent(path: &Path) -> Result<&Path, Error> {
     Ok(folder)
 }
 
-/// A file's size and modification time. None if they can't be had, and then it
-/// is read every time.
-fn stamp(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    Some(format!("{} {}", meta.len(), modified.as_nanos()))
+/// A file's size and modification time, to tell later whether it was written to
+/// without reading it. A program that restores the time isn't noticed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Stamp(String);
+
+impl Stamp {
+    /// How far apart two writes have to be to surely get different times: the
+    /// coarsest are FAT's.
+    const TICK: Duration = Duration::from_secs(2);
+
+    /// None if it can't be had, or if the file was written to just now: another
+    /// write might then get the same time. Such a file has to be read.
+    pub fn of(path: &Path) -> Option<Self> {
+        // Before looking at the file, so that its age is never overstated.
+        let now = SystemTime::now();
+        let meta = fs::metadata(path).ok()?;
+        let modified = meta.modified().ok()?;
+        if now.duration_since(modified).ok()? <= Self::TICK {
+            return None;
+        }
+        let modified = modified.duration_since(UNIX_EPOCH).ok()?;
+        Some(Self(format!("{} {}", meta.len(), modified.as_nanos())))
+    }
 }
 
 /// The hash of a file anywhere.
@@ -273,31 +248,5 @@ fn hash_into(from: &mut impl Read, to: &mut impl Write) -> io::Result<FileHash> 
         }
         hasher.update(&buffer[..n]);
         to.write_all(&buffer[..n])?;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Without hard links, so that writing to the instance's file leaves the
-    /// store's alone.
-    #[test]
-    fn falls_back_to_a_reflink_or_copy() {
-        let dir = std::env::temp_dir().join(format!("sunset-fallback-{}", std::process::id()));
-        let store = Store::open(&dir).unwrap();
-        let source = dir.join("source");
-        fs::write(&source, "hello").unwrap();
-        let hash = store.import(&source).unwrap();
-        let to = dir.join("mods/a.jar");
-        let fails = |_: &Path, _: &Path| Err(io::Error::from(ErrorKind::CrossesDevices));
-        for _ in 0..2 {
-            assert_eq!(store.place_with(&hash, &to, fails).unwrap(), Placed::Copied);
-            assert_eq!(fs::read(&to).unwrap(), b"hello");
-            fs::write(&to, "other").unwrap();
-            assert_eq!(fs::read(store.path(&hash)).unwrap(), b"hello");
-        }
-        assert_eq!(fs::read_dir(dir.join("mods")).unwrap().count(), 1);
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

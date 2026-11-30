@@ -860,7 +860,6 @@ name = "sunset-store"
 version = "0.1.0"
 dependencies = [
  "reflink-copy",
- "same-file",
  "serde",
  "serde_json",
  "sha2",

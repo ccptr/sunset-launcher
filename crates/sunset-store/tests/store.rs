@@ -2,7 +2,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha512};
 use sunset_store::*;
@@ -69,7 +69,7 @@ fn meta(jar: &[u8]) -> JarMeta {
     read(jar).unwrap().meta().unwrap().clone()
 }
 
-/// Writes to the file itself, as a hard link would let an instance do.
+/// Writes to the file itself, rather than replacing it.
 fn overwrite(path: &Path, at: u64, bytes: &[u8]) {
     let mut file = OpenOptions::new().write(true).open(path).unwrap();
     file.seek(SeekFrom::Start(at)).unwrap();
@@ -96,8 +96,22 @@ fn import_files_under_their_hash() {
     assert_eq!(leftovers(&dir), 0);
 }
 
+/// Makes it look as if it was last written to a while ago.
+fn age(path: &Path, seconds: u64) {
+    let time = SystemTime::now() - Duration::from_secs(seconds);
+    set_modified(path, time);
+}
+
+fn set_modified(path: &Path, time: SystemTime) {
+    OpenOptions::new().write(true).open(path).unwrap().set_modified(time).unwrap();
+}
+
+fn modified(path: &Path) -> SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
 #[test]
-fn adopting_again_keeps_the_linked_file() {
+fn adopting_again() {
     let dir = Dir::new("adopt");
     let store = dir.store();
     let h = hash(b"x");
@@ -106,26 +120,25 @@ fn adopting_again_keeps_the_linked_file() {
         fs::write(&part, b"x").unwrap();
         store.adopt(&part, &h).unwrap();
         assert!(!part.exists());
-        let to = dir.0.join("linked");
-        if !to.exists() {
-            store.place(&h, &to).unwrap();
-        }
+        assert_eq!(store.check(&h).unwrap(), Health::Good);
     }
-    // Still the same file: a write through one is seen through the other.
-    overwrite(&dir.0.join("linked"), 0, b"y");
-    assert_eq!(fs::read(store.path(&h)).unwrap(), b"y");
+    // A damaged one is replaced.
+    overwrite(&store.path(&h), 0, b"y");
+    let part = store.incoming();
+    fs::write(&part, b"x").unwrap();
+    store.adopt(&part, &h).unwrap();
+    assert_eq!(fs::read(store.path(&h)).unwrap(), b"x");
 }
 
 #[test]
-fn places_hard_links_and_replaces_what_is_there() {
+fn placing_replaces_what_is_there() {
     let dir = Dir::new("place");
     let store = dir.store();
     let a = store.import(&dir.file("a", b"aaa")).unwrap();
     let b = store.import(&dir.file("b", b"bbb")).unwrap();
     let to = dir.0.join("game/mods/mod.jar");
-    // The second time it already is that link.
     for h in [&a, &a, &b] {
-        assert_eq!(store.place(h, &to).unwrap(), Placed::Linked);
+        store.place(h, &to).unwrap();
         assert_eq!(fs::read(&to).unwrap(), fs::read(store.path(h)).unwrap());
         assert_eq!(fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
     }
@@ -133,6 +146,33 @@ fn places_hard_links_and_replaces_what_is_there() {
     assert!(store.contains(&b));
     assert!(matches!(store.place(&hash(b"no"), &to), Err(Error::Missing { .. })));
     assert!(!to.exists());
+}
+
+#[test]
+fn writes_to_a_placed_file_stay_there() {
+    let dir = Dir::new("separate");
+    let store = dir.store();
+    // Big enough that file systems don't keep it with its metadata.
+    let bytes = vec![7; 1 << 20];
+    let h = store.import(&dir.file("a", &bytes)).unwrap();
+    let (one, two) = (dir.0.join("one/a.jar"), dir.0.join("two/a.jar"));
+    store.place(&h, &one).unwrap();
+    store.place(&h, &two).unwrap();
+    overwrite(&one, 0, b"changed");
+    assert!(fs::read(store.path(&h)).unwrap() == bytes);
+    assert!(fs::read(&two).unwrap() == bytes);
+    assert_eq!(store.check(&h).unwrap(), Health::Good);
+}
+
+#[test]
+fn a_placed_file_has_its_own_time() {
+    let dir = Dir::new("time");
+    let store = dir.store();
+    let h = store.import(&dir.file("a", b"a")).unwrap();
+    age(&store.path(&h), 3600);
+    let to = dir.0.join("mods/a.jar");
+    store.place(&h, &to).unwrap();
+    assert!(modified(&to).elapsed().unwrap() < Duration::from_secs(60));
 }
 
 #[test]
@@ -146,27 +186,22 @@ fn a_folder_in_the_way_is_an_error() {
 }
 
 #[test]
-fn check_notices_writes_through_a_link() {
+fn check_notices_writes() {
     let dir = Dir::new("check");
     let store = dir.store();
     let h = store.import(&dir.file("a", b"hello")).unwrap();
     assert_eq!(store.check(&h).unwrap(), Health::Good);
     assert_eq!(store.check(&hash(b"no")).unwrap(), Health::Missing);
-    let to = dir.0.join("mods/a.jar");
-    store.place(&h, &to).unwrap();
-
-    std::thread::sleep(Duration::from_millis(20));
-    overwrite(&to, 0, b"J"); // The same size.
+    let path = store.path(&h);
+    age(&path, 10);
+    assert_eq!(store.check(&h).unwrap(), Health::Good);
+    overwrite(&path, 0, b"J"); // The same size.
     assert_eq!(store.check(&h).unwrap(), Health::Damaged);
     assert!(store.contains(&h), "left there");
     assert_eq!(store.check(&h).unwrap(), Health::Damaged);
-
-    // Importing it again repairs the store, and placing it the instance.
+    // Importing it again repairs it.
     store.import(&dir.file("a", b"hello")).unwrap();
     assert_eq!(store.check(&h).unwrap(), Health::Good);
-    assert_eq!(fs::read(&to).unwrap(), b"Jello");
-    store.place(&h, &to).unwrap();
-    assert_eq!(fs::read(&to).unwrap(), b"hello");
 }
 
 #[test]
@@ -175,18 +210,50 @@ fn check_reads_only_what_changed() {
     let store = dir.store();
     let h = store.import(&dir.file("a", b"hello")).unwrap();
     let path = store.path(&h);
-    let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    let touch = |t| OpenOptions::new().write(true).open(&path).unwrap().set_modified(t).unwrap();
-
-    // Touched but the same: good, and recorded anew.
-    touch(modified + Duration::from_secs(5));
+    age(&path, 10);
+    let time = modified(&path);
     assert_eq!(store.check(&h).unwrap(), Health::Good);
     // Wrong, but with the size and time recorded: not read.
     overwrite(&path, 0, b"J");
-    touch(modified + Duration::from_secs(5));
+    set_modified(&path, time);
     assert_eq!(store.check(&h).unwrap(), Health::Good);
-    touch(modified);
+    age(&path, 20);
     assert_eq!(store.check(&h).unwrap(), Health::Damaged);
+}
+
+/// What was written to just now may be written to again at the same time.
+#[test]
+fn check_trusts_no_recent_time() {
+    let dir = Dir::new("recent");
+    let store = dir.store();
+    let h = store.import(&dir.file("a", b"hello")).unwrap();
+    let path = store.path(&h);
+    let time = modified(&path);
+    assert_eq!(store.check(&h).unwrap(), Health::Good);
+    overwrite(&path, 0, b"J");
+    set_modified(&path, time);
+    assert_eq!(store.check(&h).unwrap(), Health::Damaged);
+}
+
+#[test]
+fn stamps() {
+    let dir = Dir::new("stamps");
+    let file = dir.file("a", b"hello");
+    assert_eq!(Stamp::of(&file), None, "too recent");
+    set_modified(&file, SystemTime::now() + Duration::from_secs(60));
+    assert_eq!(Stamp::of(&file), None, "in the future");
+    assert_eq!(Stamp::of(&dir.0.join("nope")), None);
+    age(&file, 10);
+    let time = modified(&file);
+    let stamp = Stamp::of(&file);
+    assert!(stamp.is_some());
+    assert_eq!(Stamp::of(&file), stamp);
+    fs::write(&file, b"longer").unwrap();
+    set_modified(&file, time);
+    assert_ne!(Stamp::of(&file), stamp);
+    fs::write(&file, b"jello").unwrap();
+    age(&file, 20);
+    assert_ne!(Stamp::of(&file), stamp);
 }
 
 #[test]
@@ -197,7 +264,6 @@ fn a_download_straight_to_its_path_is_checked_once() {
         let h = hash(b"good");
         fs::create_dir_all(store.path(&h).parent().unwrap()).unwrap();
         fs::write(store.path(&h), bytes).unwrap();
-        fs::remove_dir_all(dir.0.join("store/checked")).unwrap();
         assert_eq!(store.check(&h).unwrap(), expected);
     }
 }
@@ -292,26 +358,4 @@ fn jars_are_limited() {
     let many = json("a", &format!(r#","jars":[{many}]"#));
     let many = zip(&[("fabric.mod.json", many.as_bytes()), ("a.jar", &fabric("b", ""))]);
     assert!(matches!(read(&many), Err(JarError::TooMany)));
-}
-
-#[test]
-fn telling_whether_a_file_is_the_stores() {
-    let dir = Dir::new("is");
-    let store = dir.store();
-    let hash = store.import(&dir.file("a", b"hello")).unwrap();
-    let to = dir.0.join("mods/a.jar");
-    store.place(&hash, &to).unwrap();
-    assert!(store.is(&hash, &to).unwrap());
-    // Another file with the same contents is too.
-    assert!(store.is(&hash, &dir.file("b", b"hello")).unwrap());
-    assert!(!store.is(&hash, &dir.file("c", b"other")).unwrap());
-    // Of the same size, and made at the same time.
-    let modified = fs::metadata(&to).unwrap().modified().unwrap();
-    let twin = dir.file("d", b"jello");
-    OpenOptions::new().write(true).open(&twin).unwrap().set_modified(modified).unwrap();
-    assert!(!store.is(&hash, &twin).unwrap());
-    // Through the link, so the store's is changed the same way.
-    overwrite(&to, 0, b"hello, longer");
-    assert!(!store.is(&hash, &to).unwrap());
-    assert!(store.is(&hash, &dir.0.join("nope")).is_err());
 }

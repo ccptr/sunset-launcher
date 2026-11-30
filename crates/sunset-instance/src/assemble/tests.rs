@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::fs::OpenOptions;
 use std::io::{Cursor, Write};
+use std::time::{Duration, SystemTime};
 
 use sunset_types::{Group, LockedGame};
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -59,7 +60,7 @@ impl Test {
     fn put(&self, path: &str, bytes: &[u8]) -> PathBuf {
         let path = self.path(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        // Not into what is there, which may be a link.
+        // Not into what is there, as most programs replace a file.
         let _ = fs::remove_file(&path);
         fs::write(&path, bytes).unwrap();
         path
@@ -170,13 +171,7 @@ fn the_users_jars_are_imported() {
     let path = t.put("mods/My Mod.jar", &mine);
     let import = t.import();
     let key = local(&mine, &t);
-    let added = ImportedJar {
-        path,
-        key: key.clone(),
-        mod_id: "mine".into(),
-        already: None,
-        replaces: None,
-    };
+    let added = ImportedJar { path, key: key.clone(), mod_id: "mine".into(), already: None };
     assert_eq!(import.added, [added]);
     assert_eq!(t.local()[0].file_name, Some("My Mod.jar".parse().unwrap()));
     // Only once.
@@ -268,7 +263,6 @@ fn the_tracked_mod_wins() {
     t.put("mods/sodium.jar", &jar("sodium", 2));
     let import = t.import();
     assert_eq!(import.added[0].already, Some(modrinth("sodium")));
-    assert_eq!(import.added[0].replaces, None);
     // Whether or not it's resolved before the launch (a held instance isn't).
     assert_eq!(t.assemble().removed, [t.path("mods/sodium.jar")]);
     t.assert_mods(&["sodium.jar"]);
@@ -292,51 +286,122 @@ fn what_isnt_imported_is_not_removed() {
     assert_eq!(fs::read(t.path("mods/a.jar")).unwrap(), jar("a", 2));
 }
 
+/// Writes to the file itself, rather than replacing it.
+fn overwrite(path: &Path, bytes: &[u8]) {
+    let mut file = OpenOptions::new().write(true).truncate(true).open(path).unwrap();
+    file.write_all(bytes).unwrap();
+}
+
+fn modified(path: &Path) -> SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
+fn set_modified(path: &Path, time: SystemTime) {
+    OpenOptions::new().write(true).open(path).unwrap().set_modified(time).unwrap();
+}
+
+/// Makes it look as if it was last written to a while ago.
+fn age(path: &Path) {
+    set_modified(path, SystemTime::now() - Duration::from_secs(10));
+}
+
+/// The store has its own copy, so there is nothing to download again.
 #[test]
-fn written_to_through_the_link() {
-    let t = Test::new("through");
+fn written_to_in_place() {
+    let t = Test::new("in-place");
     let a = t.locked("sodium", 1, "a.jar");
     t.commit(vec![a.clone()]);
     t.assemble();
-    let write = |path: &str, bytes: &[u8]| {
-        let mut file = OpenOptions::new().write(true).truncate(true).open(t.path(path)).unwrap();
-        file.write_all(bytes).unwrap();
-    };
-    // Not of the same size, as it happens too soon for the time to differ.
-    write("mods/a.jar", &jar("sodium", 123_456));
-    assert_eq!(t.store.check(&a.file.unwrap()).unwrap(), Health::Damaged);
+    overwrite(&t.path("mods/a.jar"), &jar("sodium", 2));
+    assert_eq!(t.store.check(&a.file.unwrap()).unwrap(), Health::Good);
     assert_eq!(t.import().added[0].already, Some(modrinth("sodium")));
-    let Err(Error::BadFiles(bad)) = t.claim.assemble(&t.store) else { panic!() };
-    assert_eq!(bad[0].key, modrinth("sodium"));
-    // Once it's downloaded again.
-    t.stored(&jar("sodium", 1));
-    t.assemble();
-    t.assert_mods(&["a.jar"]);
+    assert_eq!(t.assemble().removed, [t.path("mods/a.jar")]);
     assert_eq!(fs::read(t.path("mods/a.jar")).unwrap(), jar("sodium", 1));
 }
 
-/// The same, but the store's was the only copy.
+/// Nor is anything lost if it can't be downloaded. The one that is tracked wins,
+/// as for any other.
 #[test]
-fn a_local_jar_written_to_through_the_link_is_replaced() {
-    let t = Test::new("through-local");
+fn a_local_jar_written_to_in_place() {
+    let t = Test::new("in-place-local");
     let mine = jar("mine", 1);
     t.put("mods/mine.jar", &mine);
     t.import();
     let key = local(&mine, &t);
-    t.claim.edit(|s| s.mods[1].droppable = sunset_types::Droppable::Yes).unwrap();
     t.commit(vec![LockedMod { key: key.clone(), ..t.locked("mine", 1, "mine.jar") }]);
     t.assemble();
-    let path = t.path("mods/mine.jar");
-    let mut file = OpenOptions::new().write(true).truncate(true).open(&path).unwrap();
-    file.write_all(&jar("mine", 123_456)).unwrap();
-    drop(file);
-    let import = t.import();
-    assert_eq!(import.added[0].replaces, Some(key));
-    assert_eq!(import.added[0].already, None);
-    let mods = t.local();
-    assert_eq!(mods.len(), 1);
-    assert_eq!(mods[0].key, local(&jar("mine", 123_456), &t));
-    assert_eq!(mods[0].droppable, sunset_types::Droppable::Yes);
+    overwrite(&t.path("mods/mine.jar"), &jar("mine", 2));
+    assert_eq!(t.import().added[0].already, Some(key.clone()));
+    t.assemble();
+    t.assert_mods(&["mine.jar"]);
+    assert_eq!(fs::read(t.path("mods/mine.jar")).unwrap(), mine);
+    let keys: Vec<_> = t.local().into_iter().map(|m| m.key).collect();
+    assert_eq!(keys, [key, local(&jar("mine", 2), &t)]);
+    assert!(t.store.contains(&t.stored(&jar("mine", 2))));
+}
+
+/// Even if it's of the same size, at the same time.
+#[test]
+fn written_to_right_after_it_was_placed() {
+    let t = Test::new("right-after");
+    t.commit(vec![t.locked("sodium", 1, "a.jar")]);
+    t.assemble();
+    t.assemble();
+    let path = t.path("mods/a.jar");
+    let time = modified(&path);
+    overwrite(&path, &jar("sodium", 2));
+    set_modified(&path, time);
+    assert_eq!(t.import().added.len(), 1);
+}
+
+#[test]
+fn what_is_unchanged_is_not_read() {
+    let t = Test::new("not-read");
+    t.commit(vec![t.locked("sodium", 1, "a.jar")]);
+    t.assemble();
+    let list = || fs::read_to_string(t.instance.placed_path()).unwrap();
+    assert!(!list().contains("stamp"));
+    let path = t.path("mods/a.jar");
+    age(&path);
+    t.assemble();
+    let listed = list();
+    assert!(listed.contains("stamp"));
+    t.assemble();
+    assert_eq!(list(), listed);
+    // So this isn't noticed.
+    let time = modified(&path);
+    overwrite(&path, &jar("sodium", 2));
+    set_modified(&path, time);
+    assert!(t.import().added.is_empty());
+    t.assemble();
+    assert_eq!(list(), listed);
+    // But it's not removed unread, nor written over.
+    t.commit(vec![t.locked("sodium", 3, "a.jar")]);
+    t.assemble();
+    assert_eq!(fs::read(&path).unwrap(), jar("sodium", 2));
+    assert_eq!(t.files("mods").len(), 2);
+    // It's the user's now.
+    assert_eq!(t.import().added.len(), 1);
+    t.assemble();
+    t.assert_mods(&["a.jar"]);
+    assert_eq!(fs::read(&path).unwrap(), jar("sodium", 3));
+}
+
+/// A stamp isn't kept for a file that is placed anew.
+#[test]
+fn stamps_are_of_what_is_there() {
+    let t = Test::new("stamp-new");
+    t.commit(vec![t.locked("a", 1, "a.jar")]);
+    t.assemble();
+    let path = t.path("mods/a.jar");
+    age(&path);
+    t.assemble();
+    let time = modified(&path);
+    fs::remove_file(&path).unwrap();
+    t.assemble();
+    overwrite(&path, &jar("a", 2));
+    set_modified(&path, time);
+    assert_eq!(t.import().added.len(), 1);
 }
 
 #[test]
@@ -448,6 +513,10 @@ fn crashes_at_every_step() {
             t.locked("same", 1, "same.jar"),
             t.locked("broken", 1, "broken.jar"),
         ]);
+        // Some with a stamp, and some without.
+        t.assemble();
+        age(&t.path("mods/old.jar"));
+        age(&t.path("mods/same.jar"));
         t.assemble();
         t.put("mods/mine.jar", &jar("mine", 1));
         t.put("mods/sodium.jar", &jar("sodium", 9));
@@ -504,7 +573,7 @@ fn crashes_at_every_step() {
     assert!(steps > 15, "{steps}");
 }
 
-/// As where hard links don't work.
+/// What counts is what is in them.
 #[test]
 fn copies_are_ours_too() {
     let t = Test::new("copies");

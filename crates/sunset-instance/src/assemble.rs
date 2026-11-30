@@ -34,9 +34,6 @@ pub struct ImportedJar {
     /// What the instance already has that is the same mod. It shadows the jar,
     /// unless it's suspended or only there because something depends on it.
     pub already: Option<ModKey>,
-    /// The local jar it is in the place of: it was written to where it was
-    /// placed, and that changed the store's only copy.
-    pub replaces: Option<ModKey>,
 }
 
 /// A jar that was left alone.
@@ -86,16 +83,28 @@ struct Plan {
     set_aside: Vec<(PathBuf, PathBuf)>,
     superseded: Vec<PathBuf>,
     /// Placed before, and not wanted any more.
-    old: Vec<PathBuf>,
+    old: Vec<(PathBuf, FileHash)>,
     place: Vec<(FileHash, PathBuf)>,
     /// All that the launcher will have placed there.
     placed: Vec<PlacedFile>,
 }
 
+impl Plan {
+    /// Whether what is to be removed is what the launcher placed, by its contents.
+    fn old_are_ours(&self) -> Result<bool, Error> {
+        for (path, hash) in &self.old {
+            if hash_file(path)? != *hash {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
 /// What a file in one of the folders is.
 enum Found {
     /// As it was placed.
-    Ours(FileHash),
+    Ours(PlacedFile),
     Superseded,
     /// Was placed, but isn't a mod any more.
     Broken,
@@ -120,7 +129,7 @@ impl Claim {
             }
             let rel = relative(MODS, &name);
             if let Some(rel) = &rel
-                && placed.unchanged(store, rel, &path)?.is_some()
+                && placed.unchanged(rel, &path)?.is_some()
             {
                 continue;
             }
@@ -150,33 +159,13 @@ impl Claim {
                 continue;
             }
             let file_name = name.to_str().and_then(|n| n.parse().ok());
-            let mut replaces = None;
-            for old in rel.iter().flat_map(|rel| placed.hashes(rel)) {
-                let old_key = ModKey::Local(Box::new(old));
-                if spec.mods.iter().any(|m| m.key == old_key)
-                    && store.check(&old)? == Health::Damaged
-                {
-                    replaces = Some(old_key);
-                }
-            }
             let same = |m: &&LockedMod| m.mod_id.as_ref() == Some(&meta.id);
-            let already = match replaces {
-                Some(_) => None,
-                None => lock.iter().flat_map(|l| &l.mods).find(same).map(|m| m.key.clone()),
-            };
+            let already = lock.iter().flat_map(|l| &l.mods).find(same).map(|m| m.key.clone());
             new.push(ModSpec { file_name, ..ModSpec::new(key.clone()) });
-            import.added.push(ImportedJar { path, key, mod_id: meta.id, already, replaces });
+            import.added.push(ImportedJar { path, key, mod_id: meta.id, already });
         }
         if !new.is_empty() {
-            self.edit(|spec| {
-                for (jar, new) in import.added.iter().zip(new) {
-                    match spec.mods.iter_mut().find(|m| Some(&m.key) == jar.replaces.as_ref()) {
-                        // With the settings it had.
-                        Some(m) => (m.key, m.file_name) = (new.key, new.file_name),
-                        None => spec.mods.push(new),
-                    }
-                }
-            })?;
+            self.edit(|spec| spec.mods.extend(new))?;
         }
         Ok(import)
     }
@@ -193,9 +182,16 @@ impl Claim {
         for folder in &folders {
             let path = self.game().join(folder.name);
             file::clean(&path);
-            plans.push(plan(store, folder, path, &placed, &spec, lock.as_ref())?);
+            let mut todo = plan(store, folder, &path, &placed, &spec, lock.as_ref())?;
+            // Nothing is removed for its stamp alone.
+            if !todo.old_are_ours()? {
+                let placed = placed.without_stamps();
+                todo = plan(store, folder, &path, &placed, &spec, lock.as_ref())?;
+            }
+            plans.push(todo);
         }
-        let new = Placed::new(plans.iter().flat_map(|p| p.placed.iter().cloned()));
+        let mut new = Placed::new(plans.iter().flat_map(|p| p.placed.iter().cloned()));
+        new.sync_new(&placed, &self.game());
         let both = placed.and(&new);
         if both != placed {
             both.write(self)?;
@@ -264,7 +260,7 @@ fn check(store: &Store, folders: &[Folder]) -> Result<(), Error> {
 fn plan(
     store: &Store,
     folder: &Folder,
-    path: PathBuf,
+    path: &Path,
     placed: &Placed,
     spec: &Spec,
     lock: Option<&Lock>,
@@ -274,14 +270,14 @@ fn plan(
     let mut broken = Vec::new();
     // In lowercase, as some file systems don't tell the cases apart.
     let mut taken = HashSet::new();
-    for (name, is_file) in list(&path)? {
+    for (name, is_file) in list(path)? {
         let at = path.join(&name);
         let found = match is_file {
             true => classify(store, folder, &name, &at, placed, spec, lock)?,
             false => Found::Theirs,
         };
         match found {
-            Found::Ours(hash) => ours.push((name, hash)),
+            Found::Ours(file) => ours.push((name, file)),
             Found::Superseded => plan.superseded.push(at),
             Found::Broken => broken.push((name, at)),
             Found::Theirs => drop(taken.insert(name.to_string_lossy().to_lowercase())),
@@ -303,15 +299,21 @@ fn plan(
     for wanted in folder.wanted.iter().filter(|w| hashes.insert(w.hash)) {
         let name = free(&taken, file_names(wanted, folder.extension));
         taken.insert(name.to_lowercase());
-        if !ours.iter().any(|(n, hash)| *n == *name && *hash == wanted.hash) {
+        let there = ours.iter().find(|(n, file)| *n == *name && file.hash == wanted.hash);
+        if there.is_none() {
             plan.place.push((wanted.hash, path.join(&name)));
         }
-        plan.placed.push(PlacedFile { path: format!("{}/{name}", folder.name), hash: wanted.hash });
+        plan.placed.push(PlacedFile {
+            path: format!("{}/{name}", folder.name),
+            hash: wanted.hash,
+            stamp: there.and_then(|(_, file)| file.stamp.clone()),
+        });
         names.insert((OsString::from(name), wanted.hash));
     }
-    let old = ours.into_iter().filter(|file| !names.contains(file));
-    plan.old = old.map(|(name, _)| path.join(name)).collect();
-    plan.folder = path;
+    let old = ours.into_iter().map(|(name, file)| (name, file.hash));
+    let old = old.filter(|file| !names.contains(file));
+    plan.old = old.map(|(name, hash)| (path.join(name), hash)).collect();
+    plan.folder = path.to_owned();
     Ok(plan)
 }
 
@@ -326,9 +328,9 @@ fn classify(
 ) -> Result<Found, Error> {
     let rel = relative(folder.name, name);
     if let Some(rel) = &rel
-        && let Some(hash) = placed.unchanged(store, rel, at)?
+        && let Some(file) = placed.unchanged(rel, at)?
     {
-        return Ok(Found::Ours(hash));
+        return Ok(Found::Ours(file));
     }
     if folder.name != MODS || !is_jar(name) {
         return Ok(Found::Theirs);
@@ -366,7 +368,7 @@ fn carry_out(store: &Store, plan: Plan, done: &mut Assembled) -> Result<(), Erro
         done.removed.push(path);
     }
     // First, as a new name may only differ in case.
-    for path in plan.old {
+    for (path, _) in plan.old {
         file::delete(&path)?;
     }
     if !plan.place.is_empty() {
