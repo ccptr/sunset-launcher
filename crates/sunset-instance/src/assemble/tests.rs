@@ -171,7 +171,13 @@ fn the_users_jars_are_imported() {
     let path = t.put("mods/My Mod.jar", &mine);
     let import = t.import();
     let key = local(&mine, &t);
-    let added = ImportedJar { path, key: key.clone(), mod_id: "mine".into(), already: None };
+    let added = ImportedJar {
+        path,
+        key: key.clone(),
+        mod_id: "mine".into(),
+        already: None,
+        replaces: None,
+    };
     assert_eq!(import.added, [added]);
     assert_eq!(t.local()[0].file_name, Some("My Mod.jar".parse().unwrap()));
     // Only once.
@@ -319,25 +325,240 @@ fn written_to_in_place() {
     assert_eq!(fs::read(t.path("mods/a.jar")).unwrap(), jar("sodium", 1));
 }
 
-/// Nor is anything lost if it can't be downloaded. The one that is tracked wins,
-/// as for any other.
+impl Test {
+    /// Imports a jar of "mine", and has the launcher place it as `mine.jar`.
+    fn placed_local(&self, n: u32) -> LockedMod {
+        self.put("mods/mine.jar", &jar("mine", n));
+        self.import();
+        let mine = self.locked_local("mine", n);
+        self.commit(vec![mine.clone()]);
+        self.assemble();
+        self.assert_mods(&["mine.jar"]);
+        mine
+    }
+
+    fn locked_local(&self, id: &str, n: u32) -> LockedMod {
+        let key = local(&jar(id, n), self);
+        LockedMod { key, ..self.locked(id, n, &format!("{id}.jar")) }
+    }
+
+    #[track_caller]
+    fn assert_local(&self, jars: &[(&str, u32)]) {
+        let keys: Vec<_> = self.local().into_iter().map(|m| m.key).collect();
+        let expected: Vec<_> = jars.iter().map(|(id, n)| local(&jar(id, *n), self)).collect();
+        assert_eq!(keys, expected);
+    }
+
+    #[track_caller]
+    fn assert_mine(&self, n: u32) {
+        self.assert_mods(&["mine.jar"]);
+        assert_eq!(fs::read(self.path("mods/mine.jar")).unwrap(), jar("mine", n));
+    }
+}
+
+/// Whether written to in place or replaced, and whether or not it's resolved.
 #[test]
-fn a_local_jar_written_to_in_place() {
-    let t = Test::new("in-place-local");
-    let mine = jar("mine", 1);
-    t.put("mods/mine.jar", &mine);
-    t.import();
-    let key = local(&mine, &t);
-    t.commit(vec![LockedMod { key: key.clone(), ..t.locked("mine", 1, "mine.jar") }]);
-    t.assemble();
+fn a_changed_local_jar_is_used_from_then_on() {
+    for in_place in [true, false] {
+        let t = Test::new(&format!("changed-{in_place}"));
+        let change = |n| match in_place {
+            true => overwrite(&t.path("mods/mine.jar"), &jar("mine", n)),
+            false => drop(t.put("mods/mine.jar", &jar("mine", n))),
+        };
+        let one = t.placed_local(1);
+        t.claim.edit(|s| s.mods[1].droppable = sunset_types::Droppable::Yes).unwrap();
+        change(2);
+        let added = t.import().added;
+        assert_eq!((&added[0].replaces, &added[0].already), (&Some(one.key), &None));
+        t.assert_local(&[("mine", 2)]);
+        // Not resolved, as in a held instance. However often it's launched.
+        for _ in 0..3 {
+            assert_eq!(t.assemble(), Assembled::default());
+            t.assert_mine(2);
+            assert!(t.import().added.is_empty());
+            t.assert_local(&[("mine", 2)]);
+        }
+        // Nor do they pile up.
+        change(3);
+        let added = t.import().added;
+        assert_eq!(added[0].replaces, Some(local(&jar("mine", 2), &t)));
+        assert_eq!(added[0].already, None);
+        t.assert_local(&[("mine", 3)]);
+        assert_eq!(t.local()[0].droppable, sunset_types::Droppable::Yes);
+        assert_eq!(t.local()[0].file_name, Some("mine.jar".parse().unwrap()));
+        t.assemble();
+        t.assert_mine(3);
+        // Resolved.
+        let three = t.locked_local("mine", 3);
+        t.commit(vec![three.clone()]);
+        t.assemble();
+        t.assert_mine(3);
+        assert!(t.import().added.is_empty());
+        t.commit(vec![LockedMod { status: Status::Suspended, ..three }]);
+        assert_eq!(t.assemble(), Assembled::default());
+        t.assert_mods(&[]);
+    }
+}
+
+#[test]
+fn a_rollback_gets_the_local_jar_from_before() {
+    let t = Test::new("rollback");
+    t.placed_local(1);
     overwrite(&t.path("mods/mine.jar"), &jar("mine", 2));
-    assert_eq!(t.import().added[0].already, Some(key.clone()));
+    t.import();
+    t.commit(vec![t.locked_local("mine", 2)]);
     t.assemble();
-    t.assert_mods(&["mine.jar"]);
-    assert_eq!(fs::read(t.path("mods/mine.jar")).unwrap(), mine);
-    let keys: Vec<_> = t.local().into_iter().map(|m| m.key).collect();
-    assert_eq!(keys, [key, local(&jar("mine", 2), &t)]);
-    assert!(t.store.contains(&t.stored(&jar("mine", 2))));
+    t.assert_mine(2);
+    t.claim.rollback().unwrap();
+    for _ in 0..2 {
+        assert!(t.import().added.is_empty());
+        t.assemble();
+        t.assert_mine(1);
+    }
+    t.assert_local(&[("mine", 2)]);
+}
+
+#[test]
+fn a_local_jar_that_becomes_another_mod_is_not_replaced() {
+    let t = Test::new("another");
+    t.placed_local(1);
+    t.put("mods/mine.jar", &jar("other", 1));
+    assert_eq!(t.import().added[0].replaces, None);
+    t.assert_local(&[("mine", 1), ("other", 1)]);
+    t.assemble();
+    let files = t.files("mods");
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert_eq!(fs::read(t.path("mods/mine.jar")).unwrap(), jar("other", 1));
+}
+
+#[test]
+fn a_local_jar_changed_before_it_was_placed() {
+    let t = Test::new("unplaced");
+    t.put("mods/mine.jar", &jar("mine", 1));
+    t.import();
+    t.put("mods/mine.jar", &jar("mine", 2));
+    assert_eq!(t.import().added[0].replaces, Some(local(&jar("mine", 1), &t)));
+    t.assert_local(&[("mine", 2)]);
+    // One with another name is another jar.
+    t.put("mods/second.jar", &jar("mine", 3));
+    assert_eq!(t.import().added[0].replaces, None);
+    t.assert_local(&[("mine", 2), ("mine", 3)]);
+    // And so is another mod, or what is put there while it's turned off.
+    t.put("mods/mine.jar", &jar("other", 1));
+    assert_eq!(t.import().added[0].replaces, None);
+    t.claim.edit(|s| s.mods.iter_mut().for_each(|m| m.enabled = false)).unwrap();
+    t.put("mods/mine.jar", &jar("mine", 4));
+    assert_eq!(t.import().added[0].replaces, None);
+}
+
+/// The user has both, and the one that was shadowed is put where the other was.
+#[test]
+fn a_local_jar_changed_to_one_the_spec_has() {
+    let t = Test::new("swap");
+    let one = t.placed_local(1);
+    t.put("mods/second.jar", &jar("mine", 2));
+    assert_eq!(t.import().added[0].already, Some(one.key.clone()));
+    t.assemble();
+    t.assert_local(&[("mine", 1), ("mine", 2)]);
+    let two = LockedMod { status: Status::Shadowed, ..t.locked_local("mine", 2) };
+    t.commit(vec![one.clone(), two]);
+    overwrite(&t.path("mods/mine.jar"), &jar("mine", 2));
+    assert_eq!(t.import().added[0].replaces, Some(one.key));
+    t.assert_local(&[("mine", 2)]);
+    assert!(t.import().added.is_empty());
+    t.assert_local(&[("mine", 2)]);
+}
+
+/// There is another of the mod, which the user turned off.
+#[test]
+fn a_changed_local_jar_is_not_one_that_is_off() {
+    let t = Test::new("off");
+    t.put("mods/off.jar", &jar("mine", 7));
+    t.import();
+    fs::remove_file(t.path("mods/off.jar")).unwrap();
+    t.placed_local(1);
+    t.claim.edit(|s| s.mods[1].enabled = false).unwrap();
+    for n in [2, 3] {
+        overwrite(&t.path("mods/mine.jar"), &jar("mine", n));
+        assert!(t.import().added[0].replaces.is_some());
+        t.assert_local(&[("mine", 7), ("mine", n)]);
+        t.assemble();
+        t.assert_mine(n);
+    }
+}
+
+/// Or both would be loaded.
+#[test]
+fn another_jar_of_a_changed_local_mod() {
+    let t = Test::new("third");
+    t.placed_local(1);
+    overwrite(&t.path("mods/mine.jar"), &jar("mine", 2));
+    t.put("mods/third.jar", &jar("mine", 3));
+    t.import();
+    t.assert_local(&[("mine", 2), ("mine", 3)]);
+    assert_eq!(t.assemble().removed, [t.path("mods/third.jar")]);
+    t.assert_mine(2);
+}
+
+/// Two jars could be what a mod was changed to: one is where it was placed, and
+/// the other has the name the spec has for it.
+#[test]
+fn a_local_mod_is_replaced_once() {
+    let t = Test::new("once");
+    t.put("mods/mine.jar", &jar("mine", 1));
+    t.import();
+    let one = t.locked_local("mine", 1);
+    t.put("mods/mine.jar", b"not a mod");
+    t.commit(vec![one.clone()]);
+    t.assemble();
+    let name = format!("mods/mine-{}.jar", &one.file.unwrap().to_hex()[..8]);
+    overwrite(&t.path(&name), &jar("mine", 2));
+    t.put("mods/mine.jar", &jar("mine", 3));
+    let added = t.import().added;
+    let replaces: Vec<_> = added.into_iter().map(|a| a.replaces).collect();
+    assert_eq!(replaces, [Some(one.key), None]);
+    t.assert_local(&[("mine", 2), ("mine", 3)]);
+}
+
+/// The name the spec has for it was taken.
+#[test]
+fn a_local_jar_under_another_name() {
+    let t = Test::new("suffixed");
+    t.put("mods/mine.jar", &jar("mine", 1));
+    t.import();
+    let one = t.locked_local("mine", 1);
+    t.put("mods/mine.jar", b"not a mod");
+    t.commit(vec![one.clone()]);
+    t.assemble();
+    let name = format!("mine-{}.jar", &one.file.unwrap().to_hex()[..8]);
+    t.assert_mods(&[&name, "mine.jar"]);
+    let path = t.path("mods").join(&name);
+    for n in [2, 3] {
+        overwrite(&path, &jar("mine", n));
+        assert!(t.import().added[0].replaces.is_some());
+        t.assert_local(&[("mine", n)]);
+        assert_eq!(t.local()[0].file_name, Some("mine.jar".parse().unwrap()));
+        t.assemble();
+        t.assert_mods(&[&name, "mine.jar"]);
+        assert_eq!(fs::read(&path).unwrap(), jar("mine", n));
+    }
+}
+
+/// A tracked mod's jars are shadowed, not replaced.
+#[test]
+fn a_tracked_mod_that_updates_itself_twice() {
+    let t = Test::new("tracked-twice");
+    t.commit(vec![t.locked("sodium", 1, "sodium.jar")]);
+    t.assemble();
+    for n in [2, 3] {
+        overwrite(&t.path("mods/sodium.jar"), &jar("sodium", n));
+        let added = t.import().added;
+        assert_eq!(added[0].already, Some(modrinth("sodium")));
+        assert_eq!(added[0].replaces, None);
+        t.assemble();
+        assert_eq!(fs::read(t.path("mods/sodium.jar")).unwrap(), jar("sodium", 1));
+    }
+    t.assert_local(&[("sodium", 2), ("sodium", 3)]);
 }
 
 /// Even if it's of the same size, at the same time.
@@ -507,7 +728,11 @@ fn crashes_at_every_step() {
     loop {
         steps += 1;
         let t = Test::new("crash");
+        t.put("mods/self.jar", &jar("self", 1));
+        t.import();
+        let own = t.locked_local("self", 1);
         t.commit(vec![
+            own.clone(),
             t.locked("sodium", 1, "sodium.jar"),
             t.locked("old", 1, "old.jar"),
             t.locked("same", 1, "same.jar"),
@@ -521,7 +746,9 @@ fn crashes_at_every_step() {
         t.put("mods/mine.jar", &jar("mine", 1));
         t.put("mods/sodium.jar", &jar("sodium", 9));
         t.put("mods/broken.jar", b"broken");
+        t.put("mods/self.jar", &jar("self", 2));
         t.commit(vec![
+            own.clone(),
             t.locked("sodium", 2, "sodium.jar"),
             t.locked("new", 1, "new.jar"),
             t.locked("same", 2, "same.jar"),
@@ -534,7 +761,8 @@ fn crashes_at_every_step() {
         let (result, finished) = file::after(steps, both);
         assert_eq!(result.is_ok(), finished, "{result:?}");
         // Each of the user's jars is in mods/, or in the spec and the store.
-        for (name, bytes) in [("mine", jar("mine", 1)), ("sodium", jar("sodium", 9))] {
+        for (name, n) in [("mine", 1), ("sodium", 9), ("self", 2)] {
+            let bytes = jar(name, n);
             let in_mods = fs::read(t.path(&format!("mods/{name}.jar"))).is_ok_and(|b| b == bytes);
             let hash = {
                 let path = t.dir.0.join("hash");
@@ -551,17 +779,26 @@ fn crashes_at_every_step() {
         let after = format!("after {steps} steps");
         assert_eq!(
             t.files("mods"),
-            ["broken.jar", "broken.jar.changed", "mine.jar", "new.jar", "same.jar", "sodium.jar"],
+            [
+                "broken.jar",
+                "broken.jar.changed",
+                "mine.jar",
+                "new.jar",
+                "same.jar",
+                "self.jar",
+                "sodium.jar"
+            ],
             "{after}"
         );
         let read = |name: &str| fs::read(t.path("mods").join(name)).unwrap();
         assert_eq!(read("sodium.jar"), jar("sodium", 2), "{after}");
         assert_eq!(read("same.jar"), jar("same", 2), "{after}");
+        assert_eq!(read("self.jar"), jar("self", 2), "{after}");
         assert_eq!(read("broken.jar"), jar("broken", 1), "{after}");
         assert_eq!(read("broken.jar.changed"), b"broken", "{after}");
         let mut local: Vec<_> = t.local().into_iter().map(|m| m.key).collect();
-        let mut expected =
-            vec![self::local(&jar("mine", 1), &t), self::local(&jar("sodium", 9), &t)];
+        let expected = [("mine", 1), ("sodium", 9), ("self", 2)];
+        let mut expected = expected.map(|(id, n)| self::local(&jar(id, n), &t));
         local.sort();
         expected.sort();
         assert_eq!(local, expected, "{after}");

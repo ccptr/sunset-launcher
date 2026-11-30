@@ -118,6 +118,12 @@ If the instance already has that mod, the tracked one wins and the new jar is
 shadowed, so a mod that updates itself doesn't stop following its platform. The
 user is told, and can switch to the jar.
 
+A local jar has no platform to follow, so if its contents change, they are what is
+used from then on: the spec's entry gets the new hash and keeps its settings. That
+goes for a jar where a local one was placed, or (before it's placed) with the name
+the spec has for one, if it has the same mod id. The old one stays in the store
+for a rollback.
+
 Before each launch, after resolving, `game/mods/` is **assembled** to match the
 lock:
 
@@ -125,9 +131,11 @@ lock:
    changed.
 2. What to do is worked out. An imported jar is removed once the lock has its
    hash, or if an active mod has the same mod id; until then (a held instance,
-   say) it stays, and the game loads it. Something at a path the launcher placed
-   a jar at that isn't a readable mod any more is renamed to `<name>.changed`.
-   Subfolders, links, `.jar.disabled` files and everything else are left alone.
+   say) it stays, and the game loads it. If that active mod is the local one it
+   was changed from, it stays too, and the old one isn't placed. Something at a
+   path the launcher placed a jar at that isn't a readable mod any more is renamed
+   to `<name>.changed`. Subfolders, links, `.jar.disabled` files and everything
+   else are left alone.
 3. `instance.placed` is written, with both what it listed before and what will be
    placed.
 4. Files the launcher placed that aren't wanted any more are removed, and the

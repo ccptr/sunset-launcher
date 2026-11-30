@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use sunset_store::{Health, JarError, Store, hash_file, read_jar};
 use sunset_types::{
-    FileHash, FileName, Jar, Lock, LockedContent, LockedMod, ModKey, ModSpec, Spec, Status,
+    FileHash, FileName, Group, Jar, Lock, LockedContent, LockedMod, ModKey, ModSpec, Spec, Status,
 };
 
 use crate::placed::{Placed, PlacedFile};
@@ -34,6 +34,8 @@ pub struct ImportedJar {
     /// What the instance already has that is the same mod. It shadows the jar,
     /// unless it's suspended or only there because something depends on it.
     pub already: Option<ModKey>,
+    /// The local mod it is in the place of, as it was that one's jar that changed.
+    pub replaces: Option<ModKey>,
 }
 
 /// A jar that was left alone.
@@ -106,9 +108,76 @@ enum Found {
     /// As it was placed.
     Ours(PlacedFile),
     Superseded,
+    /// What a local jar that was placed there, with this hash, was changed to. The
+    /// lock doesn't have it yet.
+    Newer(FileHash),
     /// Was placed, but isn't a mod any more.
     Broken,
     Theirs,
+}
+
+/// A jar that isn't as it was placed, if it was.
+struct Changed<'a> {
+    mod_id: &'a str,
+    /// Where it is, as in `instance.placed`.
+    rel: Option<&'a str>,
+    in_spec: bool,
+}
+
+impl Changed<'_> {
+    /// The local mod of the spec that this is the new jar of, if it's the same
+    /// mod as the one that was there. None of `taken`, which have a new jar.
+    fn replaces(
+        &self,
+        store: &Store,
+        placed: &Placed,
+        spec: &Spec,
+        lock: Option<&Lock>,
+        name: &Option<FileName>,
+        taken: &[&ModKey],
+    ) -> Option<ModKey> {
+        let locked = |key: &ModKey| lock?.mods.iter().find(|m| m.key == *key);
+        let same_mod = |key: &ModKey| match key {
+            ModKey::Local(hash) => match locked(key).and_then(|m| m.mod_id.as_deref()) {
+                Some(id) => id == self.mod_id,
+                None => store
+                    .jar(hash)
+                    .is_ok_and(|jar| jar.meta().is_some_and(|meta| meta.id == self.mod_id)),
+            },
+            _ => false,
+        };
+        let others = || spec.mods.iter().filter(|m| !taken.contains(&&m.key));
+        let there: Vec<_> = self.rel.into_iter().flat_map(|rel| placed.hashes(rel)).collect();
+        let found = if there.is_empty() {
+            // It was changed before it was ever placed.
+            others().find(|m| {
+                !self.in_spec
+                    && m.enabled
+                    && name.is_some()
+                    && m.file_name == *name
+                    && same_mod(&m.key)
+            })
+        } else {
+            let was = there.into_iter().map(|hash| ModKey::Local(Box::new(hash)));
+            let known =
+                |key: &ModKey| locked(key).is_some() || spec.mods.iter().any(|m| m.key == *key);
+            let was: Vec<_> = was.filter(|key| known(key) && same_mod(key)).collect();
+            let was_placed = others().find(|m| was.contains(&m.key));
+            // Or it was changed once more, before the lock had what it was then.
+            let again = !self.in_spec && !was.is_empty();
+            was_placed.or_else(|| {
+                let same = others().filter(|m| again && same_mod(&m.key));
+                same.min_by_key(|m| !m.enabled)
+            })
+        };
+        found.map(|m| m.key.clone())
+    }
+}
+
+/// Whether the spec has another jar now than this local mod's, or none.
+fn is_gone(m: &LockedMod, spec: &Spec) -> bool {
+    let local = m.group == Group::User && matches!(m.key, ModKey::Local(_));
+    local && spec.mods.iter().all(|s| s.key != m.key)
 }
 
 impl Claim {
@@ -135,10 +204,11 @@ impl Claim {
             }
             let hash = hash_file(&path)?;
             let key = ModKey::Local(Box::new(hash));
-            let known = spec.mods.iter().chain(&new).any(|m| m.key == key)
-                || lock.iter().flat_map(|l| &l.mods).any(|m| m.file == Some(hash));
-            if known {
-                if store.check(&hash)? != Health::Good {
+            let in_spec = spec.mods.iter().chain(&new).any(|m| m.key == key);
+            let in_lock = lock.iter().flat_map(|l| &l.mods).any(|m| m.file == Some(hash));
+            let stored = store.check(&hash)? == Health::Good;
+            if in_lock && !in_spec {
+                if !stored {
                     store.import(&path)?;
                 }
                 continue;
@@ -154,18 +224,37 @@ impl Claim {
                     continue;
                 }
             };
-            if store.import(&path)? != hash {
+            if !stored && store.import(&path)? != hash {
                 import.skipped.push(SkippedJar { path, why: WhySkipped::Changing });
                 continue;
             }
             let file_name = name.to_str().and_then(|n| n.parse().ok());
-            let same = |m: &&LockedMod| m.mod_id.as_ref() == Some(&meta.id);
-            let already = lock.iter().flat_map(|l| &l.mods).find(same).map(|m| m.key.clone());
+            let taken: Vec<_> = import.added.iter().filter_map(|a| a.replaces.as_ref()).collect();
+            let jar = Changed { mod_id: &meta.id, rel: rel.as_deref(), in_spec };
+            let replaces = jar.replaces(store, &placed, &spec, lock.as_ref(), &file_name, &taken);
+            if in_spec && replaces.is_none() {
+                continue;
+            }
+            let already = lock.iter().flat_map(|l| &l.mods).find(|m| {
+                let gone = replaces.as_ref() == Some(&m.key) || is_gone(m, &spec);
+                m.mod_id.as_ref() == Some(&meta.id) && !gone
+            });
+            let already = already.map(|m| m.key.clone());
             new.push(ModSpec { file_name, ..ModSpec::new(key.clone()) });
-            import.added.push(ImportedJar { path, key, mod_id: meta.id, already });
+            import.added.push(ImportedJar { path, key, mod_id: meta.id, already, replaces });
         }
         if !new.is_empty() {
-            self.edit(|spec| spec.mods.extend(new))?;
+            self.edit(|spec| {
+                for (jar, new) in import.added.iter().zip(new) {
+                    // It may be one that the spec has further down.
+                    spec.mods.retain(|m| m.key != new.key);
+                    match spec.mods.iter_mut().find(|m| Some(&m.key) == jar.replaces.as_ref()) {
+                        // With the settings it had.
+                        Some(m) => m.key = new.key,
+                        None => spec.mods.push(new),
+                    }
+                }
+            })?;
         }
         Ok(import)
     }
@@ -270,6 +359,8 @@ fn plan(
     let mut broken = Vec::new();
     // In lowercase, as some file systems don't tell the cases apart.
     let mut taken = HashSet::new();
+    // Those there is nothing more to do about.
+    let mut hashes = HashSet::new();
     for (name, is_file) in list(path)? {
         let at = path.join(&name);
         let found = match is_file {
@@ -279,6 +370,14 @@ fn plan(
         match found {
             Found::Ours(file) => ours.push((name, file)),
             Found::Superseded => plan.superseded.push(at),
+            Found::Newer(was) => {
+                taken.insert(name.to_string_lossy().to_lowercase());
+                // Placed once more, it would be next to the new one. It stays
+                // listed, so that this is known the next time.
+                hashes.insert(was);
+                let path = format!("{}/{}", folder.name, name.to_string_lossy());
+                plan.placed.push(PlacedFile { path, hash: was, stamp: None });
+            }
             Found::Broken => broken.push((name, at)),
             Found::Theirs => drop(taken.insert(name.to_string_lossy().to_lowercase())),
         }
@@ -294,7 +393,6 @@ fn plan(
         taken.insert(to.to_lowercase());
         plan.set_aside.push((at, path.join(to)));
     }
-    let mut hashes = HashSet::new();
     let mut names = HashSet::new();
     for wanted in folder.wanted.iter().filter(|w| hashes.insert(w.hash)) {
         let name = free(&taken, file_names(wanted, folder.extension));
@@ -346,10 +444,17 @@ fn classify(
             let local = |m: &ModSpec| matches!(&m.key, ModKey::Local(h) if **h == hash);
             let active =
                 |m: &LockedMod| m.status == Status::Active && m.mod_id.as_ref() == Some(&meta.id);
-            // Both would be loaded otherwise.
-            match stored && spec.mods.iter().any(local) && mods.iter().any(active) {
-                true => Found::Superseded,
-                false => Found::Theirs,
+            let imported = stored && spec.mods.iter().any(local);
+            match mods.iter().find(|m| imported && active(m)) {
+                // Both would be loaded if it was neither of these.
+                Some(m) => {
+                    let was_here = |was: &FileHash| {
+                        rel.is_some_and(|rel| placed.hashes(&rel).any(|hash| hash == *was))
+                    };
+                    let was = m.file.filter(|was| is_gone(m, spec) && was_here(was));
+                    was.map_or(Found::Superseded, Found::Newer)
+                }
+                None => Found::Theirs,
             }
         }
         // Or a damaged file would stay for good, next to the one it was.
