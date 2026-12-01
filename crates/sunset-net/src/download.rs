@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -38,6 +38,53 @@ pub struct Download {
     pub to: PathBuf,
     pub checksum: Option<Checksum>,
     pub size: Option<u64>,
+}
+
+impl Checksum {
+    pub fn matches(&self, mut contents: impl Read) -> io::Result<bool> {
+        Ok(match self {
+            Self::Sha1(expected) => {
+                let mut sha1 = Sha1::new();
+                feed(&mut contents, |bytes| sha1.update(bytes))?;
+                Sha1Hash::from_bytes(sha1.finalize().into()) == *expected
+            }
+            Self::Sha512(expected) => {
+                let mut sha512 = Sha512::new();
+                feed(&mut contents, |bytes| sha512.update(bytes))?;
+                FileHash::from_bytes(sha512.finalize().into()) == *expected
+            }
+        })
+    }
+}
+
+fn feed(contents: &mut impl Read, mut to: impl FnMut(&[u8])) -> io::Result<()> {
+    let mut buffer = vec![0; 64 << 10];
+    loop {
+        match contents.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(n) => to(&buffer[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+impl Download {
+    /// Whether a file of the right size is where it goes. Files only get there
+    /// once they match their checksum, so this is enough for those that never
+    /// change.
+    pub fn is_there(&self) -> bool {
+        fs::metadata(&self.to)
+            .is_ok_and(|file| file.is_file() && self.size.is_none_or(|size| size == file.len()))
+    }
+
+    /// Whether what is where it goes matches its checksum. Reads all of it.
+    pub fn is_intact(&self) -> bool {
+        let matches = |checksum: Checksum| {
+            File::open(&self.to).and_then(|f| checksum.matches(f)).unwrap_or(false)
+        };
+        self.is_there() && self.checksum.is_none_or(matches)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

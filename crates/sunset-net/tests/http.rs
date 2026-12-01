@@ -528,6 +528,29 @@ fn without_a_checksum_the_hash_is_still_known() {
 }
 
 #[test]
+fn what_is_there_already() {
+    let dir = Dir::new();
+    let path = dir.file("f");
+    let file = download(&[], path.clone(), b"new");
+    let there = |content: &[u8], file: &Download| {
+        fs::write(&path, content).unwrap();
+        (file.is_there(), file.is_intact())
+    };
+    assert_eq!((file.is_there(), file.is_intact()), (false, false));
+    assert_eq!(there(b"new", &file), (true, true));
+    assert_eq!(there(b"old", &file), (true, false));
+    assert_eq!(there(b"newer", &file), (false, false));
+    let sha1 = Checksum::Sha1(Sha1Hash::from_bytes(Sha1::digest(b"new").into()));
+    let file = Download { checksum: Some(sha1), size: None, ..file };
+    assert_eq!(there(b"new", &file), (true, true));
+    assert_eq!(there(b"newer", &file), (true, false));
+    let file = Download { checksum: None, ..file };
+    assert_eq!(there(b"newer", &file), (true, true));
+    let folder = Download { to: dir.0.clone(), ..file };
+    assert_eq!((folder.is_there(), folder.is_intact()), (false, false));
+}
+
+#[test]
 fn a_cut_off_file_never_appears() {
     let (server, dir) = (Server::new(), Dir::new());
     let url = server.answer("/f", &[Cut(10, b"new".to_vec())]);

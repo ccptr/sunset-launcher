@@ -308,9 +308,9 @@ fn changes_a_version() {
 fn the_loaders_jars_are_checked_like_any_other() {
     let server = server_26_1();
     let mut version = version_26_1();
-    let before = version.files(&LINUX, &Folder::new("m")).len();
+    let before = version.jars(&LINUX, &Folder::new("m")).len();
     profile_26_1(&server).apply(&mut version);
-    let files = version.files(&LINUX, &Folder::new("m"));
+    let files = version.jars(&LINUX, &Folder::new("m"));
     assert_eq!(files.len(), before + 7);
     assert!(files.iter().all(|f| f.checksum.is_some()));
     let to = Path::new("m/libraries/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar");

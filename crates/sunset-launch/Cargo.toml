@@ -1,0 +1,24 @@
+[package]
+name = "sunset-launch"
+description = "Starting the game for Sunset Launcher."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sunset-loader.workspace = true
+sunset-mojang.workspace = true
+sunset-net.workspace = true
+sunset-types.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+sha1.workspace = true
+
+[lints]
+workspace = true

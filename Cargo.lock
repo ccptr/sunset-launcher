@@ -853,6 +853,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sunset-launch"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "sha1",
+ "sunset-loader",
+ "sunset-mojang",
+ "sunset-net",
+ "sunset-types",
+ "thiserror",
+]
+
+[[package]]
 name = "sunset-loader"
 version = "0.1.0"
 dependencies = [

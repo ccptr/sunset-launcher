@@ -156,17 +156,24 @@ impl VersionInfo {
         self.logging.as_ref()?.client.as_ref()
     }
 
-    /// Everything it needs that can be told from the version JSON: the client,
-    /// its libraries, the asset index and the log configuration.
-    pub fn files(&self, platform: &Platform, folder: &Folder) -> Vec<Download> {
+    /// The client and its libraries.
+    pub fn jars(&self, platform: &Platform, folder: &Folder) -> Vec<Download> {
         let libraries = self.libraries(platform);
         let jars = libraries.classpath.into_iter().chain(libraries.natives.iter().map(|n| n.file));
-        let log = self.log_config().map(|log| &log.file);
-        let index = &self.asset_index;
         [self.downloads.client.download(folder.client(&self.id))]
             .into_iter()
             .chain(jars.map(|jar| jar.download(folder)))
-            .chain([index.file.download(folder.asset_index(&index.id))])
+            .collect()
+    }
+
+    /// The asset index and the log configuration. Mojang changes both without
+    /// changing their names, as it did against Log4Shell, so one that is there
+    /// may be another one.
+    pub fn configs(&self, folder: &Folder) -> Vec<Download> {
+        let log = self.log_config().map(|log| &log.file);
+        let index = &self.asset_index;
+        [index.file.download(folder.asset_index(&index.id))]
+            .into_iter()
             .chain(log.map(|log| log.file.download(folder.log_config(&log.id))))
             .collect()
     }

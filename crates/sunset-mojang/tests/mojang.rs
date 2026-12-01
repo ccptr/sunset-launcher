@@ -348,8 +348,9 @@ fn this_computer() {
 fn everything_a_version_needs() {
     let version = version(fixture!("1.14"));
     let folder = Folder::new("m");
-    let files = version.files(&LINUX, &folder);
-    assert_eq!(files.len(), 1 + 33 + 7 + 1 + 1);
+    let (jars, configs) = (version.jars(&LINUX, &folder), version.configs(&folder));
+    assert_eq!((jars.len(), configs.len()), (1 + 33 + 7, 1 + 1));
+    let files = [jars, configs].concat();
     assert!(files.iter().all(|f| f.checksum.is_some() && f.size.is_some()));
     let places: BTreeSet<_> = files.iter().map(|f| f.to.clone()).collect();
     assert_eq!(places.len(), files.len());

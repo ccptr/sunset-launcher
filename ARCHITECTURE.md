@@ -670,6 +670,11 @@ The **Java runtime** (`sunset-launch`):
    and the client jar; extract natives for versions that still ship them
    separately (before 1.19). A version is refused if Mojang makes no LWJGL
    natives for the platform; replacing them comes after v0.1.
+   Files already on disk were checked before they got their names, so at a launch
+   only their presence and size are, and a later `sunset repair` reads all of them.
+   The version JSON, asset index and log configuration are compared with their
+   SHA-1 each time: Mojang changes those without renaming them, as it did with the
+   log configuration against Log4Shell.
 3. Pick the JRE from the version's `javaVersion.component` (Java 25 for 26.1)
    and install it from Mojang's runtime manifest if missing. A user-chosen
    Java overrides it.
