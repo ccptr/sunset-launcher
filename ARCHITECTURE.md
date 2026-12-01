@@ -70,7 +70,8 @@ data root so reflinks work between the store and instances.
   mojang/versions/<id>/          version JSON and client jar
   mojang/libraries/
   mojang/assets/                 objects, indexes and log configurations
-  runtimes/java/<component>/     Mojang-provided JREs
+  runtimes/java/<component>/<sha1>/  Mojang-provided JREs, each build apart
+  runtimes/java/<component>/<sha1>.json  what each one consists of
   instances/<id>/
     instance.toml                spec (user-edited)
     instance.lock                state (launcher-written)
@@ -676,8 +677,10 @@ The **Java runtime** (`sunset-launch`):
    SHA-1 each time: Mojang changes those without renaming them, as it did with the
    log configuration against Log4Shell.
 3. Pick the JRE from the version's `javaVersion.component` (Java 25 for 26.1)
-   and install it from Mojang's runtime manifest if missing. A user-chosen
-   Java overrides it.
+   and install it from Mojang's runtime manifest if missing. All of it is checked
+   against that manifest at each launch, like the game's files, so an interrupted
+   install is completed and never run. Each build has its own folder, so an update
+   takes nothing away from a game that is running. A user-chosen Java overrides it.
 4. Fill in argument templates (`${auth_access_token}`, `${game_directory}`…),
    and (after v0.1) handle the old `minecraftArguments` string.
    Some arguments depend on the Windows version, which `sunset-mojang` reads

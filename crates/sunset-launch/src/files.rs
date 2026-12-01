@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-use std::fs;
-use std::path::Path;
-
 use sunset_loader::Profile;
 use sunset_mojang::{AssetIndex, Entry, Folder, Platform, VersionInfo};
 use sunset_net::Download;
 
+use crate::file::read;
 use crate::{LaunchCtx, LaunchError, Step};
 
 /// What a version of the game consists of, apart from Java.
@@ -51,8 +49,4 @@ impl GameFiles {
             .map_err(|source| LaunchError::Assets { id: id.to_string(), source })?;
         Ok(index.files().iter().map(|file| file.download(&self.folder)).collect())
     }
-}
-
-pub(crate) fn read(path: &Path) -> Result<Vec<u8>, LaunchError> {
-    fs::read(path).map_err(|source| LaunchError::File { path: path.to_owned(), source })
 }
