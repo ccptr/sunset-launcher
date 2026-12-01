@@ -45,6 +45,8 @@ pub enum LaunchError {
     NoJava { component: String },
     #[error("there is no Java at {}", path.display())]
     OwnJava { path: PathBuf },
+    #[error("{} is Java {found}, but this version needs Java {needed} or newer", path.display())]
+    OldJava { path: PathBuf, found: u32, needed: u32 },
     #[error("{}: {source}", jar.display())]
     Natives { jar: PathBuf, source: ZipError },
     #[error("{}: {source}", jar.display())]

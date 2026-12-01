@@ -695,7 +695,8 @@ The **Java runtime** (`sunset-launch`):
    and install it from Mojang's runtime manifest if missing. All of it is checked
    against that manifest at each launch, like the game's files, so an interrupted
    install is completed and never run. Each build has its own folder, so an update
-   takes nothing away from a game that is running. A user-chosen Java overrides it.
+   takes nothing away from a game that is running. A user-chosen Java overrides
+   it, but is refused if its `release` file says it's older than the version needs.
 4. Fill in argument templates (`${auth_access_token}`, `${game_directory}`…),
    and (after v0.1) handle the old `minecraftArguments` string. One that isn't known
    is left as it is, and what has been filled in isn't looked at again.

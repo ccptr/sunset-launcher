@@ -7,10 +7,13 @@ use std::path::PathBuf;
 use common::*;
 use serde_json::{Value, json};
 use sunset_launch::*;
-use sunset_mojang::JavaError;
-use sunset_types::FileName;
+use sunset_mojang::{JavaError, JavaVersion};
 
 const COMPONENT: &str = "java-runtime-x";
+
+fn wanted(component: &str) -> JavaVersion {
+    JavaVersion { component: component.parse().unwrap(), major_version: 25 }
+}
 
 struct Mojang {
     dir: Dir,
@@ -47,9 +50,8 @@ impl Mojang {
 
     /// The `java`, or why there is none, and what was asked for.
     fn install(&self, files: &Value) -> (Result<PathBuf, LaunchError>, Vec<String>) {
-        let component: FileName = COMPONENT.parse().unwrap();
         let java = self.java(files);
-        let (result, _) = prepare(|ctx| java.prepare(ctx, &LINUX, &component));
+        let (result, _) = prepare(|ctx| java.prepare(ctx, &LINUX, &wanted(COMPONENT)));
         (result, self.server.asked())
     }
 }
@@ -130,9 +132,9 @@ fn executables_and_links() {
 #[test]
 fn when_there_is_none() {
     let mojang = Mojang::new();
-    let component: FileName = "java-runtime-y".parse().unwrap();
+    let other = wanted("java-runtime-y");
     let java = mojang.java(&mojang.usual());
-    let error = prepare(|ctx| java.prepare(ctx, &LINUX, &component)).0.unwrap_err();
+    let error = prepare(|ctx| java.prepare(ctx, &LINUX, &other)).0.unwrap_err();
     assert!(matches!(&error, LaunchError::NoJava { component } if component == "java-runtime-y"));
     // Without a `java` in it, it's none either.
     let files = json!({ "lib/modules": mojang.file("/modules", "modules", false) });
@@ -154,9 +156,52 @@ fn the_users_own() {
     let dir = Dir::new();
     let path = dir.0.join("java");
     let java = Java::Own(path.clone());
-    let component: FileName = COMPONENT.parse().unwrap();
-    let run = || prepare(|ctx| java.prepare(ctx, &LINUX, &component)).0;
+    let run = || prepare(|ctx| java.prepare(ctx, &LINUX, &wanted(COMPONENT))).0;
     assert!(matches!(run(), Err(LaunchError::OwnJava { .. })));
     fs::write(&path, "").unwrap();
     assert_eq!(run().unwrap(), path);
+}
+
+#[test]
+fn the_users_own_is_new_enough() {
+    let dir = Dir::new();
+    let put = |path: &str, text: &str| {
+        let path = dir.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    };
+    let run = |java: &PathBuf| {
+        let java = Java::Own(java.clone());
+        prepare(|ctx| java.prepare(ctx, &LINUX, &wanted(COMPONENT))).0
+    };
+    let refused = |java: &PathBuf, version: u32| {
+        let result = run(java);
+        let old = matches!(&result, Err(LaunchError::OldJava { path, found, needed: 25 })
+            if path == java && *found == version);
+        assert!(old, "{result:?}");
+    };
+    let java = put("a/bin/java", "");
+    assert_eq!(run(&java).unwrap(), java, "it doesn't say");
+    for (version, new) in [("25.0.1", true), ("27", true), ("21.0.7", false)] {
+        put("a/release", &format!("JAVA_VERSION=\"{version}\"\n"));
+        match new {
+            true => assert_eq!(run(&java).unwrap(), java, "{version}"),
+            false => refused(&java, 21),
+        }
+    }
+    #[cfg(unix)]
+    {
+        let link = dir.0.join("java");
+        std::os::unix::fs::symlink("a/bin/java", &link).unwrap();
+        refused(&link, 21);
+    }
+    // Java 8's JDK.
+    let java = put("b/jre/bin/java", "");
+    put("b/release", "JAVA_VERSION=\"1.8.0_202\"\n");
+    refused(&java, 8);
+    // In any other folder, the one further out is something else's.
+    let java = put("c/other/bin/java", "");
+    put("c/release", "JAVA_VERSION=\"1.8.0_202\"\n");
+    assert_eq!(run(&java).unwrap(), java);
 }

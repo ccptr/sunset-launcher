@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Getting the Java a version runs on.
 
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use sunset_mojang::{FilePath, JavaBuild, JavaEntry, JavaFiles, JavaIndex, Platform};
+use sunset_mojang::{FilePath, JavaBuild, JavaEntry, JavaFiles, JavaIndex, JavaVersion, Platform};
 use sunset_net::Download;
-use sunset_types::FileName;
 
 use crate::file::{self, error, read};
 use crate::{LaunchCtx, LaunchError, Step};
@@ -30,18 +29,53 @@ impl Java {
         &self,
         ctx: &mut LaunchCtx,
         platform: &Platform,
-        component: &FileName,
+        wanted: &JavaVersion,
     ) -> Result<PathBuf, LaunchError> {
         match self {
-            Self::Own(path) if path.is_file() => Ok(path.clone()),
-            Self::Own(path) => Err(LaunchError::OwnJava { path: path.clone() }),
+            Self::Own(path) if !path.is_file() => Err(LaunchError::OwnJava { path: path.clone() }),
+            Self::Own(path) => match major_version(path) {
+                Some(found) if found < wanted.major_version => Err(LaunchError::OldJava {
+                    path: path.clone(),
+                    found,
+                    needed: wanted.major_version,
+                }),
+                // Newer ones usually work, and what isn't known may.
+                _ => Ok(path.clone()),
+            },
             Self::Mojang { folder, index } => {
+                let component = &wanted.component;
                 let none = || LaunchError::NoJava { component: component.to_string() };
                 let build = index.find(platform, component).ok_or_else(none)?;
                 install(ctx, &folder.join(component.as_str()), build)?.ok_or_else(none)
             }
         }
     }
+}
+
+/// What the `release` file that comes with a Java says. Not every one has it.
+fn major_version(java: &Path) -> Option<u32> {
+    // `/usr/bin/java` and the like are links.
+    let java = fs::canonicalize(java).ok()?;
+    let home = java.parent()?.parent()?;
+    let release = |home: &Path| {
+        let mut text = Vec::new();
+        File::open(home.join("release")).ok()?.take(MAX_RELEASE).read_to_end(&mut text).ok()?;
+        Some(String::from_utf8_lossy(&text).into_owned())
+    };
+    // Up to Java 8, a JDK has another Java in its `jre`.
+    let outer = || home.parent().filter(|_| home.ends_with("jre")).and_then(release);
+    parse_major(&release(home).or_else(outer)?)
+}
+
+/// Longest `release` file that is read. Real ones have about 1 KiB.
+const MAX_RELEASE: u64 = 64 << 10;
+
+/// `JAVA_VERSION="21.0.7"`, or `"1.8.0_202"` for Java 8.
+fn parse_major(release: &str) -> Option<u32> {
+    let version = release.lines().find_map(|line| line.trim().strip_prefix("JAVA_VERSION="))?;
+    let version = version.trim_matches('"');
+    let version = version.strip_prefix("1.").unwrap_or(version);
+    version.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
 /// Each build has its own folder, named by the hash of its list of files, so a
@@ -115,4 +149,28 @@ fn make_executable(path: &Path) -> io::Result<()> {
 #[cfg(not(unix))]
 fn make_executable(_: &Path) -> io::Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn major_versions() {
+        for (version, major) in [
+            ("\"1.8.0_202\"", Some(8)),
+            ("\"21.0.7\"", Some(21)),
+            ("\"25.0.5.1\"", Some(25)),
+            ("\"27-ea\"", Some(27)),
+            ("17", Some(17)),
+            ("\"\"", None),
+            ("\"new\"", None),
+            ("\"99999999999\"", None),
+        ] {
+            let release =
+                format!("IMPLEMENTOR=\"x\"\r\nJAVA_VERSION={version}\r\nOS_ARCH=\"a\"\r\n");
+            assert_eq!(parse_major(&release), major, "{version}");
+        }
+        assert_eq!(parse_major("JAVA_VERSION_DATE=\"2026-01-01\"\n"), None);
+    }
 }

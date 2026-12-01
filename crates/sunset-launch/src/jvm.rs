@@ -34,8 +34,8 @@ impl Runtime for JavaRuntime {
             clean(folder);
         }
         let game = self.files.prepare(ctx)?;
-        let component = &game.version.java_version.component;
-        let java = self.java.prepare(ctx, &self.files.platform, component)?;
+        let wanted = &game.version.java_version;
+        let java = self.java.prepare(ctx, &self.files.platform, wanted)?;
         for folder in [&self.game_dir, &self.natives] {
             fs::create_dir_all(folder).map_err(error(folder))?;
         }
