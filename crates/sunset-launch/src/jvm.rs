@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf, absolute};
 use sunset_mojang::select;
 use sunset_types::JavaSpec;
 
-use crate::file::error;
+use crate::file::{clean, error};
 use crate::template::Template;
 use crate::{Game, GameFiles, Java, LaunchCtx, LaunchError, Prepared, Runtime};
 
@@ -29,6 +29,10 @@ pub struct JavaRuntime {
 
 impl Runtime for JavaRuntime {
     fn prepare(&self, ctx: &mut LaunchCtx) -> Result<Prepared, LaunchError> {
+        clean(self.files.folder.path());
+        if let Java::Mojang { folder, .. } = &self.java {
+            clean(folder);
+        }
         let game = self.files.prepare(ctx)?;
         let component = &game.version.java_version.component;
         let java = self.java.prepare(ctx, &self.files.platform, component)?;

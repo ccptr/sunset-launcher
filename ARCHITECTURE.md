@@ -689,7 +689,8 @@ The **Java runtime** (`sunset-launch`):
    only their presence and size are, and a later `sunset repair` reads all of them.
    The version JSON, asset index and log configuration are compared with their
    SHA-1 each time: Mojang changes those without renaming them, as it did with the
-   log configuration against Log4Shell.
+   log configuration against Log4Shell. What a crashed launcher left half-written is
+   removed once it's an hour old, when no other launcher can be working on it.
 3. Pick the JRE from the version's `javaVersion.component` (Java 25 for 26.1)
    and install it from Mojang's runtime manifest if missing. All of it is checked
    against that manifest at each launch, like the game's files, so an interrupted

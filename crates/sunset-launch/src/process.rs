@@ -35,7 +35,6 @@ impl GameCommand {
             fs::create_dir_all(folder).map_err(error(folder))?;
         }
         let file = File::create_new(log).map_err(error(log))?;
-        let log = Log::new(file, Box::new(on_line));
         let mut command = Command::new(&self.program);
         command
             .args(self.arguments())
@@ -50,7 +49,16 @@ impl GameCommand {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        let mut child = command.spawn().map_err(error(&self.program))?;
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                // There's nothing in it. Closed first, or Windows may keep it.
+                drop(file);
+                let _ = fs::remove_file(log);
+                return Err(error(&self.program)(e));
+            }
+        };
+        let log = Log::new(file, Box::new(on_line));
         let (tx, done) = mpsc::channel();
         let outputs: [Option<Box<dyn Read + Send>>; 2] = [
             child.stdout.take().map(|o| Box::new(o) as _),

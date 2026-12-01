@@ -6,6 +6,7 @@ mod common;
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use common::*;
 use serde_json::Value;
@@ -323,4 +324,33 @@ fn folders_are_made() {
     };
     assert!(launch.command().is_err());
     assert!(!launch.runtime.game_dir.exists());
+}
+
+#[test]
+fn what_crashed_launchers_left_is_removed() {
+    let launch = Launch::new(recorded!("26.1"), LINUX);
+    let folder = launch.test.folder.path().join("libraries/a/b");
+    fs::create_dir_all(&folder).unwrap();
+    let put = |name: &str, minutes: u64| {
+        let path = folder.join(name);
+        let file = File::create(&path).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(minutes * 60)).unwrap();
+        path
+    };
+    let old = put(".sunset-1-2.part", 61);
+    let kept = [put(".sunset-1-3.part", 50), put("lib.jar", 61), put("x.part", 61)];
+    #[cfg(unix)]
+    let outside = {
+        let outside = launch.test.dir.0.join("outside");
+        fs::create_dir(&outside).unwrap();
+        let path = outside.join(".sunset-1-2.part");
+        fs::rename(put(".sunset-1-4.part", 61), &path).unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("link")).unwrap();
+        path
+    };
+    launch.command().unwrap();
+    assert!(!old.exists());
+    assert!(kept.iter().all(|path| path.exists()));
+    #[cfg(unix)]
+    assert!(outside.exists(), "links aren't followed");
 }

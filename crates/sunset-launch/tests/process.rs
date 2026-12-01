@@ -134,7 +134,9 @@ fn what_can_not_be_started() {
     let command = command(&mut t, "");
     let java = java(&t);
     make_executable(&java, false);
-    let error = command.spawn(&t.dir.0.join("log"), |_| {}).unwrap_err();
+    let log = t.dir.0.join("log");
+    let error = command.spawn(&log, |_| {}).unwrap_err();
+    assert!(!log.exists(), "an empty log is no use");
     assert!(matches!(&error, LaunchError::File { path, .. } if *path == java), "{error}");
 }
 
