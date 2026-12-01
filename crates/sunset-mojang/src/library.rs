@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sunset_net::{Checksum, Download};
 
 use crate::file::is_name;
-use crate::{Arch, FilePath, Os, Platform, RemoteFile, Rule, allowed};
+use crate::{Arch, FilePath, Folder, Os, Platform, RemoteFile, Rule, allowed};
 
 /// Names a library as Maven does: `group:artifact:version[:classifier][@extension]`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -80,6 +82,12 @@ impl<'de> Deserialize<'de> for Coordinate {
     }
 }
 
+impl Serialize for Coordinate {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
 /// A jar, or (before 1.19) the natives of one.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Library {
@@ -101,11 +109,43 @@ pub struct LibraryDownloads {
     pub classifiers: BTreeMap<String, LibraryFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// Mojang gives the SHA-1 and size of its own. A loader's may have a SHA-512, or
+/// no size.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryFile {
     pub path: FilePath,
-    #[serde(flatten)]
-    pub file: RemoteFile,
+    pub url: String,
+    pub checksum: Checksum,
+    pub size: Option<u64>,
+}
+
+impl LibraryFile {
+    pub fn download(&self, folder: &Folder) -> Download {
+        Download {
+            urls: vec![self.url.clone()],
+            to: self.place(folder),
+            checksum: Some(self.checksum),
+            size: self.size,
+        }
+    }
+
+    pub fn place(&self, folder: &Folder) -> PathBuf {
+        folder.library(&self.path)
+    }
+}
+
+impl<'de> Deserialize<'de> for LibraryFile {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            path: FilePath,
+            #[serde(flatten)]
+            file: RemoteFile,
+        }
+        let Raw { path, file } = Raw::deserialize(d)?;
+        let checksum = Checksum::Sha1(file.sha1);
+        Ok(Self { path, url: file.url, checksum, size: Some(file.size) })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

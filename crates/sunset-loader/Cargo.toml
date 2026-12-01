@@ -1,0 +1,22 @@
+[package]
+name = "sunset-loader"
+description = "Mod loaders, as changes to Mojang's versions, for Sunset Launcher."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+sunset-mojang.workspace = true
+sunset-net.workspace = true
+sunset-types.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

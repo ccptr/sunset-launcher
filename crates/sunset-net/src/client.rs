@@ -25,6 +25,8 @@ pub(crate) const TRIES: u32 = 4;
 /// Longest JSON answer that is read. Modrinth's longest version lists are a
 /// few MiB.
 const MAX_JSON: u64 = 64 << 20;
+/// Longest text that is read, such as a checksum in a file of its own.
+const MAX_TEXT: u64 = 64 << 10;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -38,7 +40,7 @@ pub struct Config {
     pub connect_timeout: Duration,
     /// How long nothing at all may arrive.
     pub stall_timeout: Duration,
-    /// How long one try of a JSON request may take altogether.
+    /// How long one try of a request for JSON or text may take altogether.
     pub json_timeout: Duration,
 }
 
@@ -106,10 +108,19 @@ impl Client {
 
     /// GETs JSON, trying again if the failure looks temporary.
     pub fn get<T: DeserializeOwned>(&self, url: &str) -> Result<T, Error> {
-        self.json(url, || {
-            let request = self.agent.get(url).config();
-            request.timeout_global(Some(self.config.json_timeout)).build().call()
-        })
+        json(url, &self.body(url, MAX_JSON, || self.call(url))?)
+    }
+
+    /// GETs a short text, trying again like for JSON. What isn't UTF-8 in it is
+    /// replaced.
+    pub fn text(&self, url: &str) -> Result<String, Error> {
+        let body = self.body(url, MAX_TEXT, || self.call(url))?;
+        Ok(String::from_utf8_lossy(&body).into_owned())
+    }
+
+    fn call(&self, url: &str) -> Result<Response<Body>, ureq::Error> {
+        let request = self.agent.get(url).config();
+        request.timeout_global(Some(self.config.json_timeout)).build().call()
     }
 
     /// POSTs JSON and reads JSON back. It is tried again like a GET, so it's
@@ -117,26 +128,25 @@ impl Client {
     pub fn post<B: Serialize, T: DeserializeOwned>(&self, url: &str, body: &B) -> Result<T, Error> {
         let body = serde_json::to_vec(body)
             .map_err(|source| Error::Json { url: url.to_owned(), source })?;
-        self.json(url, || {
+        let body = self.body(url, MAX_JSON, || {
             let request = self.agent.post(url).content_type("application/json").config();
             request.timeout_global(Some(self.config.json_timeout)).build().send(&body[..])
-        })
+        })?;
+        json(url, &body)
     }
 
-    fn json<T: DeserializeOwned>(
+    fn body(
         &self,
         url: &str,
+        limit: u64,
         send: impl Fn() -> Result<Response<Body>, ureq::Error>,
-    ) -> Result<T, Error> {
+    ) -> Result<Vec<u8>, Error> {
         let mut tries = 0;
         loop {
             tries += 1;
-            let body = check(url, send()).and_then(|r| Ok(read_json(url, r)?));
+            let body = check(url, send()).and_then(|r| Ok(read(url, r, limit)?));
             match body {
-                Ok(body) => {
-                    return serde_json::from_slice(&body)
-                        .map_err(|source| Error::Json { url: url.to_owned(), source });
-                }
+                Ok(body) => return Ok(body),
                 Err(failure) => match self.delay(&failure, tries, TRIES) {
                     Some(delay) => std::thread::sleep(delay),
                     None => return Err(failure.error),
@@ -229,8 +239,12 @@ fn message(body: &[u8]) -> String {
     short.trim().to_owned()
 }
 
-fn read_json(url: &str, mut response: Response<Body>) -> Result<Vec<u8>, Error> {
-    let body = response.body_mut().with_config().limit(MAX_JSON).read_to_vec();
+fn json<T: DeserializeOwned>(url: &str, body: &[u8]) -> Result<T, Error> {
+    serde_json::from_slice(body).map_err(|source| Error::Json { url: url.to_owned(), source })
+}
+
+fn read(url: &str, mut response: Response<Body>, limit: u64) -> Result<Vec<u8>, Error> {
+    let body = response.body_mut().with_config().limit(limit).read_to_vec();
     body.map_err(|e| match e {
         ureq::Error::BodyExceedsLimit(limit) => Error::TooLarge { url: url.to_owned(), limit },
         e => Error::http(url, e),

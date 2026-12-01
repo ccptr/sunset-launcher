@@ -853,6 +853,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sunset-loader"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sunset-mojang",
+ "sunset-net",
+ "sunset-types",
+ "thiserror",
+]
+
+[[package]]
 name = "sunset-modrinth"
 version = "0.1.0"
 dependencies = [

@@ -638,6 +638,17 @@ anything it doesn't know doesn't apply, and a path or link that could leave its
 folder is refused. Java's files are downloaded as they are, about 110 MB; the LZMA
 versions would make it 80, but need another dependency.
 
+Fabric's meta API names game versions as Mojang does. Asked about one, it lists the
+same loaders as for any other, in 600 KB, so `sunset-loader` reads two short lists
+instead: the loaders, and the game versions they support. A game version that isn't
+listed has no loader. What a loader changes (its **profile**) stays the same for the
+same loader and game version, so it is kept too. Fabric Loader itself, intermediary
+(which 26.1 and newer don't have) and, up to Loader 0.14.25, other libraries have no
+checksum in it. Theirs is read from the file beside each on Fabric's Maven:
+`.sha512`, or `.sha1` if there is none, as for old ones. It comes from the same
+server as the jar, so it guards against damage, not against a server that has been
+broken into. Without a checksum there is no profile.
+
 ## Launching
 
 ```rust
@@ -652,7 +663,9 @@ trait Runtime {
 The **Java runtime** (`sunset-launch`):
 
 1. Read the version JSON; apply the loader's patch (Fabric's profile JSON, or
-   NeoForge's after its installer processors have run).
+   NeoForge's after its installer processors have run). A loader's libraries come
+   first and replace those of the same group, name and classifier, its arguments
+   come last, and the id stays Mojang's.
 2. Filter libraries by OS and architecture rules; download libraries, assets
    and the client jar; extract natives for versions that still ship them
    separately (before 1.19). A version is refused if Mojang makes no LWJGL
@@ -740,6 +753,8 @@ changes:
   shadowed mod coming back), plus property tests that a resolved plan never
   contains a mod whose dependency isn't active.
 - API clients: recorded responses, replayed offline.
+- `sunset-loader`: recorded answers, and an ignored test against Fabric itself that
+  downloads every jar of a few versions.
 - `sunset-mojang` and `sunset-launch`: argument building checked against
   recorded version JSONs from several eras (1.14, 1.17, 1.21, 26.1).
 - `sunset-instance`: crash-safety tests that kill the commit at each step and

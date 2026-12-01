@@ -1,0 +1,22 @@
+[
+ {
+  "version": "26.4-pre-2",
+  "stable": false
+ },
+ {
+  "version": "26.1",
+  "stable": true
+ },
+ {
+  "version": "1.21.11",
+  "stable": true
+ },
+ {
+  "version": "1.14",
+  "stable": true
+ },
+ {
+  "version": "1.14 Pre-Release 1",
+  "stable": false
+ }
+]

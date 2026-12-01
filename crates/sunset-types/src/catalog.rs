@@ -14,7 +14,7 @@ pub enum Loader {
     NeoForge,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoaderVersion {
     pub version: String,
     pub stable: bool,

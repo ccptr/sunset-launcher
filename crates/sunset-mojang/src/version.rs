@@ -165,7 +165,7 @@ impl VersionInfo {
         let index = &self.asset_index;
         [self.downloads.client.download(folder.client(&self.id))]
             .into_iter()
-            .chain(jars.map(|jar| jar.file.download(folder.library(&jar.path))))
+            .chain(jars.map(|jar| jar.download(folder)))
             .chain([index.file.download(folder.asset_index(&index.id))])
             .chain(log.map(|log| log.file.download(folder.log_config(&log.id))))
             .collect()

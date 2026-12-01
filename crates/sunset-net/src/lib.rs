@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Blocking HTTP: JSON requests and a pool that downloads files in parallel.
+//! Blocking HTTP: JSON and text requests, and a pool that downloads files in parallel.
 
 mod cancel;
 mod client;

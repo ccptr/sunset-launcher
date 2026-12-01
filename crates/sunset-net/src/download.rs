@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha512};
 use sunset_types::{FileHash, Sha1Hash};
@@ -20,8 +21,10 @@ pub(crate) const WORKERS: usize = 8;
 const MAX_FILE: u64 = 4 << 30;
 const PROGRESS_EVERY: Duration = Duration::from_millis(50);
 
-/// Modrinth gives SHA-512; Mojang and CurseForge only give SHA-1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Modrinth gives SHA-512; Mojang and CurseForge only give SHA-1. Fabric has
+/// both for what is recent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Checksum {
     Sha1(Sha1Hash),
     Sha512(FileHash),

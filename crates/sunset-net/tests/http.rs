@@ -240,6 +240,18 @@ fn reads_json() {
 }
 
 #[test]
+fn reads_text() {
+    let server = Server::new();
+    let url = server.answer("/a", &[status(503), ok(b"a \xff\n")]);
+    assert_eq!(client().text(&url).unwrap(), "a \u{fffd}\n");
+    let url = server.answer("/b", &[ok(&[b'a'; 65 << 10])]);
+    let error = client().text(&url).unwrap_err();
+    assert!(matches!(error, Error::TooLarge { limit: 65536, .. }), "{error}");
+    let error = client().text(&server.url("/c")).unwrap_err();
+    assert!(error.is_not_found());
+}
+
+#[test]
 fn says_who_it_is() {
     let server = Server::new();
     let url = server.answer("/a", &[ok(b"1")]);
