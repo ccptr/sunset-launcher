@@ -6,7 +6,9 @@ mod file;
 mod files;
 mod java;
 mod jvm;
+mod log;
 mod natives;
+mod process;
 mod runtime;
 mod session;
 mod template;
@@ -22,6 +24,8 @@ pub use context::{LaunchCtx, LaunchEvent, Step};
 pub use files::{Game, GameFiles};
 pub use java::Java;
 pub use jvm::JavaRuntime;
+pub use log::{Line, LogEvent};
+pub use process::RunningGame;
 pub use runtime::{GameCommand, Prepared, Runtime};
 pub use session::{Session, Token};
 

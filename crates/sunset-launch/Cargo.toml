@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+jiff.workspace = true
 serde_json.workspace = true
 sunset-loader.workspace = true
 sunset-mojang.workspace = true
@@ -18,7 +19,6 @@ thiserror.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
-jiff.workspace = true
 sha1.workspace = true
 
 [lints]

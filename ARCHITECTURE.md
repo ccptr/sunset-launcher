@@ -81,6 +81,7 @@ data root so reflinks work between the store and instances.
     instance.placed              what was placed in game/ (see Assembling mods/)
     instance.busy                locked by the launcher that is working on it
     natives/                     where the game extracts natives, if it does that
+    logs/                        what the game printed, a file for each launch
     game/                        the game directory: saves, config, resourcepacks…
       mods/                      assembled at launch, never the source of truth
   backups/<instance>/<world>/<timestamp>.tar.zst
@@ -706,7 +707,14 @@ The **Java runtime** (`sunset-launch`):
    Some arguments depend on the Windows version, which `sunset-mojang` reads
    with Microsoft's `windows-version`.
 5. Spawn with the game directory as the working directory; stream stdout and
-   stderr into a per-launch log, parsing log4j's XML layout when enabled.
+   stderr into a per-launch log, with times in UTC. Mojang's log configuration is
+   always used, and has the game print log4j's XML. A small reader handles what
+   log4j writes and nothing else; anything it can't read is logged as it is.
+   The access token is replaced with `***` before anything else is done with the
+   output. It's an argument of the game, so the user's other programs can see it.
+   A log that can't be written doesn't stop the game. When the game has ended, what
+   it printed last is waited for, but no longer than 2 seconds: a browser it opened
+   may keep its outputs open. Leaving the launcher doesn't end the game.
 
 ## Jobs and events
 
@@ -824,7 +832,9 @@ changes:
 - `sunset-loader`: recorded answers, and an ignored test against Fabric itself that
   downloads every jar of a few versions.
 - `sunset-mojang` and `sunset-launch`: argument building checked against
-  recorded version JSONs from several eras (1.14, 1.17, 1.21, 26.1).
+  recorded version JSONs from several eras (1.14, 1.17, 1.21, 26.1). An ignored test
+  in `sunset-launch` downloads a real version and starts it offline, debug builds
+  only.
 - `sunset-instance`: crash-safety tests that kill the commit at each step and
   check the instance is either fully old or fully new. The same for backups and
   restoring worlds. Locked worlds are tested with another process.
