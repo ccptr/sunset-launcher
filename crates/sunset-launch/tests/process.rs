@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Running something, with a script in place of Java.
-#![cfg(unix)]
 
 mod common;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use common::*;
@@ -25,12 +25,27 @@ fn session() -> Session {
     }
 }
 
+fn java(t: &Test) -> PathBuf {
+    t.dir.0.join(if cfg!(windows) { "java.bat" } else { "java" })
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path, yes: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if yes { 0o755 } else { 0o600 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(windows)]
+fn make_executable(_: &Path, _: bool) {}
+
 /// A version whose game arguments are just the token, run by this script.
 fn command(t: &mut Test, script: &str) -> GameCommand {
     t.json["arguments"]["game"] = json!(["${auth_access_token}"]);
-    let java = t.dir.0.join("java");
-    fs::write(&java, format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+    let java = java(t);
+    let start = if cfg!(windows) { "" } else { "#!/bin/sh\n" };
+    fs::write(&java, format!("{start}{script}\n")).unwrap();
+    make_executable(&java, true);
     let runtime = JavaRuntime {
         files: t.game(),
         java: Java::Own(java),
@@ -54,6 +69,7 @@ fn run(t: &mut Test, script: &str) -> (Vec<String>, bool) {
     (lines, status.success())
 }
 
+#[cfg(unix)]
 #[test]
 fn runs_in_the_game_folder() {
     let mut t = Test::new();
@@ -62,6 +78,7 @@ fn runs_in_the_game_folder() {
     assert_eq!((lines, success), (vec![game.to_str().unwrap().to_owned()], false));
 }
 
+#[cfg(unix)]
 #[test]
 fn both_outputs_are_read_and_have_no_token() {
     let script = "echo out; echo err >&2; for a; do last=$a; done; echo \"(token:$last)\" >&2";
@@ -70,6 +87,7 @@ fn both_outputs_are_read_and_have_no_token() {
     assert_eq!((lines, success), (vec!["(token:***)".into(), "err".into(), "out".into()], true));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_lot_of_output_does_not_stop_it() {
     let script = "i=0; while [ $i -lt 20000 ]; do echo 0123456789; echo x >&2; i=$((i+1)); done";
@@ -77,6 +95,7 @@ fn a_lot_of_output_does_not_stop_it() {
     assert_eq!((lines.len(), success), (40_000, true));
 }
 
+#[cfg(unix)]
 #[test]
 fn what_it_opened_is_not_waited_for() {
     let start = Instant::now();
@@ -85,6 +104,7 @@ fn what_it_opened_is_not_waited_for() {
     assert!(start.elapsed() < Duration::from_secs(20));
 }
 
+#[cfg(unix)]
 #[test]
 fn it_can_be_killed() {
     let mut t = Test::new();
@@ -95,6 +115,7 @@ fn it_can_be_killed() {
     assert!(!game.wait().unwrap().success());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_log_is_never_overwritten() {
     let mut t = Test::new();
@@ -106,12 +127,29 @@ fn a_log_is_never_overwritten() {
     assert!(!t.dir.0.join("game/started").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn what_can_not_be_started() {
     let mut t = Test::new();
     let command = command(&mut t, "");
-    let java = t.dir.0.join("java");
-    fs::set_permissions(&java, fs::Permissions::from_mode(0o600)).unwrap();
+    let java = java(&t);
+    make_executable(&java, false);
     let error = command.spawn(&t.dir.0.join("log"), |_| {}).unwrap_err();
     assert!(matches!(&error, LaunchError::File { path, .. } if *path == java), "{error}");
+}
+
+/// What differs on Windows: how it's started, and how lines end.
+#[cfg(windows)]
+#[test]
+fn on_windows() {
+    let script = "@echo off\r\necho out\r\necho err 1>&2\r\ncd\r\nexit /b 3\r\n";
+    let mut t = Test::new();
+    let (mut lines, success) = run(&mut t, script);
+    lines.sort();
+    let game = t.dir.0.join("game");
+    let game = game.to_str().unwrap().to_owned();
+    let mut expected = vec!["err".to_owned(), game, "out".to_owned()];
+    expected.sort();
+    let lines: Vec<String> = lines.iter().map(|l| l.trim_end().to_owned()).collect();
+    assert_eq!((lines, success), (expected, false));
 }

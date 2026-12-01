@@ -108,7 +108,13 @@ impl Launch {
     fn line(&self) -> Vec<String> {
         let command = self.command().unwrap();
         let root = self.test.dir.0.to_str().unwrap();
-        let arguments = command.arguments().map(|a| a.to_str().unwrap().replace(root, "<>"));
+        let arguments = command.arguments().map(|a| {
+            let text = a.to_str().unwrap();
+            match text.contains(root) {
+                true => text.replace(root, "<>").replace('\\', "/"),
+                false => text.to_owned(),
+            }
+        });
         let mut line: Vec<String> = arguments.collect();
         let classpath = line.iter().position(|a| a == "-cp").unwrap() + 1;
         line[classpath] = "…".to_owned();
@@ -120,7 +126,7 @@ impl Launch {
         let root = self.test.dir.0.join("mojang");
         let mut arguments = command.arguments().skip_while(|a| *a != "-cp");
         let classpath = arguments.nth(1).unwrap().to_str().unwrap();
-        let separator = if self.runtime.files.platform.os == Os::Windows { ';' } else { ':' };
+        let separator = if cfg!(windows) { ';' } else { ':' };
         let parts = classpath.split(separator);
         parts.map(|p| Path::new(p).strip_prefix(&root).unwrap().to_str().unwrap().into()).collect()
     }

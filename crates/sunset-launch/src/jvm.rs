@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
 
-use sunset_mojang::{Os, select};
+use sunset_mojang::select;
 use sunset_types::JavaSpec;
 
 use crate::file::error;
@@ -96,10 +96,8 @@ impl JavaRuntime {
 
     fn classpath(&self, game: &Game) -> Result<OsString, LaunchError> {
         let GameFiles { folder, platform, .. } = &self.files;
-        let separator = match platform.os {
-            Os::Windows => ";",
-            Os::Linux | Os::MacOs => ":",
-        };
+        // This computer's, since the paths are.
+        let separator = if cfg!(windows) { ";" } else { ":" };
         let libraries = game.version.libraries(platform).classpath;
         let jars = libraries.iter().map(|library| library.place(folder));
         let mut classpath = OsString::new();
