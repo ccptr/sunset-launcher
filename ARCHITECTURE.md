@@ -36,7 +36,7 @@ a dependency that only some of the tree needs.
 | `sunset-types` | Ids, hashes, version and policy types, errors. No I/O. | — |
 | `sunset-net` | Blocking HTTP (`ureq`), the download pool: parallel downloads, retries, hash checks, progress events | types |
 | `sunset-mojang` | Version manifest, version JSON, library rules, asset indexes, Java runtime manifest | types, net |
-| `sunset-auth` | Microsoft → Xbox Live → XSTS → Minecraft auth, device-code flow, refresh, token storage | types, net |
+| `sunset-auth` | Microsoft → Xbox Live → XSTS → Minecraft auth, device-code flow, refresh, token storage; Prism Launcher's accounts | types, net |
 | `sunset-modrinth` | Modrinth API v2 client | types, net |
 | `sunset-curseforge` | CurseForge API client, Murmur2 fingerprints, build-time key | types, net |
 | `sunset-loader` | Loader installs as version-JSON patches: Fabric (v0.1), NeoForge (1.0) | types, net, mojang |
@@ -85,8 +85,8 @@ data root so reflinks work between the store and instances.
 <config>/settings.toml           launcher settings (CurseForge key override, paths…)
 ```
 
-Tokens go in the OS keyring (Secret Service, Windows Credential Manager, macOS
-Keychain). When there's no keyring, the launcher warns and stores the refresh
+The launcher's own tokens go in the OS keyring (Secret Service, Windows Credential
+Manager, macOS Keychain); Prism's stay in Prism's file. When there's no keyring, the launcher warns and stores the refresh
 token in a file only the user can read (mode 0600).
 
 ### Checking the store
@@ -697,23 +697,60 @@ guards against a second launcher process too.
 
 ## Authentication
 
+An account comes from one of two places, and both are supported for good, in
+every build:
+
+- **Signing in with Microsoft**, through the launcher's own Azure app. That needs
+  Mojang's approval before it can call the Minecraft API.
+- **Prism Launcher**, for an account that is signed in there. It needs no approval,
+  and stays when signing in with Microsoft works.
+
+Several accounts can be added, from either place, with one default and an optional
+per-instance choice. The same Minecraft profile from both is one account, with the
+Microsoft sign-in used first.
+
+### Microsoft
+
 The device-code flow first (it works in a terminal and needs no redirect
 server), then a browser redirect to a loopback port for the GUI. Tokens:
 the Microsoft refresh token goes in the OS keyring; Xbox and Minecraft tokens
-are re-derived as they expire. Several accounts can be signed in, with one
-default and an optional per-instance choice.
+are re-derived as they expire.
 
-The Azure app registration needs Mojang's approval before it can call the
-Minecraft API. Until then, **debug builds only** can:
+### Prism Launcher accounts
 
-- **Borrow Prism Launcher's session.** Read the Minecraft access token from the
-  developer's own Prism `accounts.json`, read-only. It is never logged, copied
-  elsewhere or used in fixtures, and never refreshed: the refresh token belongs
-  to Prism's app ID. When it has expired, the launcher says to open Prism.
-- **Start offline** with a placeholder session.
+Prism keeps its accounts in `accounts.json` in its data folder (checked against its
+source, 11.1.1, 2026-12-01).
 
-Release builds contain neither. They allow offline play only for an account
-that has signed in through the launcher and owns the game.
+- **Only when asked.** The file isn't looked at until the user adds an account from
+  Prism, and then only that account is used. What the launcher keeps is the profile's
+  id and name, where the file is, and when it last found that the account owns the
+  game.
+- **Read-only.** The Minecraft access token is read at each launch. It is never
+  logged, copied elsewhere or used in fixtures, and the file is never written. The
+  refresh token isn't read at all: it belongs to Prism's app ID, and using it would
+  be acting as Prism.
+- **Refreshing is Prism's job.** A token lasts 24 hours. Prism gets a new one whenever
+  it starts, and while open once less than 12 hours are left. When the token has
+  expired, the launcher says to open Prism, and continues by itself once the file has
+  a new one. It can't tell Prism that a game is running, so starting Prism then may
+  end that game's session; the launcher says so when the account is added.
+- **Which accounts.** Only those of type `MSA`. Prism's offline accounts are refused,
+  and what the file says about owning the game isn't believed: the launcher asks
+  Mojang, with the token, when the account is added and then whenever it launches
+  online.
+- **Signing out.** An account removed in Prism can't be used any more, also offline.
+- **Finding the file.** `PRISMLAUNCHER_DATA_DIR`, then the platform's usual place
+  (`~/.local/share/PrismLauncher`, `%APPDATA%\PrismLauncher`,
+  `~/Library/Application Support/PrismLauncher`), then Flatpak's. A portable Prism
+  has it elsewhere, so the user can give the folder.
+- **If Prism changes it.** Only `formatVersion` 3 is read. Anything else is refused
+  with a message that names both versions, and other accounts go on working. Other
+  launchers' account files aren't supported.
+
+### Offline
+
+Offline play is only for an account, from either place, that the launcher has found
+to own the game. **Debug builds only** can also start with a placeholder session.
 
 ## Rust rewrites
 
@@ -743,7 +780,8 @@ changes:
 - **User-Agent.** `sunset-launcher/<version> (+https://github.com/ccptr/sunset-launcher)`,
   with no other contact details.
 - **Build order.** `sunset-types` and `sunset-resolve` first, then Modrinth, the
-  store and instances, then launching, then sign-in.
+  store and instances, then launching, then sign-in: Prism's accounts first, as they
+  need no approval, then Microsoft.
 
 ## Testing
 
@@ -753,6 +791,8 @@ changes:
   shadowed mod coming back), plus property tests that a resolved plan never
   contains a mod whose dependency isn't active.
 - API clients: recorded responses, replayed offline.
+- `sunset-auth`: made-up Prism account files and recorded answers with made-up tokens.
+  No test reads a real `accounts.json`.
 - `sunset-loader`: recorded answers, and an ignored test against Fabric itself that
   downloads every jar of a few versions.
 - `sunset-mojang` and `sunset-launch`: argument building checked against

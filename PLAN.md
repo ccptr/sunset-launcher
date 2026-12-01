@@ -18,6 +18,7 @@ Minecraft version, major modpack version, and so on.
 | Minecraft versions | 1.14 and newer | 1.14 and newer | Older |
 | Version channels | Releases and snapshots | Releases and snapshots | — |
 | Platforms | Every platform Minecraft: Java Edition officially supports | Same | Android, maybe |
+| Accounts | Microsoft, once Mojang approves the app; Prism Launcher's accounts | Same | — |
 | Imports | — | — | Prism Launcher instances |
 | Game runtimes | Java Edition | Java Edition | Rust rewrites of Minecraft (planned; designed for from the start, see ARCHITECTURE.md) |
 
@@ -178,7 +179,8 @@ Two problems need real design:
 
 | Component | Difficulty | Notes |
 |---|---|---|
-| Microsoft auth (OAuth → Xbox Live → XSTS → Minecraft token) | Medium | **Biggest real-world blocker:** new Azure app IDs have to be approved by Mojang before they can call the Minecraft API. Not applied for yet (2026-11-28). An unapproved ID is refused whichever sign-in flow it uses, so until then debug builds borrow Prism Launcher's session (ARCHITECTURE.md, Authentication). |
+| Microsoft auth (OAuth → Xbox Live → XSTS → Minecraft token) | Medium | New Azure app IDs have to be approved by Mojang before they can call the Minecraft API. Not applied for yet (2026-11-28). An unapproved ID is refused whichever sign-in flow it uses. Prism Launcher's accounts work without it. |
+| Prism Launcher accounts | Easy | Permanently supported, not a stopgap. Read-only, and Prism does the refreshing (ARCHITECTURE.md, Authentication). Users without Prism need the Microsoft sign-in. |
 | Version manifest, libraries, assets, OS rules, argument templating | Medium | Lots of detail, but well documented |
 | Java runtime management | Easy–Medium | Use Mojang's runtime manifest or Adoptium, picking the Java version each Minecraft version requires |
 | Fabric / Quilt install | Easy | The meta API returns a ready-made profile JSON |
