@@ -64,3 +64,12 @@ impl Os {
         }
     }
 }
+
+impl Arch {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Arm64 => "arm64",
+        }
+    }
+}

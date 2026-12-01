@@ -67,7 +67,7 @@ data root so reflinks work between the store and instances.
   meta/                          cached manifests and API responses, with fetch times
   meta/jars/ab/cdef…             cached jar metadata
   mojang/                        shared by every instance, in Mojang's layout
-  mojang/versions/<id>/          version JSON and client jar
+  mojang/versions/<id>/          version JSON, client jar, extracted natives
   mojang/libraries/
   mojang/assets/                 objects, indexes and log configurations
   runtimes/java/<component>/<sha1>/  Mojang-provided JREs, each build apart
@@ -669,7 +669,8 @@ The **Java runtime** (`sunset-launch`):
    come last, and the id stays Mojang's.
 2. Filter libraries by OS and architecture rules; download libraries, assets
    and the client jar; extract natives for versions that still ship them
-   separately (before 1.19). A version is refused if Mojang makes no LWJGL
+   separately (before 1.19), once per version and platform, leaving those alone
+   that are there: a running game may be using them. A version is refused if Mojang makes no LWJGL
    natives for the platform; replacing them comes after v0.1.
    Files already on disk were checked before they got their names, so at a launch
    only their presence and size are, and a later `sunset repair` reads all of them.

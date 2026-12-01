@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use sunset_types::{FileName, Sha1Hash};
 
-use crate::FilePath;
+use crate::{FilePath, Platform};
 
 /// Where what every instance shares goes, in Mojang's own layout: the game finds
 /// its assets by it.
@@ -29,6 +29,13 @@ impl Folder {
 
     fn versions(&self, id: &FileName, extension: &str) -> PathBuf {
         self.0.join("versions").join(id.as_str()).join(format!("{id}.{extension}"))
+    }
+
+    /// Where the natives of a version are extracted to, if it doesn't do that
+    /// itself.
+    pub fn natives(&self, id: &FileName, platform: &Platform) -> PathBuf {
+        let (os, arch) = (platform.os.name(), platform.arch.name());
+        self.0.join("versions").join(id.as_str()).join(format!("natives-{os}-{arch}"))
     }
 
     pub fn library(&self, path: &FilePath) -> PathBuf {

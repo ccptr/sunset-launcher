@@ -5,15 +5,17 @@ mod context;
 mod file;
 mod files;
 mod java;
+mod natives;
 
 use std::io;
 use std::path::PathBuf;
 
-use sunset_mojang::{Arch, JavaError, Os, VersionError};
+use sunset_mojang::{Arch, BadPath, JavaError, Os, VersionError};
 use sunset_net::BatchError;
+use zip::result::ZipError;
 
 pub use context::{LaunchCtx, LaunchEvent, Step};
-pub use files::GameFiles;
+pub use files::{Game, GameFiles};
 pub use java::Java;
 
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +34,10 @@ pub enum LaunchError {
     NoJava { component: String },
     #[error("there is no Java at {}", path.display())]
     OwnJava { path: PathBuf },
+    #[error("{}: {source}", jar.display())]
+    Natives { jar: PathBuf, source: ZipError },
+    #[error("{}: {source}", jar.display())]
+    NativesPath { jar: PathBuf, source: BadPath },
     #[error("{}: {source}", path.display())]
     File { path: PathBuf, source: io::Error },
 }

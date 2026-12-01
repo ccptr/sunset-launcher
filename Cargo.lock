@@ -864,6 +864,7 @@ dependencies = [
  "sunset-net",
  "sunset-types",
  "thiserror",
+ "zip",
 ]
 
 [[package]]

@@ -6,10 +6,10 @@ use std::fs;
 use common::*;
 use serde_json::json;
 use sunset_launch::*;
-use sunset_mojang::{Arch, Platform, VersionInfo};
+use sunset_mojang::{Arch, Platform};
 use sunset_net::{BatchError, Cancel, Client, Config, Error};
 
-fn run(test: &Test) -> (Result<VersionInfo, LaunchError>, Vec<(Step, usize)>) {
+fn run(test: &Test) -> (Result<Game, LaunchError>, Vec<(Step, usize)>) {
     let game = test.game();
     prepare(|ctx| game.prepare(ctx))
 }
@@ -18,7 +18,7 @@ fn run(test: &Test) -> (Result<VersionInfo, LaunchError>, Vec<(Step, usize)>) {
 fn downloads_what_is_missing_and_only_that() {
     let t = Test::new();
     let (version, steps) = run(&t);
-    assert_eq!(version.unwrap().id.as_str(), "26.9");
+    assert_eq!(version.unwrap().version.id.as_str(), "26.9");
     assert_eq!(steps, [(Step::Version, 1), (Step::Game, 2), (Step::Game, 2)]);
     let all = ["/26.9.json", "/client.jar", "/index.json", "/log.xml", "/lwjgl.jar"];
     assert_eq!(t.server.asked(), all);
