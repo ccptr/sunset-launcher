@@ -1,0 +1,52 @@
+{
+ "files": {
+  "bin": {
+   "type": "directory"
+  },
+  "bin/java": {
+   "downloads": {
+    "lzma": {
+     "sha1": "ef1119577cc202e8cb21b3f74846f21a0d36614b",
+     "size": 2678,
+     "url": "https://piston-data.mojang.com/v1/objects/ef1119577cc202e8cb21b3f74846f21a0d36614b/java"
+    },
+    "raw": {
+     "sha1": "686bcb8435ffd8fef96ffcb84c4e1031ef6ac1bf",
+     "size": 12328,
+     "url": "https://piston-data.mojang.com/v1/objects/686bcb8435ffd8fef96ffcb84c4e1031ef6ac1bf/java"
+    }
+   },
+   "executable": true,
+   "type": "file"
+  },
+  "legal": {
+   "type": "directory"
+  },
+  "legal/java.base": {
+   "type": "directory"
+  },
+  "legal/java.base/LICENSE": {
+   "downloads": {
+    "lzma": {
+     "sha1": "3a80edf6a53feb3b27360f0f9ed159db84c5df9a",
+     "size": 6842,
+     "url": "https://piston-data.mojang.com/v1/objects/3a80edf6a53feb3b27360f0f9ed159db84c5df9a/LICENSE"
+    },
+    "raw": {
+     "sha1": "a4fb972c240d89131ee9e16b845cd302e0ecb05f",
+     "size": 19274,
+     "url": "https://piston-data.mojang.com/v1/objects/a4fb972c240d89131ee9e16b845cd302e0ecb05f/LICENSE"
+    }
+   },
+   "executable": false,
+   "type": "file"
+  },
+  "legal/java.compiler": {
+   "type": "directory"
+  },
+  "legal/java.compiler/LICENSE": {
+   "target": "../java.base/LICENSE",
+   "type": "link"
+  }
+ }
+}

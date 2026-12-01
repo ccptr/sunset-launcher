@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha512};
 use sunset_net::*;
-use sunset_types::FileHash;
+use sunset_types::{FileHash, Sha1Hash};
 
 #[derive(Clone)]
 enum Answer {
@@ -499,7 +499,7 @@ fn checks_sha1() {
     let (server, dir) = (Server::new(), Dir::new());
     let url = server.answer("/f", &[ok(b"new")]);
     let with = |content: &[u8]| Download {
-        checksum: Some(Checksum::Sha1(Sha1::digest(content).into())),
+        checksum: Some(Checksum::Sha1(Sha1Hash::from_bytes(Sha1::digest(content).into()))),
         ..download(&[&url], dir.file("f"), b"new")
     };
     assert_eq!(run(&[with(b"new")]).unwrap()[0].hash, sha512(b"new"));

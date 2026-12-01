@@ -864,6 +864,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sunset-mojang"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "sunset-net",
+ "sunset-types",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "sunset-net"
 version = "0.1.0"
 dependencies = [

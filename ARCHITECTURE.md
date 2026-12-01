@@ -66,8 +66,10 @@ data root so reflinks work between the store and instances.
   store/incoming/                files on their way into the store
   meta/                          cached manifests and API responses, with fetch times
   meta/jars/ab/cdef…             cached jar metadata
-  mojang/libraries/              shared, in Mojang's layout
-  mojang/assets/                 shared asset objects and indexes
+  mojang/                        shared by every instance, in Mojang's layout
+  mojang/versions/<id>/          version JSON and client jar
+  mojang/libraries/
+  mojang/assets/                 objects, indexes and log configurations
   runtimes/java/<component>/     Mojang-provided JREs
   instances/<id>/
     instance.toml                spec (user-edited)
@@ -274,6 +276,10 @@ Naming changed in 2026: releases are now `YY.D[.H]` (`26.1`, `26.1.2`) and
 snapshots `26.1-snapshot-N`, replacing `1.21.x` and `25w41a`. Pre-releases
 and release candidates keep `-pre-N` / `-rc-N`. Because ordering comes from
 the manifest, the launcher doesn't care which scheme a version uses.
+
+The manifest doesn't say which snapshots are April Fools' jokes. Those from
+31 March to 2 April count as one if their name isn't that of an ordinary snapshot
+of their time (`24w14potato`; `26w14a`, as weekly names ended in 2025).
 
 ### Families
 
@@ -624,6 +630,14 @@ It renames 12 of Mojang's versions (`1.14-pre1` for `1.14 Pre-Release 1`), which
 `sunset-modrinth` translates both ways. File names that could leave their folder
 are refused.
 
+Of Mojang's data, only the version manifest and the list of Java runtimes change;
+both can be kept for when there is no network. Everything they lead to has a SHA-1
+and is downloaded like any other file. `sunset-mojang` only says what to download
+and where it goes. A kind of version it doesn't know is left out, a rule with
+anything it doesn't know doesn't apply, and a path or link that could leave its
+folder is refused. Java's files are downloaded as they are, about 110 MB; the LZMA
+versions would make it 80, but need another dependency.
+
 ## Launching
 
 ```rust
@@ -641,7 +655,8 @@ The **Java runtime** (`sunset-launch`):
    NeoForge's after its installer processors have run).
 2. Filter libraries by OS and architecture rules; download libraries, assets
    and the client jar; extract natives for versions that still ship them
-   separately. Replacing missing arm64 natives comes after v0.1.
+   separately (before 1.19). A version is refused if Mojang makes no LWJGL
+   natives for the platform; replacing them comes after v0.1.
 3. Pick the JRE from the version's `javaVersion.component` (Java 25 for 26.1)
    and install it from Mojang's runtime manifest if missing. A user-chosen
    Java overrides it.

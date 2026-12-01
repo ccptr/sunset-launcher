@@ -24,13 +24,15 @@ Minecraft version, major modpack version, and so on.
 ### Platforms
 
 Minecraft: Java Edition officially supports Windows, macOS and Linux. The
-launcher targets each of those on every CPU architecture Mojang ships natives
-for: x86-64 everywhere and arm64 (Apple Silicon, Windows on ARM, Linux arm64).
-Older versions lack arm64 natives (LWJGL 2 on Apple Silicon, for example), so
-the launcher needs replacement natives for them, as Prism Launcher does. Those
-come after v0.1, so v0.1 on arm64 runs only versions Mojang ships arm64 natives
-for. v0.1 launches Minecraft 1.14 and newer, everything Fabric runs on, and
-refuses older versions with a clear message.
+launcher targets each of those on x86-64 and arm64 (Apple Silicon, Windows on
+ARM, Linux arm64). Older versions lack arm64 natives (LWJGL 2 on Apple Silicon,
+for example), so the launcher needs replacement natives for them, as Prism
+Launcher does. Those come after v0.1, so v0.1 on arm64 runs only versions Mojang
+ships arm64 natives for: on macOS and Windows 1.19 and newer (on Windows without
+1.19.3's release candidates, which lack them), and on Linux none. For Linux arm64
+Mojang makes neither LWJGL natives nor a Java runtime (checked 2026-11-30). v0.1
+launches Minecraft 1.14 and newer, everything Fabric runs on, and refuses older
+versions with a clear message.
 
 Android isn't an official Java Edition platform. Supporting it means what
 PojavLauncher and its forks do: a JRE built for Android, a patched LWJGL, and

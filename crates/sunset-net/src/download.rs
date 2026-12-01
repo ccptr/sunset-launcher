@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use sha1::Sha1;
 use sha2::{Digest, Sha512};
-use sunset_types::FileHash;
+use sunset_types::{FileHash, Sha1Hash};
 
 use crate::client::{Failure, TRIES};
 use crate::{Cancel, Client, Error};
@@ -23,7 +23,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(50);
 /// Modrinth gives SHA-512; Mojang and CurseForge only give SHA-1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checksum {
-    Sha1([u8; 20]),
+    Sha1(Sha1Hash),
     Sha512(FileHash),
 }
 
@@ -227,7 +227,7 @@ impl Worker<'_> {
             None => true,
             Some(Checksum::Sha512(expected)) => hash == expected,
             Some(Checksum::Sha1(expected)) => {
-                sha1.is_some_and(|sha1| <[u8; 20]>::from(sha1.finalize()) == expected)
+                sha1.is_some_and(|sha1| Sha1Hash::from_bytes(sha1.finalize().into()) == expected)
             }
         };
         if !matches {
