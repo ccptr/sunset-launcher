@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Barrier;
 
 use sunset_instance::*;
+use sunset_store::Store;
 use sunset_types::*;
 
 struct Dir(PathBuf);
@@ -25,6 +26,10 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+fn store(dir: &Dir) -> Store {
+    Store::open(&dir.0).unwrap()
 }
 
 fn spec(name: &str) -> Spec {
@@ -115,29 +120,29 @@ fn one_claim_at_a_time() {
     let dir = Dir::new("claim");
     let all = dir.open();
     let (i, other) = (all.create(&spec("A")).unwrap(), all.create(&spec("B")).unwrap());
-    let claim = i.claim().unwrap();
-    assert!(matches!(i.claim().unwrap_err(), Error::Busy(_)));
-    other.claim().unwrap();
+    let claim = i.claim(&store(&dir)).unwrap();
+    assert!(matches!(i.claim(&store(&dir)).unwrap_err(), Error::Busy(_)));
+    other.claim(&store(&dir)).unwrap();
     // Reading needs no claim.
-    claim.commit(lock("26.1")).unwrap();
+    claim.commit(&store(&dir), lock("26.1")).unwrap();
     assert_eq!(installed(&i), "26.1");
     drop(claim);
-    i.claim().unwrap();
+    i.claim(&store(&dir)).unwrap();
     fs::remove_dir_all(i.folder()).unwrap();
-    assert!(matches!(i.claim().unwrap_err(), Error::Missing(_)));
+    assert!(matches!(i.claim(&store(&dir)).unwrap_err(), Error::Missing(_)));
 }
 
 #[test]
 fn committing() {
     let dir = Dir::new("commit");
     let i = dir.open().create(&spec("A")).unwrap();
-    let claim = i.claim().unwrap();
-    claim.commit(lock("26.1")).unwrap();
+    let claim = i.claim(&store(&dir)).unwrap();
+    claim.commit(&store(&dir), lock("26.1")).unwrap();
     assert!(i.previous().unwrap().is_none());
     let written = i.lock().unwrap().unwrap();
     assert!(written.resolved_at.is_some());
     assert!(written.same_as(&lock("26.1")));
-    claim.commit(lock("26.2")).unwrap();
+    claim.commit(&store(&dir), lock("26.2")).unwrap();
     assert_eq!(installed(&i), "26.2");
     assert_eq!(i.previous().unwrap(), Some(written));
     let names: Vec<_> = fs::read_dir(i.folder())
@@ -152,25 +157,25 @@ fn committing() {
 fn rolling_back_and_resuming() {
     let dir = Dir::new("rollback");
     let i = dir.open().create(&spec("A")).unwrap();
-    let claim = i.claim().unwrap();
+    let claim = i.claim(&store(&dir)).unwrap();
     let toml = fs::read_to_string(i.folder().join("instance.toml")).unwrap();
-    assert!(!claim.resume().unwrap());
-    assert!(matches!(claim.rollback().unwrap_err(), Error::NothingToRollBackTo(_)));
-    claim.commit(lock("26.1")).unwrap();
-    assert!(matches!(claim.rollback().unwrap_err(), Error::NothingToRollBackTo(_)));
-    claim.commit(lock("26.2")).unwrap();
+    assert!(!claim.resume(&store(&dir)).unwrap());
+    assert!(matches!(claim.rollback(&store(&dir)).unwrap_err(), Error::NothingToRollBackTo(_)));
+    claim.commit(&store(&dir), lock("26.1")).unwrap();
+    assert!(matches!(claim.rollback(&store(&dir)).unwrap_err(), Error::NothingToRollBackTo(_)));
+    claim.commit(&store(&dir), lock("26.2")).unwrap();
 
-    let back = claim.rollback().unwrap();
+    let (back, _) = claim.rollback(&store(&dir)).unwrap();
     assert!(back.game.held);
     assert_eq!(i.lock().unwrap(), Some(back));
     // And forward again, still held until it's resumed.
-    let forward = claim.rollback().unwrap();
+    let (forward, _) = claim.rollback(&store(&dir)).unwrap();
     assert_eq!(forward.game.version, "26.2".into());
     assert!(forward.game.held);
-    assert!(claim.resume().unwrap());
+    assert!(claim.resume(&store(&dir)).unwrap());
     assert!(!i.lock().unwrap().unwrap().game.held);
     assert_eq!(installed(&i), "26.2");
-    assert!(!claim.resume().unwrap());
+    assert!(!claim.resume(&store(&dir)).unwrap());
     assert_eq!(fs::read_to_string(i.folder().join("instance.toml")).unwrap(), toml);
 }
 
@@ -181,7 +186,7 @@ fn editing_keeps_comments() {
     let path = i.folder().join("instance.toml");
     let text = fs::read_to_string(&path).unwrap() + "\n# mine\n";
     fs::write(&path, &text).unwrap();
-    let claim = i.claim().unwrap();
+    let claim = i.claim(&store(&dir)).unwrap();
     claim.edit(|_| {}).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), text);
     let spec = claim.edit(|s| s.mods[0].enabled = false).unwrap();
@@ -210,7 +215,7 @@ fn newer_formats_are_left_alone() {
         let e = read(&i).unwrap_err();
         assert!(matches!(e, Error::Newer { format: 2, .. }), "{file}: {e}");
     }
-    assert!(matches!(i.claim().unwrap_err(), Error::Newer { .. }));
+    assert!(matches!(i.claim(&store(&dir)).unwrap_err(), Error::Newer { .. }));
 }
 
 #[test]

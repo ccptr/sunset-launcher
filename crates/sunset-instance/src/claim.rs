@@ -4,9 +4,11 @@ use std::ops::Deref;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use sunset_store::Store;
 use sunset_types::{FORMAT, Lock, Spec};
 
-use crate::{Error, Instance, edit, file};
+use crate::pack::Changes;
+use crate::{Error, Instance, Kept, edit, file};
 
 /// A commit, written down whole before any of it is carried out. The moment it
 /// has its name, the commit has happened.
@@ -16,6 +18,8 @@ pub(crate) struct Journal {
     pub lock: Lock,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prev: Option<Lock>,
+    #[serde(default)]
+    pack: Changes,
 }
 
 /// An instance that only this can change, until it's dropped.
@@ -24,6 +28,7 @@ pub struct Claim {
     instance: Instance,
     /// The operating system lets go of it even if the launcher crashes.
     _busy: File,
+    recovered: Vec<Kept>,
 }
 
 impl Deref for Claim {
@@ -35,7 +40,7 @@ impl Deref for Claim {
 }
 
 impl Claim {
-    pub(crate) fn new(instance: Instance) -> Result<Self, Error> {
+    pub(crate) fn new(instance: Instance, store: &Store) -> Result<Self, Error> {
         if instance.is_gone() {
             return Err(Error::Missing(instance.id));
         }
@@ -50,9 +55,15 @@ impl Claim {
             Err(TryLockError::Error(e)) => return Err(file::error(&path)(e)),
         }
         file::clean(&instance.folder);
-        let claim = Self { instance, _busy: busy };
-        claim.carry_out()?;
+        let mut claim = Self { instance, _busy: busy, recovered: Vec::new() };
+        claim.recovered = claim.carry_out(store)?;
         Ok(claim)
+    }
+
+    /// What was kept by a commit that a crash interrupted, and that claiming the
+    /// instance finished.
+    pub fn recovered(&self) -> &[Kept] {
+        &self.recovered
     }
 
     /// Changes `instance.toml`, leaving everything else the user wrote in it as
@@ -69,50 +80,73 @@ impl Claim {
         Ok(new)
     }
 
-    /// Makes `lock` what is installed. If this fails before the commit has
-    /// happened, the instance is as it was; after, the next claim or commit
-    /// finishes it.
-    pub fn commit(&self, lock: Lock) -> Result<(), Error> {
-        self.carry_out()?;
+    /// Makes `lock` what is installed, the pack's files included. If this fails
+    /// before the commit has happened, the instance is as it was; after, the next
+    /// claim or commit finishes it. Not while the game runs.
+    pub fn commit(&self, store: &Store, lock: Lock) -> Result<Vec<Kept>, Error> {
+        let kept = self.carry_out(store)?;
         let prev = self.lock()?;
-        self.write(Lock { resolved_at: Some(Timestamp::now()), ..lock }, prev)
+        let lock = Lock { resolved_at: Some(Timestamp::now()), ..lock };
+        let pack = Changes::new(&self.game(), prev.as_ref(), &lock, true)?;
+        self.write(store, Journal { format: FORMAT, lock, prev, pack }, kept)
     }
 
     /// Goes back to what was installed before, and holds the instance there.
-    pub fn rollback(&self) -> Result<Lock, Error> {
-        self.carry_out()?;
+    /// Worlds stay as they are.
+    pub fn rollback(&self, store: &Store) -> Result<(Lock, Vec<Kept>), Error> {
+        let kept = self.carry_out(store)?;
         let nothing = || Error::NothingToRollBackTo(self.id.clone());
         let mut lock = self.previous()?.ok_or_else(nothing)?;
         lock.game.held = true;
-        self.write(lock.clone(), self.lock()?)?;
-        Ok(lock)
+        let prev = self.lock()?;
+        let pack = Changes::new(&self.game(), prev.as_ref(), &lock, false)?;
+        let journal = Journal { format: FORMAT, lock: lock.clone(), prev, pack };
+        Ok((lock, self.write(store, journal, kept)?))
     }
 
     /// Lets updates go on after a rollback. Whether it was held.
-    pub fn resume(&self) -> Result<bool, Error> {
-        self.carry_out()?;
+    pub fn resume(&self, store: &Store) -> Result<bool, Error> {
+        self.carry_out(store)?;
         let Some(mut lock) = self.lock()?.filter(|l| l.game.held) else { return Ok(false) };
         lock.game.held = false;
         file::write(&self.lock_path(), &toml::to_string(&lock)?)?;
         Ok(true)
     }
 
-    fn write(&self, lock: Lock, prev: Option<Lock>) -> Result<(), Error> {
-        let journal = Journal { format: FORMAT, lock, prev };
+    /// Commits. `kept` is from finishing the one before, if that failed.
+    fn write(
+        &self,
+        store: &Store,
+        journal: Journal,
+        mut kept: Vec<Kept>,
+    ) -> Result<Vec<Kept>, Error> {
+        journal.check(store)?;
         file::write(&self.journal_path(), &toml::to_string(&journal)?)?;
-        self.carry_out()
+        let new = self.carry_out(store)?;
+        kept.retain(|k| new.iter().all(|n| n.path != k.path));
+        kept.extend(new);
+        Ok(kept)
     }
 
     /// Does what the journal says, if there is one. It may have been done
     /// partly, or completely, before.
-    fn carry_out(&self) -> Result<(), Error> {
-        let Some(journal) = self.journal()? else { return Ok(()) };
+    fn carry_out(&self, store: &Store) -> Result<Vec<Kept>, Error> {
+        let Some(journal) = self.journal()? else { return Ok(Vec::new()) };
+        journal.check(store)?;
+        let kept = journal.pack.carry_out(store, &self.game())?;
         match &journal.prev {
             Some(prev) => file::write(&self.prev_path(), &toml::to_string(prev)?)?,
             None => file::remove(&self.prev_path())?,
         }
         file::write(&self.lock_path(), &toml::to_string(&journal.lock)?)?;
-        file::remove(&self.journal_path())
+        file::remove(&self.journal_path())?;
+        Ok(kept)
+    }
+}
+
+impl Journal {
+    fn check(&self, store: &Store) -> Result<(), Error> {
+        self.pack.check(store, self.lock.pack.as_ref().map(|p| &p.key))
     }
 }
 
@@ -153,6 +187,10 @@ mod tests {
         (dir, instance)
     }
 
+    fn store(i: &Instance) -> Store {
+        Store::open(i.folder().ancestors().nth(2).unwrap()).unwrap()
+    }
+
     fn lock(version: &str) -> Lock {
         Lock::new(LockedGame { version: version.into(), data_version: None, held: false })
     }
@@ -176,14 +214,14 @@ mod tests {
         let mut outcomes = Vec::new();
         for steps in 1.. {
             let (_dir, i) = instance(name);
-            let claim = i.claim().unwrap();
+            let claim = i.claim(&store(&i)).unwrap();
             before(&claim).unwrap();
             let old = state(&i);
             let (result, finished) = file::after(steps, || change(&claim));
             assert_eq!(result.is_ok(), finished, "{result:?}");
             let crashed = state(&i);
             drop(claim);
-            i.claim().unwrap();
+            i.claim(&store(&i)).unwrap();
             assert_eq!(state(&i), crashed, "after {steps} steps");
             assert!(!i.journal_path().exists());
             let parts = fs::read_dir(i.folder())
@@ -205,7 +243,9 @@ mod tests {
     }
 
     fn commit(versions: &[&str]) -> impl Fn(&Claim) -> Result<(), Error> {
-        move |claim| versions.iter().try_for_each(|v| claim.commit(lock(v)))
+        move |claim| {
+            versions.iter().try_for_each(|v| claim.commit(&store(claim), lock(v)).map(drop))
+        }
     }
 
     #[test]
@@ -217,30 +257,30 @@ mod tests {
 
     #[test]
     fn a_crash_leaves_a_rollback_fully_old_or_fully_new() {
-        crash("rollback", commit(&["26.1", "26.2"]), |c| c.rollback().map(drop));
+        crash("rollback", commit(&["26.1", "26.2"]), |c| c.rollback(&store(c)).map(drop));
     }
 
     #[test]
     fn a_crash_leaves_resuming_fully_old_or_fully_new() {
         let rolled_back = |c: &Claim| {
             commit(&["26.1", "26.2"])(c)?;
-            c.rollback().map(drop)
+            c.rollback(&store(c)).map(drop)
         };
-        crash("resume", rolled_back, |c| c.resume().map(drop));
+        crash("resume", rolled_back, |c| c.resume(&store(c)).map(drop));
     }
 
     #[test]
     fn crashing_again_while_recovering_is_fine() {
         for first in 1.. {
             let (_dir, i) = instance("again");
-            let claim = i.claim().unwrap();
-            claim.commit(lock("26.1")).unwrap();
-            claim.commit(lock("26.2")).unwrap();
-            let (_, finished) = file::after(first, || claim.commit(lock("26.3")));
+            let claim = i.claim(&store(&i)).unwrap();
+            claim.commit(&store(&i), lock("26.1")).unwrap();
+            claim.commit(&store(&i), lock("26.2")).unwrap();
+            let (_, finished) = file::after(first, || claim.commit(&store(&i), lock("26.3")));
             drop(claim);
             let crashed = state(&i);
             for second in 1.. {
-                let (claim, finished) = file::after(second, || i.claim());
+                let (claim, finished) = file::after(second, || i.claim(&store(&i)));
                 drop(claim);
                 assert_eq!(state(&i), crashed, "after {first}, then {second}");
                 if finished {
@@ -258,11 +298,11 @@ mod tests {
     fn a_failed_commit_is_finished_by_the_next() {
         for steps in 1.. {
             let (_dir, i) = instance("next");
-            let claim = i.claim().unwrap();
-            claim.commit(lock("26.1")).unwrap();
-            let (_, finished) = file::after(steps, || claim.commit(lock("26.2")));
+            let claim = i.claim(&store(&i)).unwrap();
+            claim.commit(&store(&i), lock("26.1")).unwrap();
+            let (_, finished) = file::after(steps, || claim.commit(&store(&i), lock("26.2")));
             let (installed, _, _) = state(&i);
-            claim.commit(lock("26.3")).unwrap();
+            claim.commit(&store(&i), lock("26.3")).unwrap();
             assert_eq!(state(&i), (Some("26.3".into()), installed, false));
             if finished {
                 break;

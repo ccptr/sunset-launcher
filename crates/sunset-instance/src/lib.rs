@@ -8,6 +8,7 @@ mod edit;
 mod file;
 mod id;
 mod instance;
+mod pack;
 mod placed;
 
 use std::io;
@@ -17,8 +18,9 @@ pub use assemble::{Assembled, Import, ImportedJar, SkippedJar, WhySkipped};
 pub use claim::Claim;
 pub use id::InstanceId;
 pub use instance::{Instance, Instances};
-use sunset_store::Health;
-use sunset_types::{FileHash, ModKey};
+pub use pack::{Kept, WhyKept};
+use sunset_store::{Health, Store};
+use sunset_types::{FileHash, ModKey, PackPath};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -45,6 +47,9 @@ pub enum Error {
     NoFile(ModKey),
     #[error("{} of the instance's files are missing or damaged", .0.len())]
     BadFiles(Vec<BadFile>),
+    /// Both can't be installed, on some file systems at least.
+    #[error("the pack's {0} and {1} are in each other's place")]
+    Overlap(PackPath, PackPath),
 }
 
 /// A file that has to be downloaded again, or imported if it's a local one.
@@ -53,4 +58,23 @@ pub struct BadFile {
     pub key: ModKey,
     pub hash: FileHash,
     pub health: Health,
+}
+
+/// Checks all of them, so that everything that has to be downloaded again is
+/// known at once.
+fn check<'a>(
+    store: &Store,
+    wanted: impl IntoIterator<Item = (&'a ModKey, FileHash)>,
+) -> Result<(), Error> {
+    let mut bad = Vec::new();
+    for (key, hash) in wanted {
+        match store.check(&hash)? {
+            Health::Good => {}
+            health => bad.push(BadFile { key: key.clone(), hash, health }),
+        }
+    }
+    match bad.is_empty() {
+        true => Ok(()),
+        false => Err(Error::BadFiles(bad)),
+    }
 }

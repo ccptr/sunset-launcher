@@ -5,7 +5,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::{Channel, FileHash, FileName, GameVersionId, ModKey, Predicate, VersionId};
+use crate::{Channel, FileHash, FileName, GameVersionId, ModKey, PackPath, Predicate, VersionId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -137,7 +137,7 @@ pub struct PackMod {
 /// A file a pack installs outside `mods/`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackFile {
-    pub path: String,
+    pub path: PackPath,
     pub hash: FileHash,
 }
 

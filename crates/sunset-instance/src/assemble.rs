@@ -14,7 +14,7 @@ use sunset_types::{
 };
 
 use crate::placed::{Placed, PlacedFile};
-use crate::{BadFile, Claim, Error, file};
+use crate::{Claim, Error, check, file, pack};
 
 const MODS: &str = "mods";
 
@@ -265,7 +265,7 @@ impl Claim {
         let spec = self.spec()?;
         let lock = self.lock()?;
         let folders = folders(lock.as_ref())?;
-        check(store, &folders)?;
+        check(store, folders.iter().flat_map(|f| &f.wanted).map(|w| (w.key, w.hash)))?;
         let placed = Placed::read(self)?;
         let mut plans = Vec::new();
         for folder in &folders {
@@ -330,22 +330,6 @@ fn active<'a>(entries: impl Iterator<Item = Entry<'a>>) -> Result<Vec<Wanted<'a>
     wanted.collect()
 }
 
-/// All of them, so that everything that has to be downloaded again is known at
-/// once.
-fn check(store: &Store, folders: &[Folder]) -> Result<(), Error> {
-    let mut bad = Vec::new();
-    for wanted in folders.iter().flat_map(|f| &f.wanted) {
-        match store.check(&wanted.hash)? {
-            Health::Good => {}
-            health => bad.push(BadFile { key: wanted.key.clone(), hash: wanted.hash, health }),
-        }
-    }
-    match bad.is_empty() {
-        true => Ok(()),
-        false => Err(Error::BadFiles(bad)),
-    }
-}
-
 fn plan(
     store: &Store,
     folder: &Folder,
@@ -368,6 +352,11 @@ fn plan(
             false => Found::Theirs,
         };
         match found {
+            // The pack has it there too, so it isn't for this to remove or replace.
+            Found::Ours(file) if pack::has(lock, &file.path, &file.hash) => {
+                taken.insert(name.to_string_lossy().to_lowercase());
+                hashes.insert(file.hash);
+            }
             Found::Ours(file) => ours.push((name, file)),
             Found::Superseded => plan.superseded.push(at),
             Found::Newer(was) => {

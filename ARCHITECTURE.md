@@ -501,9 +501,43 @@ rename is the moment it happens:
    the middle of that is fine too.
 3. Once everything is done, the journal is removed.
 
+A file that goes missing or bad in the store after that rename has to be
+downloaded again before the instance can be changed, which needs no claim.
+
+### Pack files
+
 Pack files are three-way, from the old lock's `pack.file` hashes. The journal
 says for each file which hash it expects to find, so one the user edits between
-a crash and carrying the journal out still counts as edited.
+a crash and carrying the journal out still counts as edited. Only files the pack
+changed, added or dropped are looked at:
+
+| What is there | The pack has a new one | The pack dropped it |
+|---|---|---|
+| What the old lock says | Replaced | Removed, with folders left empty |
+| What the new lock says | Done already | — |
+| Nothing (the user deleted it, say) | Placed | Nothing to do |
+| Something else | Kept, the pack's goes in `<name>.pack-new` | Kept |
+
+Everything kept is reported, again if a crash is recovered from. Dropped files go
+first, as a new path may differ only in case, or be where a folder was. A file is
+synced before it gets its name, as half of one would look like an edit, and the
+folders before the journal is removed.
+
+- **Paths** can't leave `game/`, are ones every platform can write, and are never
+  in `mods/`: the jars a pack has there are mods of its group. A pack with two
+  files in each other's place is refused. `resourcepacks/` and `shaderpacks/` are
+  like any other folder, and assembling leaves the pack's files there alone.
+- **Links** are followed only to somewhere else in `game/`. Nothing is written or
+  removed where one leads out of it, and the file is reported. A link where a file
+  should be counts as edited.
+- **Suspending** a pack leaves its files, so that restoring it finds no conflicts.
+  Removing it removes those that weren't edited.
+- **Worlds** (anything in `saves/`) are placed only if there is none with that
+  name, and the pack has added or changed it since the old lock, so one the user
+  deleted doesn't keep coming back. They are made elsewhere in `saves/` and renamed
+  into place whole. After that they are the user's: never updated, removed or
+  rolled back, as the game writes to them all the time and mixing two versions
+  would break one.
 
 ### Rollback
 

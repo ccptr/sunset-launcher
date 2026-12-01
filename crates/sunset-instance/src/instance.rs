@@ -3,6 +3,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use sunset_store::Store;
 use sunset_types::{Lock, Spec};
 
 use crate::claim::Journal;
@@ -127,9 +128,11 @@ impl Instance {
     }
 
     /// Keeps every other job and launcher from changing it, until the claim is
-    /// dropped. Fails with [`Error::Busy`] if one already does.
-    pub fn claim(&self) -> Result<Claim, Error> {
-        Claim::new(self.clone())
+    /// dropped. Fails with [`Error::Busy`] if one already does, and with
+    /// [`Error::BadFiles`] if a commit can't be finished until those have been
+    /// downloaded again, which needs no claim.
+    pub fn claim(&self, store: &Store) -> Result<Claim, Error> {
+        Claim::new(self.clone(), store)
     }
 
     pub(crate) fn journal(&self) -> Result<Option<Journal>, Error> {

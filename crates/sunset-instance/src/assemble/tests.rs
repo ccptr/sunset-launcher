@@ -48,7 +48,7 @@ impl Test {
         );
         let store = Store::open(&dir.0).unwrap();
         let instance = Instances::open(&dir.0).unwrap().create(&spec.unwrap()).unwrap();
-        let claim = instance.claim().unwrap();
+        let claim = instance.claim(&store).unwrap();
         Self { dir, store, instance, claim }
     }
 
@@ -90,7 +90,7 @@ impl Test {
 
     fn commit(&self, mods: Vec<LockedMod>) {
         let game = LockedGame { version: "26.1".into(), data_version: None, held: false };
-        self.claim.commit(Lock { mods, ..Lock::new(game) }).unwrap();
+        self.claim.commit(&self.store, Lock { mods, ..Lock::new(game) }).unwrap();
     }
 
     fn import(&self) -> Import {
@@ -409,7 +409,7 @@ fn a_rollback_gets_the_local_jar_from_before() {
     t.commit(vec![t.locked_local("mine", 2)]);
     t.assemble();
     t.assert_mine(2);
-    t.claim.rollback().unwrap();
+    t.claim.rollback(&t.store).unwrap();
     for _ in 0..2 {
         assert!(t.import().added.is_empty());
         t.assemble();
@@ -698,13 +698,13 @@ fn packs_are_placed_and_the_users_left_alone() {
     };
     t.put("resourcepacks/mine.zip", b"mine");
     t.put("resourcepacks/mine.jar", &jar("mine", 1));
-    t.claim.commit(lock).unwrap();
+    t.claim.commit(&t.store, lock).unwrap();
     t.assemble();
     assert_eq!(t.files("resourcepacks"), ["mine.jar", "mine.zip", "p.zip", "q.zip"]);
     assert_eq!(t.files("shaderpacks"), ["s.zip"]);
     // One the user edited is theirs.
     t.put("resourcepacks/p.zip", b"edited");
-    t.claim.commit(Lock::new(game)).unwrap();
+    t.claim.commit(&t.store, Lock::new(game)).unwrap();
     assert_eq!(t.assemble(), Assembled::default());
     assert_eq!(t.files("resourcepacks"), ["mine.jar", "mine.zip", "p.zip"]);
     assert!(t.files("shaderpacks").is_empty());

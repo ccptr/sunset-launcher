@@ -33,7 +33,9 @@ pub fn clean(folder: &Path) {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if name.starts_with(".sunset-") && name.ends_with(".part") {
-            let _ = fs::remove_file(entry.path());
+            let path = entry.path();
+            // Neither follows a link.
+            let _ = fs::remove_file(&path).or_else(|_| fs::remove_dir_all(&path));
         }
     }
 }
@@ -119,6 +121,32 @@ pub fn place(store: &Store, hash: &FileHash, to: &Path) -> Result<(), Error> {
     step().map_err(error(to))?;
     store.place(hash, to)?;
     Ok(())
+}
+
+/// Like [`place`], but the file is on disk before it gets its name, so that a
+/// power cut can't leave half of it. The name isn't until its folder is synced.
+pub fn install(store: &Store, hash: &FileHash, to: &Path) -> Result<(), Error> {
+    let part = part_path(to.parent().unwrap_or(Path::new(".")));
+    let installed = try_install(store, hash, &part, to);
+    if installed.is_err() && !stopped() {
+        let _ = fs::remove_file(&part);
+    }
+    installed
+}
+
+fn try_install(store: &Store, hash: &FileHash, part: &Path, to: &Path) -> Result<(), Error> {
+    place(store, hash, part)?;
+    step().map_err(error(to))?;
+    // Windows only syncs what is open for writing.
+    let opened = File::options().write(true).open(part);
+    opened.and_then(|f| f.sync_all()).map_err(error(to))?;
+    rename(part, to)
+}
+
+/// Removes a folder if there is nothing in it. Whether it was removed.
+pub fn remove_empty(folder: &Path) -> Result<bool, Error> {
+    step().map_err(error(folder))?;
+    Ok(fs::remove_dir(folder).is_ok())
 }
 
 /// Makes what was renamed or removed in a folder last. Windows can't, and
