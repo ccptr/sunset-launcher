@@ -137,6 +137,7 @@ pub fn spec(policy: GamePolicy, mods: &[&str]) -> Spec {
         mods: mods.iter().map(|m| ModSpec::new(key(m))).collect(),
         resource_packs: Vec::new(),
         shader_packs: Vec::new(),
+        java: JavaSpec::default(),
         updates: UpdateSpec::default(),
         backups: BackupSpec::default(),
     }

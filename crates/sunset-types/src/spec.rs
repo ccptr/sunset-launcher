@@ -21,6 +21,7 @@ pub struct Spec {
     pub mods: Vec<ModSpec>,
     pub resource_packs: Vec<ModSpec>,
     pub shader_packs: Vec<ModSpec>,
+    pub java: JavaSpec,
     pub updates: UpdateSpec,
     pub backups: BackupSpec,
 }
@@ -87,6 +88,24 @@ impl ModSpec {
     }
 }
 
+/// The least memory that can be set, with which the game may just start.
+const LEAST_MEMORY: ByteSize = ByteSize(512 << 20);
+
+/// Overrides of `settings.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JavaSpec {
+    /// The user's own `java`, instead of the one Mojang provides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// How much the game may use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<ByteSize>,
+    /// For the JVM, instead of those Mojang suggests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AtLaunch {
@@ -124,6 +143,8 @@ pub enum SpecError {
     NoPack,
     #[error("loader.policy = \"exact\" needs loader.version")]
     NoLoaderVersion,
+    #[error("java.memory has to be at least {LEAST_MEMORY}")]
+    LittleMemory,
     #[error("a pack can't be a local file")]
     LocalPack,
     #[error("source = \"local\" needs file, and nothing else does")]
@@ -153,6 +174,8 @@ struct RawSpec {
     #[serde(default, rename = "shader-pack", skip_serializing_if = "Vec::is_empty")]
     shader_packs: Vec<ModSpec>,
     #[serde(default, skip_serializing_if = "is_default")]
+    java: JavaSpec,
+    #[serde(default, skip_serializing_if = "is_default")]
     updates: UpdateSpec,
     #[serde(default, skip_serializing_if = "is_default")]
     backups: BackupSpec,
@@ -177,6 +200,9 @@ impl TryFrom<RawSpec> for Spec {
         {
             return Err(SpecError::NoLoaderVersion);
         }
+        if raw.java.memory.is_some_and(|memory| memory < LEAST_MEMORY) {
+            return Err(SpecError::LittleMemory);
+        }
         for list in [&raw.mods, &raw.resource_packs, &raw.shader_packs] {
             for (i, m) in list.iter().enumerate() {
                 if list[..i].iter().any(|other| other.key == m.key) {
@@ -192,6 +218,7 @@ impl TryFrom<RawSpec> for Spec {
             mods: raw.mods,
             resource_packs: raw.resource_packs,
             shader_packs: raw.shader_packs,
+            java: raw.java,
             updates: raw.updates,
             backups: raw.backups,
         })
@@ -209,6 +236,7 @@ impl From<Spec> for RawSpec {
             mods: spec.mods,
             resource_packs: spec.resource_packs,
             shader_packs: spec.shader_packs,
+            java: spec.java,
             updates: spec.updates,
             backups: spec.backups,
         }

@@ -46,6 +46,11 @@ source = "curseforge"
 project = "1234"
 policy = "0.6.x"
 
+[java]
+path = "/usr/bin/java"
+memory = "4 GiB"
+arguments = ["-XX:+UseZGC"]
+
 [updates]
 at-launch = "ask"
 
@@ -67,6 +72,7 @@ fn spec_reads_and_round_trips() {
     assert_eq!(spec.mods[1].key, ModKey::Local(Box::new(HASH.parse().unwrap())));
     assert_eq!(spec.mods[1].file_name, Some("mine.jar".parse().unwrap()));
     assert_eq!(spec.resource_packs[0].policy, VersionPolicy::Range("0.6.x".parse().unwrap()));
+    assert_eq!(spec.java.memory, Some(ByteSize(4 << 30)));
     assert_eq!(spec.updates.at_launch, Some(AtLaunch::Ask));
 
     let written = toml::to_string(&spec).unwrap();
@@ -98,6 +104,7 @@ fn spec_mistakes_are_explained() {
             ),
             "has a file-name",
         ),
+        (format!("format = 1\nname = \"a\"\n{game}[java]\nmemory = \"4 MiB\""), "at least 512 MiB"),
         (format!("format = 1\nname = \"a\"\n{game}verson = \"1\""), "unknown field"),
     ];
     for (text, expected) in cases {

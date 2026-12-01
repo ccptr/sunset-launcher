@@ -183,6 +183,7 @@ mod tests {
             mods: Vec::new(),
             resource_packs: Vec::new(),
             shader_packs: Vec::new(),
+            java: Default::default(),
             updates: Default::default(),
             backups: Default::default(),
         };

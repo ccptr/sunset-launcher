@@ -5,7 +5,11 @@ mod context;
 mod file;
 mod files;
 mod java;
+mod jvm;
 mod natives;
+mod runtime;
+mod session;
+mod template;
 
 use std::io;
 use std::path::PathBuf;
@@ -17,6 +21,9 @@ use zip::result::ZipError;
 pub use context::{LaunchCtx, LaunchEvent, Step};
 pub use files::{Game, GameFiles};
 pub use java::Java;
+pub use jvm::JavaRuntime;
+pub use runtime::{GameCommand, Prepared, Runtime};
+pub use session::{Session, Token};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -38,6 +45,8 @@ pub enum LaunchError {
     Natives { jar: PathBuf, source: ZipError },
     #[error("{}: {source}", jar.display())]
     NativesPath { jar: PathBuf, source: BadPath },
+    #[error("Java can't use {}: there is a separator in it", path.display())]
+    Separator { path: PathBuf },
     #[error("{}: {source}", path.display())]
     File { path: PathBuf, source: io::Error },
 }

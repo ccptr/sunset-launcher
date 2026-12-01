@@ -80,6 +80,7 @@ data root so reflinks work between the store and instances.
     instance.restore             a world being replaced (see Restoring)
     instance.placed              what was placed in game/ (see Assembling mods/)
     instance.busy                locked by the launcher that is working on it
+    natives/                     where the game extracts natives, if it does that
     game/                        the game directory: saves, config, resourcepacks…
       mods/                      assembled at launch, never the source of truth
   backups/<instance>/<world>/<timestamp>.tar.zst
@@ -205,6 +206,11 @@ file-name = "my-mod.jar"         # what it was called
 source = "modrinth"
 project = "…"
 policy = "latest"
+
+[java]                           # optional, overrides settings.toml
+path = "/usr/bin/java"           # absent = the one Mojang provides
+memory = "4 GiB"                 # how much the game may use
+arguments = ["-XX:+UseZGC"]      # for the JVM, instead of those Mojang suggests
 
 [updates]                        # optional, overrides settings.toml
 at-launch = "ask"                # ask | before | after
@@ -656,10 +662,16 @@ broken into. Without a checksum there is no profile.
 trait Runtime {
     /// Make sure everything this game version needs is on disk.
     fn prepare(&self, ctx: &mut LaunchCtx) -> Result<Prepared>;
-    /// The process to spawn, with its arguments and environment.
-    fn command(&self, prepared: &Prepared, session: &Session) -> Result<Command>;
+}
+
+impl Prepared {
+    /// The process to spawn.
+    fn command(&self, session: &Session) -> GameCommand;
 }
 ```
+
+`Prepared` is a program and its arguments, with gaps where the session goes, so it
+holds no token. What does hold it shows `***` instead in its `Debug`.
 
 The **Java runtime** (`sunset-launch`):
 
@@ -683,7 +695,14 @@ The **Java runtime** (`sunset-launch`):
    install is completed and never run. Each build has its own folder, so an update
    takes nothing away from a game that is running. A user-chosen Java overrides it.
 4. Fill in argument templates (`${auth_access_token}`, `${game_directory}`…),
-   and (after v0.1) handle the old `minecraftArguments` string.
+   and (after v0.1) handle the old `minecraftArguments` string. One that isn't known
+   is left as it is, and what has been filled in isn't looked at again.
+   Without `java.arguments`, the JVM gets those the version suggests, as it does
+   since 26.1, and 4 GiB if it suggests none. `java.memory` replaces just the memory
+   in those. `java.path` and `java.arguments` can run anything, so they only ever come
+   from the user, never from a pack or an import.
+   Newer versions (1.21, but not 1.17) extract natives themselves, to a folder they
+   are told. It's one of the instance's, so that instances don't share it.
    Some arguments depend on the Windows version, which `sunset-mojang` reads
    with Microsoft's `windows-version`.
 5. Spawn with the game directory as the working directory; stream stdout and
