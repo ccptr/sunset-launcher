@@ -662,6 +662,8 @@ The **Java runtime** (`sunset-launch`):
    Java overrides it.
 4. Fill in argument templates (`${auth_access_token}`, `${game_directory}`…),
    and (after v0.1) handle the old `minecraftArguments` string.
+   Some arguments depend on the Windows version, which `sunset-mojang` reads
+   with Microsoft's `windows-version`.
 5. Spawn with the game directory as the working directory; stream stdout and
    stderr into a per-launch log, parsing log4j's XML layout when enabled.
 

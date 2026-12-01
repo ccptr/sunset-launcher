@@ -331,6 +331,19 @@ fn default_jvm_arguments() {
     assert!(defaults(&windows("10.0.16299")).contains(&"-XX:+UseG1GC"));
 }
 
+/// Rust itself needs Windows 10, so the version is there and one that counts.
+#[test]
+fn this_computer() {
+    let platform = Platform::current().unwrap();
+    assert_eq!(platform.version.is_some(), cfg!(windows));
+    let [old, _, _, new] = eras();
+    let jvm = select(&old.arguments.jvm, &platform, &[]);
+    assert_eq!(jvm.contains(&"-Dos.version=10.0"), cfg!(windows));
+    let defaults = select(&new.arguments.default_user_jvm, &platform, &[]);
+    let collectors = ["-XX:+UseZGC", "-XX:+UseG1GC"];
+    assert_eq!(collectors.iter().filter(|c| defaults.contains(c)).count(), 1);
+}
+
 #[test]
 fn everything_a_version_needs() {
     let version = version(fixture!("1.14"));

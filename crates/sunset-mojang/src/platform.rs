@@ -20,13 +20,12 @@ pub struct Platform {
     pub os: Os,
     pub arch: Arch,
     /// The system's own version, such as `10.0.22631`. Without it, anything
-    /// that depends on it doesn't apply.
+    /// that depends on it doesn't apply, which so far only Windows has.
     pub version: Option<String>,
 }
 
 impl Platform {
-    /// This computer, without its system's version. `None` if Minecraft doesn't
-    /// run on it.
+    /// This computer. `None` if Minecraft doesn't run on it.
     pub fn current() -> Option<Self> {
         let os = match std::env::consts::OS {
             "linux" => Os::Linux,
@@ -39,8 +38,20 @@ impl Platform {
             "aarch64" => Arch::Arm64,
             _ => return None,
         };
-        Some(Self { os, arch, version: None })
+        Some(Self { os, arch, version: system_version() })
     }
+}
+
+#[cfg(windows)]
+fn system_version() -> Option<String> {
+    // What Windows really is, not what it tells programs made for older ones.
+    let version = windows_version::OsVersion::current();
+    Some(format!("{}.{}.{}", version.major, version.minor, version.build))
+}
+
+#[cfg(not(windows))]
+fn system_version() -> Option<String> {
+    None
 }
 
 impl Os {

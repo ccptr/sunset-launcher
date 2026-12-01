@@ -37,6 +37,7 @@ toml = "1.2"
 toml_edit = { version = "0.25", default-features = false, features = ["display", "parse"] }
 # sunset-net uses its `unversioned` modules, so a minor update may need changes there.
 ureq = { version = "3.5.2", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider"] }
+windows-version = "0.101.0"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # Bundles the C library, built by `cc` like ring is.
 zstd = { version = "0.14.5", default-features = false }

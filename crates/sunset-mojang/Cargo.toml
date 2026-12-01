@@ -17,5 +17,8 @@ sunset-types.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-version.workspace = true
+
 [lints]
 workspace = true
