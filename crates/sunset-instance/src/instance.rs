@@ -13,13 +13,14 @@ use crate::{Claim, Error, InstanceId, edit, file};
 #[derive(Debug, Clone)]
 pub struct Instances {
     folder: PathBuf,
+    backups: PathBuf,
 }
 
 impl Instances {
     pub fn open(data: &Path) -> Result<Self, Error> {
         let folder = data.join("instances");
         fs::create_dir_all(&folder).map_err(file::error(&folder))?;
-        Ok(Self { folder })
+        Ok(Self { folder, backups: data.join("backups") })
     }
 
     /// All of them, by id. One whose files can't be read is included, and says
@@ -40,11 +41,16 @@ impl Instances {
     }
 
     pub fn get(&self, id: &InstanceId) -> Result<Instance, Error> {
-        let instance = Instance { id: id.clone(), folder: self.folder.join(id.as_str()) };
+        let instance = self.instance(id.clone());
         match instance.spec_path().is_file() {
             true => Ok(instance),
             false => Err(Error::Missing(id.clone())),
         }
+    }
+
+    fn instance(&self, id: InstanceId) -> Instance {
+        let name = id.as_str();
+        Instance { folder: self.folder.join(name), backups: self.backups.join(name), id }
     }
 
     /// A new instance, with an id made from its name.
@@ -72,7 +78,7 @@ impl Instances {
             match fs::rename(part, &to) {
                 Ok(()) => {
                     file::sync(&self.folder)?;
-                    return Ok(Instance { id, folder: to });
+                    return Ok(self.instance(id));
                 }
                 // Another launcher was faster.
                 Err(_) if exists() => {}
@@ -88,6 +94,8 @@ impl Instances {
 pub struct Instance {
     pub(crate) id: InstanceId,
     pub(crate) folder: PathBuf,
+    /// Of its worlds. Only there once there is one.
+    pub(crate) backups: PathBuf,
 }
 
 impl Instance {

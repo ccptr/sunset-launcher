@@ -3,24 +3,32 @@
 //! leaves one either fully old or fully new.
 
 mod assemble;
+mod backup;
 mod claim;
 mod edit;
 mod file;
 mod id;
 mod instance;
+mod nbt;
 mod pack;
 mod placed;
+mod restore;
+mod worlds;
 
+use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 
 pub use assemble::{Assembled, Import, ImportedJar, SkippedJar, WhySkipped};
+pub use backup::{Backup, NotBackedUp};
 pub use claim::Claim;
 pub use id::InstanceId;
 pub use instance::{Instance, Instances};
 pub use pack::{Kept, WhyKept};
+pub use restore::{Current, Restored};
 use sunset_store::{Health, Store};
 use sunset_types::{FileHash, ModKey, PackPath};
+pub use worlds::{UnsafeWorld, World};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -50,6 +58,12 @@ pub enum Error {
     /// Both can't be installed, on some file systems at least.
     #[error("the pack's {0} and {1} are in each other's place")]
     Overlap(PackPath, PackPath),
+    #[error("a game has the world {} open", .0.display())]
+    WorldOpen(OsString),
+    #[error("{} of the worlds can't be backed up", .0.len())]
+    NotBackedUp(Vec<NotBackedUp>),
+    #[error("{} can't be restored: {why}", path.display())]
+    BadBackup { path: PathBuf, why: io::Error },
 }
 
 /// A file that has to be downloaded again, or imported if it's a local one.

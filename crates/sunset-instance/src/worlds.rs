@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! The worlds in `saves/`, and the downgrade guard.
+
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use crate::{Backup, Error, Instance, file, nbt};
+
+/// A folder in `saves/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct World {
+    /// The folder's, which isn't always what the game calls it.
+    pub name: OsString,
+    pub folder: PathBuf,
+    /// What it was last saved with. `None` if neither its `level.dat` nor the
+    /// `level.dat_old` can be read.
+    pub data_version: Option<i32>,
+}
+
+/// A world that the game may damage by opening it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsafeWorld {
+    /// It's newer than the game, or there is no telling.
+    pub world: World,
+    /// The latest one that the game can open.
+    pub backup: Option<Backup>,
+}
+
+impl Instance {
+    /// By name.
+    pub fn worlds(&self) -> Result<Vec<World>, Error> {
+        let saves = self.saves();
+        let entries = match fs::read_dir(&saves) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(file::error(&saves)(e)),
+        };
+        let mut worlds = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(file::error(&saves))?;
+            let (name, folder) = (entry.file_name(), entry.path());
+            // Ours are ones that aren't finished, or that are being replaced.
+            if name.as_encoded_bytes().starts_with(b".sunset-") || !folder.is_dir() {
+                continue;
+            }
+            let data_version = data_version(&folder);
+            worlds.push(World { name, folder, data_version });
+        }
+        worlds.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(worlds)
+    }
+
+    /// The downgrade guard: the worlds that a game with this data version isn't
+    /// safe for.
+    pub fn unsafe_worlds(&self, game: i32) -> Result<Vec<UnsafeWorld>, Error> {
+        let mut worlds = self.worlds()?;
+        worlds.retain(|w| w.data_version.is_none_or(|v| v > game));
+        let with_backup = |world: World| {
+            let backups = self.backups(&world.name)?;
+            let opens = |b: &Backup| b.data_version().is_some_and(|v| v <= game);
+            Ok(UnsafeWorld { world, backup: backups.into_iter().find(opens) })
+        };
+        worlds.into_iter().map(with_backup).collect()
+    }
+
+    pub(crate) fn saves(&self) -> PathBuf {
+        self.game().join("saves")
+    }
+}
+
+fn data_version(world: &Path) -> Option<i32> {
+    // Opening something that isn't a file could wait forever.
+    let read = |name| {
+        let path = world.join(name);
+        path.is_file().then(|| nbt::data_version(File::open(path).ok()?)).flatten()
+    };
+    read("level.dat").or_else(|| read("level.dat_old"))
+}
+
+pub const SESSION_LOCK: &str = "session.lock";
+
+/// Keeps a world from being opened by a game until it's dropped. On Unix it also
+/// stops once anything in this process closes another handle of `session.lock`.
+#[derive(Debug)]
+pub struct Hold {
+    _file: Option<File>,
+}
+
+impl Hold {
+    /// `None` if a game has the world open. Those before 1.16 don't lock it, so
+    /// there is no way to tell with them.
+    pub fn new(world: &Path) -> io::Result<Option<Self>> {
+        let path = world.join(SESSION_LOCK);
+        match fs::metadata(&path) {
+            Ok(meta) if meta.is_file() => {}
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            // No game has opened it yet.
+            _ => return Ok(Some(Self { _file: None })),
+        }
+        let file = File::options().read(true).write(true).open(path)?;
+        Ok(try_lock(&file)?.then_some(Self { _file: Some(file) }))
+    }
+}
+
+/// What Java locks with is something else than what std does.
+#[cfg(unix)]
+fn try_lock(file: &File) -> io::Result<bool> {
+    use rustix::fs::{FlockOperation, fcntl_lock};
+    use rustix::io::Errno;
+    match fcntl_lock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(true),
+        // Which one it is depends on the system.
+        Err(Errno::AGAIN | Errno::ACCESS) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(not(unix))]
+fn try_lock(file: &File) -> io::Result<bool> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+#[cfg(test)]
+pub mod tests;

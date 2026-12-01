@@ -74,6 +74,7 @@ data root so reflinks work between the store and instances.
     instance.lock                state (launcher-written)
     instance.lock.prev           the one before, for a rollback
     instance.journal             a commit being carried out (see Committing)
+    instance.restore             a world being replaced (see Restoring)
     instance.placed              what was placed in game/ (see Assembling mods/)
     instance.busy                locked by the launcher that is working on it
     game/                        the game directory: saves, config, resourcepacks…
@@ -289,10 +290,11 @@ A version belongs to a **family** for ranges like `mc: 1.21.x` or `mc: 26.x`:
 
 Each version's JSON (inside the client jar, `version.json`) gives its world
 data version. Each world's `level.dat` (NBT) records the data version it was
-last saved with. The player picks the world inside the game, so the **downgrade
-guard** works per instance: before launching, it warns about every world in
-`saves/` newer than the game, offers the latest backup the game can open, and
-then launches.
+last saved with; if that can't be read, its `level.dat_old` does. Worlds from
+before there were data versions count as 0. The player picks the world inside the
+game, so the **downgrade guard** works per instance: before launching, it warns
+about every folder in `saves/` that is newer than the game or whose version can't
+be read, offers the latest backup the game can open, and then launches.
 
 ### Pack version ranges
 
@@ -456,12 +458,12 @@ One instance's update, run by `sunset-core` on a worker thread:
           ┌─────▼─────────┐  declined                         │
           │ Confirming?   ├───────────────────────────────────┤
           └─────┬─────────┘                                   │
-          ┌─────▼─────┐                                       │
-          │ BackingUp │  only when the game version changes   │
-          └─────┬─────┘                                       │
           ┌─────▼───────┐  hash mismatch / network error      │
           │ Downloading ├──────────────► discard, keep lock ──┤
           └─────┬───────┘                                     │
+          ┌─────▼─────┐  only when the game version changes   │
+          │ BackingUp ├─────► a world can't be, not skipped ──┤
+          └─────┬─────┘                                       │
           ┌─────▼──────┐                                      │
           │ Committing │  write lock (rename), apply pack     │
           └─────┬──────┘  files, record history ──────────────┘
@@ -472,12 +474,12 @@ One instance's update, run by `sunset-core` on a worker thread:
   apply on their own, after the backup. Pack config conflicts don't stop it: the
   user's file is kept and the pack's is saved as `<name>.pack-new`. A launch-time
   update also follows `at-launch` (below).
-- **BackingUp** archives every world the bump would touch, as `.tar.zst`.
-  Backups are made only for version bumps. `keep` sets how many are kept per
-  world (5 by default), and an optional `size-budget` deletes the oldest first
-  but never a world's newest.
 - **Downloading** writes into the store, verified by hash. Nothing in the
   instance changes yet.
+- **BackingUp** archives every world (see [Backups](#backups)), only for version
+  bumps. It comes after downloading, since each download that fails would
+  otherwise leave another backup and push out an older one. The user can always
+  skip it, for some worlds or all.
 - **Committing** is the only step that changes the instance (see
   [Committing](#committing)).
 
@@ -538,6 +540,49 @@ folders before the journal is removed.
   into place whole. After that they are the user's: never updated, removed or
   rolled back, as the game writes to them all the time and mixing two versions
   would break one.
+
+### Backups
+
+A backup is a `.tar.zst` of a world's folder, named by the time in UTC with `-`
+for `:`. zstd runs at level 1, as region files are compressed already.
+`level.dat` and `level.dat_old` come first, so finding out which games can open a
+backup takes only its start, and nothing has to be kept beside it.
+
+- **Links** are followed, as the game changes what they lead to as well. One that
+  leads nowhere or to a folder it's in, or something that is neither a file nor a
+  folder, means the world can't be backed up.
+- **Open worlds** can't be backed up. Games since 1.16 lock `session.lock`, with
+  `fcntl` on Unix, which isn't what std locks with. The launcher takes that lock
+  while it works on a world, so that no game opens it meanwhile. On Unix closing
+  any handle of a file lets go of its lock, so `session.lock` is never read or
+  backed up. Older games don't lock it, and there is no telling with them.
+- **All or none.** A world that can't be backed up stops the bump, which then
+  leaves no backups. All worlds that are open are reported at once.
+- **Skipping** is up to the user each time, for every backup: before a bump, when
+  one fails, and before restoring. Without a terminal it takes a flag. Nothing
+  skips by default.
+- **Pruning** follows the commit. `keep` is how many are kept per world (5 by
+  default), and an optional `size-budget`, over the whole instance, deletes the
+  oldest first. A world's latest always stays.
+
+### Restoring
+
+The backup is unpacked beside the world, and then what is there now is backed up,
+unless the user skips that. Until both are done nothing changes, and nothing is
+pruned, so a restore can be undone. An open world is never replaced, whatever is
+skipped. If the world is a link, what it leads to is replaced.
+
+The two then change places, which takes two renames. `instance.restore` has their
+names meanwhile, and is dealt with before anything else is done to the instance:
+
+| What there is | What happens |
+|---|---|
+| The old world hasn't been moved | The new one is removed |
+| Neither has the name | The new one gets it, or the old one if the new is gone |
+| The new one has it | The old one is removed |
+| Another world was given it in between | The new one becomes `<name> (restored)` |
+
+A world that was moved aside isn't called `.part`, as what is gets cleaned up.
 
 ### Rollback
 
@@ -681,4 +726,5 @@ changes:
 - `sunset-mojang` and `sunset-launch`: argument building checked against
   recorded version JSONs from several eras (1.14, 1.17, 1.21, 26.1).
 - `sunset-instance`: crash-safety tests that kill the commit at each step and
-  check the instance is either fully old or fully new.
+  check the instance is either fully old or fully new. The same for backups and
+  restoring worlds. Locked worlds are tested with another process.

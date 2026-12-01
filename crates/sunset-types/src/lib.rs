@@ -10,6 +10,7 @@ pub mod number;
 pub mod path;
 pub mod policy;
 pub mod predicate;
+pub mod size;
 pub mod spec;
 
 pub use catalog::*;
@@ -21,6 +22,7 @@ pub use number::{Number, NumberRange};
 pub use path::PackPath;
 pub use policy::*;
 pub use predicate::Predicate;
+pub use size::ByteSize;
 pub use spec::*;
 
 /// A string that doesn't parse as what it should be.

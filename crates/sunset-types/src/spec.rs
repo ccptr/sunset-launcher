@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Droppable, FileHash, FileName, GamePolicy, GameVersionId, Loader, LoaderPolicy, ModKey,
-    PackPolicy, Source, VersionId, VersionPolicy,
+    ByteSize, Droppable, FileHash, FileName, GamePolicy, GameVersionId, Loader, LoaderPolicy,
+    ModKey, PackPolicy, Source, VersionId, VersionPolicy,
 };
 
 /// The format version of `instance.toml` and `instance.lock`.
@@ -110,7 +110,7 @@ pub struct BackupSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size_budget: Option<String>,
+    pub size_budget: Option<ByteSize>,
 }
 
 /// Something in `instance.toml` that parses but doesn't make sense.

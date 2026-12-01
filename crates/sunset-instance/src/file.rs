@@ -143,6 +143,15 @@ fn try_install(store: &Store, hash: &FileHash, part: &Path, to: &Path) -> Result
     rename(part, to)
 }
 
+/// Removes a folder with all that is in it. Does nothing if there is none.
+pub fn remove_folder(folder: &Path) -> Result<(), Error> {
+    step().map_err(error(folder))?;
+    match fs::remove_dir_all(folder) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(error(folder)(e)),
+        _ => Ok(()),
+    }
+}
+
 /// Removes a folder if there is nothing in it. Whether it was removed.
 pub fn remove_empty(folder: &Path) -> Result<bool, Error> {
     step().map_err(error(folder))?;
@@ -160,12 +169,12 @@ pub fn sync(folder: &Path) -> Result<(), Error> {
 }
 
 #[cfg(not(test))]
-fn step() -> io::Result<()> {
+pub fn step() -> io::Result<()> {
     Ok(())
 }
 
 #[cfg(not(test))]
-fn stopped() -> bool {
+pub fn stopped() -> bool {
     false
 }
 

@@ -82,7 +82,8 @@ impl Claim {
 
     /// Makes `lock` what is installed, the pack's files included. If this fails
     /// before the commit has happened, the instance is as it was; after, the next
-    /// claim or commit finishes it. Not while the game runs.
+    /// claim or commit finishes it. Not while the game runs, and if the game version
+    /// changes, only after [`back_up`](Self::back_up).
     pub fn commit(&self, store: &Store, lock: Lock) -> Result<Vec<Kept>, Error> {
         let kept = self.carry_out(store)?;
         let prev = self.lock()?;
@@ -131,6 +132,8 @@ impl Claim {
     /// Does what the journal says, if there is one. It may have been done
     /// partly, or completely, before.
     fn carry_out(&self, store: &Store) -> Result<Vec<Kept>, Error> {
+        // First, as until then a world may seem to be gone.
+        self.finish_restore()?;
         let Some(journal) = self.journal()? else { return Ok(Vec::new()) };
         journal.check(store)?;
         let kept = journal.pack.carry_out(store, &self.game())?;

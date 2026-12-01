@@ -44,9 +44,10 @@ Each instance gets a **version policy**. For the primary use case it's
 `track: latest-release` (or `latest-snapshot`). When Mojang ships a new
 version, the launcher:
 
-1. **Backs up the worlds first.** This step is required. Once a world is opened
-   in a newer version it can't safely go back, so every bump is one-way and
-   needs a snapshot taken before it.
+1. **Backs up the worlds first.** Once a world is opened in a newer version it
+   can't safely go back, so every bump is one-way. If a world can't be backed
+   up, there is no bump, unless the user skips its backup. They always can, but
+   nothing skips one by default.
 2. **Resolves the loader.** If Fabric (or another loader) doesn't support the
    new version yet, the instance launches **pure vanilla**. Fabric usually
    supports a new version within hours. NeoForge takes longer.
@@ -169,7 +170,7 @@ Two problems need real design:
   - Mods the user added are in their own group, so a pack update never
     touches them. The user's disabled-mod overlay on the pack group is kept.
   - If the update changes the Minecraft version, the worlds get backed up
-    first, same as above.
+    first, same as above, and can be skipped the same way.
 
 ## Components
 
