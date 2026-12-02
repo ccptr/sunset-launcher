@@ -848,6 +848,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sunset-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sunset-instance",
+ "sunset-net",
+ "sunset-store",
+ "sunset-types",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "sunset-instance"
 version = "0.1.0"
 dependencies = [

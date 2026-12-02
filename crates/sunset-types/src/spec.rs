@@ -106,6 +106,16 @@ pub struct JavaSpec {
     pub arguments: Option<Vec<String>>,
 }
 
+impl JavaSpec {
+    /// Whether it makes sense, here or in `settings.toml`.
+    pub fn check(&self) -> Result<(), SpecError> {
+        match self.memory.is_some_and(|memory| memory < LEAST_MEMORY) {
+            true => Err(SpecError::LittleMemory),
+            false => Ok(()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AtLaunch {
@@ -200,9 +210,7 @@ impl TryFrom<RawSpec> for Spec {
         {
             return Err(SpecError::NoLoaderVersion);
         }
-        if raw.java.memory.is_some_and(|memory| memory < LEAST_MEMORY) {
-            return Err(SpecError::LittleMemory);
-        }
+        raw.java.check()?;
         for list in [&raw.mods, &raw.resource_packs, &raw.shader_packs] {
             for (i, m) in list.iter().enumerate() {
                 if list[..i].iter().any(|other| other.key == m.key) {

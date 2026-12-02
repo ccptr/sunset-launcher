@@ -55,9 +55,12 @@ clock.
 
 ## Storage
 
-Directories come from the platform convention (XDG on Linux, `%APPDATA%` on
-Windows, `~/Library/Application Support` on macOS). Everything sits under one
-data root so reflinks work between the store and instances.
+Directories come from the platform convention: on Linux `sunset-launcher` in
+`$XDG_DATA_HOME` (`~/.local/share`) for data and in `$XDG_CONFIG_HOME`
+(`~/.config`) for settings; on Windows `%APPDATA%\SunsetLauncher` and on macOS
+`~/Library/Application Support/SunsetLauncher` for both. `SUNSET_DATA_DIR` and
+`SUNSET_CONFIG_DIR` override them. Everything sits under one data root so reflinks
+work between the store and instances.
 
 ```
 <data>/
@@ -86,7 +89,9 @@ data root so reflinks work between the store and instances.
       mods/                      assembled at launch, never the source of truth
   backups/<instance>/<world>/<timestamp>.tar.zst
   accounts.toml                  the accounts added, and the default one; no tokens
-<config>/settings.toml           launcher settings (CurseForge key override, paths…)
+<config>/settings.toml           launcher settings: [java], [updates] and [backups] as in
+                                 instance.toml, which overrides each setting; the
+                                 CurseForge key. Read once, at start, never written
 ```
 
 The launcher's own tokens go in the OS keyring (Secret Service, Windows Credential
@@ -731,8 +736,11 @@ gives:
 - `sunset-cli` prints them, and answers questions from the terminal (or from
   flags like `--yes`).
 
-Two jobs never touch the same instance at once; a per-instance lock file
-guards against a second launcher process too.
+Two jobs never touch the same instance at once: one started while another works
+on it waits, and says so with an event, then runs in the order it was started. A
+per-instance lock file (`instance.busy`) guards against a second launcher process
+too. Four jobs run at once. A job that panics fails with an error, and the
+instance is free again.
 
 ## Authentication
 

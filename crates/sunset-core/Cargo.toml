@@ -1,0 +1,21 @@
+[package]
+name = "sunset-core"
+description = "Ties Sunset Launcher together: jobs, updates and events."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+sunset-instance.workspace = true
+sunset-net.workspace = true
+sunset-store.workspace = true
+sunset-types.workspace = true
+thiserror.workspace = true
+toml = { workspace = true, features = ["serde"] }
+
+[lints]
+workspace = true
