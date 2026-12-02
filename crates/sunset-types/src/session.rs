@@ -23,7 +23,8 @@ impl Token {
         Self(token)
     }
 
-    pub(crate) fn reveal(&self) -> &str {
+    /// The token itself, for the game and for Mojang's servers only.
+    pub fn reveal(&self) -> &str {
         &self.0
     }
 }

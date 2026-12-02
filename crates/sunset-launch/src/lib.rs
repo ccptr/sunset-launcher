@@ -10,7 +10,6 @@ mod log;
 mod natives;
 mod process;
 mod runtime;
-mod session;
 mod template;
 
 use std::io;
@@ -27,7 +26,7 @@ pub use jvm::JavaRuntime;
 pub use log::{Line, LogEvent};
 pub use process::RunningGame;
 pub use runtime::{GameCommand, Prepared, Runtime};
-pub use session::{Session, Token};
+pub use sunset_types::{Session, Token};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {

@@ -85,6 +85,7 @@ data root so reflinks work between the store and instances.
     game/                        the game directory: saves, config, resourcepacks…
       mods/                      assembled at launch, never the source of truth
   backups/<instance>/<world>/<timestamp>.tar.zst
+  accounts.toml                  the accounts added, and the default one; no tokens
 <config>/settings.toml           launcher settings (CurseForge key override, paths…)
 ```
 
@@ -775,7 +776,10 @@ source, 11.1.1, 2026-12-01).
 - **Which accounts.** Only those of type `MSA`. Prism's offline accounts are refused,
   and what the file says about owning the game isn't believed: the launcher asks
   Mojang, with the token, when the account is added and then whenever it launches
-  online.
+  online. Mojang's profile has to be the account's, and its entitlements have to
+  include `product_minecraft` (what Prism looks for) or `game_minecraft` (Game Pass).
+  A token Mojang refuses (401 or 403) counts as expired. If Mojang can't be reached,
+  the game is played offline (below).
 - **Signing out.** An account removed in Prism can't be used any more, also offline.
 - **Finding the file.** `PRISMLAUNCHER_DATA_DIR`, then the platform's usual place
   (`~/.local/share/PrismLauncher`, `%APPDATA%\PrismLauncher`,

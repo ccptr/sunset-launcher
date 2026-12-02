@@ -118,6 +118,18 @@ impl Client {
         Ok(String::from_utf8_lossy(&body).into_owned())
     }
 
+    /// GETs JSON with an access token, trying again like [`Client::get`]. The
+    /// token goes only in the request's header, never in an error.
+    pub fn get_authorized<T: DeserializeOwned>(&self, url: &str, token: &str) -> Result<T, Error> {
+        let authorization = format!("Bearer {token}");
+        let body = self.body(url, MAX_JSON, || {
+            let request = self.agent.get(url).header("authorization", &authorization);
+            let request = request.header("accept", "application/json").config();
+            request.timeout_global(Some(self.config.json_timeout)).build().call()
+        })?;
+        json(url, &body)
+    }
+
     fn call(&self, url: &str) -> Result<Response<Body>, ureq::Error> {
         let request = self.agent.get(url).config();
         request.timeout_global(Some(self.config.json_timeout)).build().call()
