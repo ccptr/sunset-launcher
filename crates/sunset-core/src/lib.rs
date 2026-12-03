@@ -5,6 +5,7 @@
 mod catalog;
 mod dirs;
 mod jobs;
+mod meta;
 mod question;
 mod settings;
 mod sources;
@@ -63,7 +64,7 @@ impl Launcher {
     /// Makes the data folder if it isn't there yet. `settings.toml` is read once,
     /// here.
     pub fn open(dirs: Dirs, net: Client) -> Result<Self, CoreError> {
-        let sources = Arc::new(Online::new(net.clone()));
+        let sources = Arc::new(Online::new(net.clone(), dirs.data.join("meta")));
         Self::open_with(dirs, net, sources)
     }
 

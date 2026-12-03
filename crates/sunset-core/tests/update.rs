@@ -12,8 +12,9 @@ use jiff::Timestamp;
 use sha2::{Digest, Sha512};
 use sunset_core::*;
 use sunset_instance::{Instance, InstanceId};
-use sunset_loader::FabricVersions;
+use sunset_loader::{FabricVersions, LoaderError, Profile};
 use sunset_modrinth::RemoteFile;
+use sunset_mojang::{Entry, JavaIndex};
 use sunset_net::{BatchError, Cancel, Client, Download, Error, Event as NetEvent};
 use sunset_types::*;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -74,6 +75,18 @@ impl Sources for Fake {
         let loader = LoaderVersion { version: "0.19.0".into(), stable: true };
         let games = self.now().games.iter().map(|&g| g.into()).collect::<BTreeSet<_>>();
         Ok(FabricVersions::new(vec![loader], games))
+    }
+
+    fn game(&self, _: &GameVersionId) -> Result<Option<Entry>, Error> {
+        unreachable!("updates don't launch")
+    }
+
+    fn java(&self) -> Result<JavaIndex, Error> {
+        unreachable!("updates don't launch")
+    }
+
+    fn fabric_profile(&self, _: &GameVersionId, _: &str) -> Result<Option<Profile>, LoaderError> {
+        unreachable!("updates don't launch")
     }
 
     fn versions(&self, key: &ModKey, _: Option<Loader>) -> Result<Option<Vec<Remote>>, Error> {

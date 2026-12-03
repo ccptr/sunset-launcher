@@ -1,15 +1,35 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-use sunset_loader::{Fabric, FabricVersions};
-use sunset_modrinth::{Filter, Modrinth, RemoteFile};
-use sunset_mojang::Mojang;
-use sunset_net::{BatchError, Cancel, Client, Download, Error, Event, download_all};
-use sunset_types::{GameVersion, Loader, ModKey, ModVersion, VersionId};
+use std::path::PathBuf;
 
-/// Where updates find out what exists, and get files from. [`Online`] asks the
-/// platforms; tests make up their own.
+use sunset_loader::{Fabric, FabricVersions, LoaderError, Profile};
+use sunset_modrinth::{Filter, Modrinth, RemoteFile};
+use sunset_mojang::{Entry, JavaIndex, Manifest, Mojang};
+use sunset_net::{BatchError, Cancel, Client, Download, Error, Event, download_all};
+use sunset_types::{FileName, GameVersion, GameVersionId, Loader, ModKey, ModVersion, VersionId};
+
+use crate::meta::Meta;
+
+/// Where updates and launches find out what exists, and updates get files from.
+/// [`Online`] asks the platforms; tests make up their own.
 pub trait Sources: Send + Sync {
-    /// Those the launcher can start, newest first.
+    /// Those the launcher can start, newest first. Always asked: an update
+    /// isn't made from what was known before.
     fn game_versions(&self) -> Result<Vec<GameVersion>, Error>;
+
+    /// What Mojang lists for a version, for launching it. `None` if it lists no
+    /// such version.
+    fn game(&self, id: &GameVersionId) -> Result<Option<Entry>, Error>;
+
+    /// The Java runtimes Mojang provides.
+    fn java(&self) -> Result<JavaIndex, Error>;
+
+    /// What a Fabric loader changes about a game version. `None` if there is no
+    /// such version of either.
+    fn fabric_profile(
+        &self,
+        game: &GameVersionId,
+        loader: &str,
+    ) -> Result<Option<Profile>, LoaderError>;
 
     fn fabric(&self) -> Result<FabricVersions, Error>;
 
@@ -37,29 +57,61 @@ pub struct Remote {
     pub file: RemoteFile,
 }
 
-/// Mojang, Fabric and Modrinth.
+/// Mojang, Fabric and Modrinth. What launching needs from them is kept, for
+/// when they can't be reached.
 #[derive(Debug, Clone)]
 pub struct Online {
     net: Client,
     mojang: Mojang,
     fabric: Fabric,
     modrinth: Modrinth,
+    meta: Meta,
 }
 
+const MANIFEST: &str = "mojang/version_manifest_v2.json";
+const JAVA: &str = "mojang/java-runtimes.json";
+
 impl Online {
-    pub fn new(net: Client) -> Self {
+    /// Keeping copies in `meta`.
+    pub fn new(net: Client, meta: PathBuf) -> Self {
         Self {
             mojang: Mojang::new(net.clone()),
             fabric: Fabric::new(net.clone()),
             modrinth: Modrinth::new(net.clone()),
             net,
+            meta: Meta::new(meta),
         }
     }
 }
 
 impl Sources for Online {
     fn game_versions(&self) -> Result<Vec<GameVersion>, Error> {
-        Ok(self.mojang.manifest()?.game_versions())
+        let manifest = self.mojang.manifest()?;
+        self.meta.keep(MANIFEST, &manifest);
+        Ok(manifest.game_versions())
+    }
+
+    fn game(&self, id: &GameVersionId) -> Result<Option<Entry>, Error> {
+        let manifest: Manifest = self.meta.fresh(MANIFEST, || self.mojang.manifest())?;
+        Ok(manifest.get(id).cloned())
+    }
+
+    fn java(&self) -> Result<JavaIndex, Error> {
+        self.meta.fresh(JAVA, || self.mojang.java())
+    }
+
+    /// It stays the same for the same versions, so it's only asked for once.
+    fn fabric_profile(
+        &self,
+        game: &GameVersionId,
+        loader: &str,
+    ) -> Result<Option<Profile>, LoaderError> {
+        // Nothing else is put in a path.
+        if [game.as_str(), loader].iter().any(|s| s.parse::<FileName>().is_err()) {
+            return Ok(None);
+        }
+        let name = format!("fabric/{game}/{loader}.json");
+        self.meta.lasting(&name, || self.fabric.profile(game, loader))
     }
 
     fn fabric(&self) -> Result<FabricVersions, Error> {

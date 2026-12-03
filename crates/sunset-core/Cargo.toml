@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 jiff.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sunset-instance.workspace = true
 sunset-loader.workspace = true
 sunset-modrinth.workspace = true

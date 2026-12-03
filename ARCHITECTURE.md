@@ -67,7 +67,7 @@ work between the store and instances.
   store/sha512/ab/cdef…          every mod, pack file and resource pack, stored once
   store/checked/ab/cdef…         each one's size and time when last found good
   store/incoming/                files on their way into the store
-  meta/                          cached manifests and API responses, with fetch times
+  meta/                          what launching needs from Mojang and Fabric, kept for offline
   meta/jars/ab/cdef…             cached jar metadata
   mojang/                        shared by every instance, in Mojang's layout
   mojang/versions/<id>/          version JSON, client jar, extracted natives
@@ -653,7 +653,10 @@ It renames 12 of Mojang's versions (`1.14-pre1` for `1.14 Pre-Release 1`), which
 are refused.
 
 Of Mojang's data, only the version manifest and the list of Java runtimes change;
-both can be kept for when there is no network. Everything they lead to has a SHA-1
+both are kept in `meta/` for when there is no network. A launch asks for them each
+time, and uses the copy only when Mojang can't be reached (offline, or an error
+that may pass). Updates never use the copy: they aren't made from what was known
+before. Everything they lead to has a SHA-1
 and is downloaded like any other file. `sunset-mojang` only says what to download
 and where it goes. A kind of version it doesn't know is left out, a rule with
 anything it doesn't know doesn't apply, and a path or link that could leave its
@@ -664,7 +667,7 @@ Fabric's meta API names game versions as Mojang does. Asked about one, it lists 
 same loaders as for any other, in 600 KB, so `sunset-loader` reads two short lists
 instead: the loaders, and the game versions they support. A game version that isn't
 listed has no loader. What a loader changes (its **profile**) stays the same for the
-same loader and game version, so it is kept too. Fabric Loader itself, intermediary
+same loader and game version, so it is kept too, and only asked for once. Fabric Loader itself, intermediary
 (which 26.1 and newer don't have) and, up to Loader 0.14.25, other libraries have no
 checksum in it. Theirs is read from the file beside each on Fabric's Maven:
 `.sha512`, or `.sha1` if there is none, as for old ones. It comes from the same
