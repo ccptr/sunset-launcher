@@ -2,20 +2,27 @@
 //! Ties the launcher together: where its files are, its settings, and the jobs
 //! that do its work, which front ends start and follow through events.
 
+mod catalog;
 mod dirs;
 mod jobs;
+mod question;
 mod settings;
+mod sources;
+mod update;
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use dirs::Dirs;
-pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked};
+pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
+pub use question::{Ask, Question};
 pub use settings::{Backups, Settings};
-use sunset_instance::Instances;
+pub use sources::{Online, Remote, Sources};
+use sunset_instance::{InstanceId, Instances};
 use sunset_net::Client;
 use sunset_store::Store;
+pub use update::{Changed, Outcome, UpdateError, Updated};
 
 /// How many jobs run at once.
 const WORKERS: usize = 4;
@@ -46,6 +53,7 @@ struct Inner {
     dirs: Dirs,
     settings: Settings,
     net: Client,
+    sources: Arc<dyn Sources>,
     store: Store,
     instances: Instances,
     jobs: Jobs,
@@ -55,11 +63,37 @@ impl Launcher {
     /// Makes the data folder if it isn't there yet. `settings.toml` is read once,
     /// here.
     pub fn open(dirs: Dirs, net: Client) -> Result<Self, CoreError> {
+        let sources = Arc::new(Online::new(net.clone()));
+        Self::open_with(dirs, net, sources)
+    }
+
+    /// With versions and files from somewhere else than the platforms.
+    pub fn open_with(
+        dirs: Dirs,
+        net: Client,
+        sources: Arc<dyn Sources>,
+    ) -> Result<Self, CoreError> {
         let settings = Settings::load(&dirs.settings())?;
         let store = Store::open(&dirs.data)?;
         let instances = Instances::open(&dirs.data)?;
         let jobs = Jobs::new(WORKERS);
-        Ok(Self { inner: Arc::new(Inner { dirs, settings, net, store, instances, jobs }) })
+        let inner = Inner { dirs, settings, net, sources, store, instances, jobs };
+        Ok(Self { inner: Arc::new(inner) })
+    }
+
+    /// Checks for updates to an instance, and applies them. The instance's
+    /// files only change once everything is downloaded and backed up; until
+    /// then, an error or cancelling leaves it as it was.
+    pub fn update(
+        &self,
+        id: InstanceId,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Updated, UpdateError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            update::update(&launcher, &claim, ctx)
+        })
     }
 
     pub fn dirs(&self) -> &Dirs {
@@ -72,6 +106,10 @@ impl Launcher {
 
     pub fn net(&self) -> &Client {
         &self.inner.net
+    }
+
+    pub fn sources(&self) -> &dyn Sources {
+        &*self.inner.sources
     }
 
     pub fn store(&self) -> &Store {

@@ -29,6 +29,11 @@ pub struct FabricVersions {
 }
 
 impl FabricVersions {
+    /// `loaders` newest first, each running on every one of `games`.
+    pub fn new(loaders: Vec<LoaderVersion>, games: BTreeSet<GameVersionId>) -> Self {
+        Self { loaders, games }
+    }
+
     /// Those for a game version, newest first. None if it isn't supported (yet).
     pub fn for_game(&self, game: &GameVersionId) -> &[LoaderVersion] {
         match self.games.contains(game) {

@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! One instance's update: fetching, resolving, downloading, backing up and
+//! committing (ARCHITECTURE.md, The update state machine).
+
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::sync::Arc;
+
+use sunset_instance::{Backup, Claim, Import, Kept, NotBackedUp};
+use sunset_net::{BatchError, Download, Event as NetEvent};
+use sunset_resolve::{Blocker, Change, Plan, resolve};
+use sunset_store::Health;
+use sunset_types::{FileHash, Lock, Status};
+
+use crate::catalog::Known;
+use crate::jobs::{EventKind, JobCtx, Step};
+use crate::{Launcher, Question};
+
+#[derive(Debug, thiserror::Error)]
+pub enum UpdateError {
+    #[error(transparent)]
+    Instance(#[from] sunset_instance::Error),
+    #[error(transparent)]
+    Store(#[from] sunset_store::Error),
+    /// Offline, or a platform is down. Nothing has changed.
+    #[error(transparent)]
+    Net(#[from] sunset_net::Error),
+    #[error("{} can't be downloaded: {}", .file, .error.error)]
+    Download { file: String, error: BatchError },
+    #[error("{0} can't be updated yet")]
+    NotYet(&'static str),
+    #[error("the update was cancelled")]
+    Cancelled,
+    /// A bug in resolving.
+    #[error("resolving asks for files again that it has been given")]
+    AskedAgain,
+}
+
+/// What an update did.
+#[derive(Debug)]
+pub struct Updated {
+    /// Jars the user put in `mods/`, taken in first.
+    pub imported: Import,
+    /// Files kept by a commit that a crash interrupted, and that this finished.
+    pub recovered: Vec<Kept>,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug)]
+pub enum Outcome {
+    UpToDate {
+        /// Why newer game versions weren't taken.
+        passed_over: Vec<Blocker>,
+    },
+    /// Nothing changed, for these reasons.
+    Blocked(Vec<Blocker>),
+    /// Nothing changed: the game version would have, and the user didn't skip
+    /// these worlds' backups.
+    NotBackedUp(Arc<Vec<NotBackedUp>>),
+    Changed(Box<Changed>),
+}
+
+#[derive(Debug)]
+pub struct Changed {
+    pub change: Change,
+    /// Made before the game version changed.
+    pub backups: Vec<Backup>,
+    /// The pack's files that were edited, and kept.
+    pub kept: Vec<Kept>,
+    /// Old backups, deleted afterwards.
+    pub pruned: Vec<Backup>,
+}
+
+pub(crate) fn update(
+    launcher: &Launcher,
+    claim: &Claim,
+    ctx: &JobCtx,
+) -> Result<Updated, UpdateError> {
+    let store = launcher.store();
+    let recovered = claim.recovered().to_vec();
+    ctx.send(EventKind::Step(Step::Importing));
+    let imported = claim.import(store)?;
+    let spec = claim.spec()?;
+    let lock = claim.lock()?;
+
+    ctx.send(EventKind::Step(Step::Fetching));
+    let mut known = Known::fetch(launcher.sources(), store, &spec, lock.as_ref(), ctx.cancel())?;
+
+    ctx.send(EventKind::Step(Step::Resolving));
+    let mut given = HashSet::new();
+    let change = loop {
+        let files = match resolve(&spec, lock.as_ref(), &known) {
+            Plan::NeedsFiles(files) => files,
+            Plan::UpToDate { passed_over } => {
+                return Ok(Updated {
+                    imported,
+                    recovered,
+                    outcome: Outcome::UpToDate { passed_over },
+                });
+            }
+            Plan::Blocked(why) => {
+                return Ok(Updated { imported, recovered, outcome: Outcome::Blocked(why) });
+            }
+            Plan::Change(change) => break change,
+        };
+        if files.iter().any(|f| f.manual) {
+            return Err(UpdateError::NotYet("files that have to be downloaded by hand"));
+        }
+        let hashes: Vec<FileHash> =
+            files.iter().filter_map(|f| known.version_file(&f.key, &f.version)).collect();
+        if hashes.is_empty() || !hashes.iter().all(|hash| given.insert(*hash)) {
+            return Err(UpdateError::AskedAgain);
+        }
+        download(launcher, &known, &hashes, ctx)?;
+        ctx.send(EventKind::Step(Step::Resolving));
+        for hash in &hashes {
+            known.read(store, hash)?;
+        }
+    };
+
+    download(launcher, &known, &files(&change.lock), ctx)?;
+
+    let mut backups = Vec::new();
+    if change.game.is_some() {
+        match back_up(claim, ctx)? {
+            Ok(made) => backups = made,
+            Err(not) => {
+                let outcome = Outcome::NotBackedUp(not);
+                return Ok(Updated { imported, recovered, outcome });
+            }
+        }
+    }
+
+    if ctx.cancel().is_cancelled() {
+        return Err(UpdateError::Cancelled);
+    }
+    ctx.send(EventKind::Step(Step::Committing));
+    let kept = claim.commit(store, change.lock.clone())?;
+    let pruned = match backups.is_empty() {
+        true => Vec::new(),
+        false => {
+            let settings = launcher.settings().backups(&spec);
+            claim.prune(settings.keep, settings.size_budget.map(|size| size.0))?
+        }
+    };
+    let changed = Changed { change: *change, backups, kept, pruned };
+    Ok(Updated { imported, recovered, outcome: Outcome::Changed(Box::new(changed)) })
+}
+
+/// The files of what is active. The pack's files would come here too.
+fn files(lock: &Lock) -> Vec<FileHash> {
+    let mods = lock.mods.iter().filter(|m| m.status == Status::Active).map(|m| m.file);
+    let content = lock.resource_packs.iter().chain(&lock.shader_packs);
+    let content = content.filter(|c| c.status == Status::Active).map(|c| c.file);
+    mods.chain(content).flatten().collect()
+}
+
+/// Gets into the store those that aren't there, or are damaged. Those that can't
+/// be downloaded, such as the user's own, are left to be found missing.
+fn download(
+    launcher: &Launcher,
+    known: &Known,
+    hashes: &[FileHash],
+    ctx: &JobCtx,
+) -> Result<(), UpdateError> {
+    let store = launcher.store();
+    let mut downloads: Vec<Download> = Vec::new();
+    let mut names = Vec::new();
+    for hash in hashes {
+        let Some(file) = known.file(hash) else { continue };
+        if store.check(hash)? != Health::Good && downloads.iter().all(|d| d.to != store.path(hash))
+        {
+            downloads.push(file.download(store.path(hash)));
+            names.push(file.name.to_string());
+        }
+    }
+    if downloads.is_empty() {
+        return Ok(());
+    }
+    ctx.send(EventKind::Step(Step::Downloading));
+    let of = downloads.len();
+    let mut done = 0;
+    ctx.send(EventKind::Progress { done, of });
+    let mut on_event = |event| {
+        if let NetEvent::Finished { .. } = event {
+            done += 1;
+            ctx.send(EventKind::Progress { done, of });
+        }
+    };
+    let sources = launcher.sources();
+    sources.download(&downloads, ctx.cancel(), &mut on_event).map_err(|error| {
+        match error.index.and_then(|i| names.get(i)) {
+            Some(file) => UpdateError::Download { file: file.clone(), error },
+            None => UpdateError::Cancelled,
+        }
+    })
+}
+
+/// Backs up every world the user doesn't skip. `Err` with those that can't be,
+/// if the user wants to stop because of them.
+fn back_up(
+    claim: &Claim,
+    ctx: &JobCtx,
+) -> Result<Result<Vec<Backup>, Arc<Vec<NotBackedUp>>>, UpdateError> {
+    let worlds = claim.worlds()?;
+    if worlds.is_empty() {
+        return Ok(Ok(Vec::new()));
+    }
+    let mut skip: Vec<OsString> = ctx.ask(worlds, Question::BackUp).unwrap_or_default();
+    loop {
+        if ctx.cancel().is_cancelled() {
+            return Err(UpdateError::Cancelled);
+        }
+        ctx.send(EventKind::Step(Step::BackingUp));
+        match claim.back_up(|world| skip.contains(&world.name)) {
+            Ok(made) => return Ok(Ok(made)),
+            Err(sunset_instance::Error::NotBackedUp(not)) => {
+                let not = Arc::new(not);
+                let names: Vec<OsString> = not.iter().map(|n| n.world.clone()).collect();
+                let go_on = ctx.ask(not.clone(), Question::NotBackedUp).unwrap_or(false);
+                if !go_on {
+                    return Ok(Err(not));
+                }
+                skip.extend(names);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}

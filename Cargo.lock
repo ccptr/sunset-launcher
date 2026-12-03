@@ -851,13 +851,20 @@ dependencies = [
 name = "sunset-core"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "serde",
+ "sha2",
  "sunset-instance",
+ "sunset-loader",
+ "sunset-modrinth",
+ "sunset-mojang",
  "sunset-net",
+ "sunset-resolve",
  "sunset-store",
  "sunset-types",
  "thiserror",
  "toml",
+ "zip",
 ]
 
 [[package]]

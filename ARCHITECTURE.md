@@ -347,7 +347,11 @@ trait Catalog {
 
 `sunset-core` builds a catalog snapshot from cached and freshly fetched data,
 including the versions the lock names even if their platform has since removed
-them; tests build one by hand.
+them; tests build one by hand. It fetches everything the spec and the lock name,
+and what the versions that could still be chosen (those for the current game
+version or a newer one) require, until nothing new turns up. Jars read before
+are known by their hash, and the user's own are their own only version. It gets
+them through a `Sources` trait, so the update is tested without a network.
 
 ### `resolve()`
 
@@ -735,6 +739,11 @@ gives:
   loop.
 - `sunset-cli` prints them, and answers questions from the terminal (or from
   flags like `--yes`).
+
+A question comes in an event, and the job waits for its answer, which any copy
+of the event can give. Once every copy is dropped unanswered, it takes the safe
+way: an update backs up every world, and doesn't change the game version if one
+can't be backed up. Cancelling it stops the wait.
 
 Two jobs never touch the same instance at once: one started while another works
 on it waits, and says so with an event, then runs in the order it was started. A

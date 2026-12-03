@@ -10,6 +10,8 @@ use std::thread;
 use sunset_instance::InstanceId;
 use sunset_net::Cancel;
 
+use crate::question::{self, Ask, Question};
+
 /// Work for the launcher (checks, updates, installs, launches, imports), done on a
 /// small pool of threads. Two jobs for the same instance never run at once: the
 /// second waits until the first has finished. Another launcher is kept out by
@@ -35,8 +37,32 @@ pub enum EventKind {
     /// Another job is working on the same instance, and this one starts after it.
     Waiting,
     Started,
+    /// What it's doing now.
+    Step(Step),
+    /// How many of the step's files are done.
+    Progress {
+        done: usize,
+        of: usize,
+    },
+    /// It waits for an answer. A copy that is kept, in a log of events say,
+    /// keeps it waiting until it is answered or the job is cancelled.
+    Question(Question),
     /// Its result can be taken from its [`JobHandle`].
     Finished,
+}
+
+/// A step of an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Taking in the jars the user put in `mods/`.
+    Importing,
+    /// Finding out which versions there are.
+    Fetching,
+    Resolving,
+    /// Getting files into the store.
+    Downloading,
+    BackingUp,
+    Committing,
 }
 
 /// Given to a job while it runs.
@@ -143,7 +169,9 @@ impl Shared {
 
     fn work(&self) {
         while let Some(job) = self.next() {
-            (job.run)();
+            // The job's own panic is caught inside; this is one of `on_event`'s,
+            // which mustn't leave the instance busy.
+            let _ = catch_unwind(AssertUnwindSafe(job.run));
             if let Some(instance) = job.instance {
                 self.lock().busy.remove(&instance);
                 self.changed.notify_all();
@@ -186,6 +214,18 @@ impl JobCtx {
 
     pub fn send(&self, kind: EventKind) {
         (self.on_event)(Event { job: self.id, kind });
+    }
+
+    /// Asks whoever started the job, and waits. `None` if they didn't answer, or
+    /// the job was cancelled.
+    pub(crate) fn ask<T, A>(
+        &self,
+        about: impl Into<Arc<T>>,
+        question: fn(Ask<T, A>) -> Question,
+    ) -> Option<A> {
+        question::ask(&self.cancel, about.into(), |ask| {
+            self.send(EventKind::Question(question(ask)));
+        })
     }
 }
 
@@ -287,6 +327,14 @@ mod tests {
         let jobs = Jobs::new(1);
         let job = jobs.spawn(id("a"), |_| {}, |_| -> () { panic!("made up {}", 1) });
         assert_eq!(job.wait(), Err(Panicked("made up 1".into())));
+        assert_eq!(jobs.spawn(id("a"), |_| {}, |_| 2).wait(), Ok(2));
+    }
+
+    #[test]
+    fn a_panic_in_on_event_frees_the_instance() {
+        let jobs = Jobs::new(1);
+        let on_event = |event: Event| assert_ne!(event.kind, EventKind::Finished, "made up");
+        assert_eq!(jobs.spawn(id("a"), on_event, |_| 1).wait(), Ok(1));
         assert_eq!(jobs.spawn(id("a"), |_| {}, |_| 2).wait(), Ok(2));
     }
 
