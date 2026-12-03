@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use sunset_auth::Accounts;
-use sunset_core::{Content, Dirs, LaunchOptions, Launcher, Player};
+use sunset_core::{Content, Dirs, LaunchOptions, Launcher, Player, RolledBack};
 use sunset_instance::InstanceId;
 use sunset_net::{Client, Config};
 use sunset_types::{
@@ -42,6 +42,8 @@ fn run(command: Command) -> Result<ExitCode, Fail> {
         Command::Add(add) => self::add(&launcher, add),
         Command::Update(update) => self::update(&launcher, update),
         Command::Launch(launch) => self::launch(&launcher, launch),
+        Command::Rollback(rollback) => self::rollback(&launcher, rollback),
+        Command::Resume { instance } => resume(&launcher, instance),
         Command::Accounts { action } => {
             accounts::run(&launcher, action).map(|()| ExitCode::SUCCESS)
         }
@@ -161,6 +163,10 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
     };
     #[cfg(debug_assertions)]
     let player = if launch.placeholder { Player::Placeholder } else { player };
+    #[cfg(debug_assertions)]
+    let signed_in = !launch.placeholder;
+    #[cfg(not(debug_assertions))]
+    let signed_in = true;
     let update = launch.update.map(Into::into);
     let options = LaunchOptions { update, player };
     let (on_event, events) = events();
@@ -172,8 +178,12 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
         Some(Err(error)) => eprintln!("The update failed, so it was played as it was: {error}"),
         None => {}
     }
-    if !played.online {
-        eprintln!("Mojang couldn't be reached, so this was offline: servers can't be joined.");
+    match (played.online, signed_in) {
+        (true, _) => {}
+        (false, true) => {
+            eprintln!("Mojang couldn't be reached, so this was offline: servers can't be joined.")
+        }
+        (false, false) => eprintln!("The placeholder played offline: servers can't be joined."),
     }
     Ok(match played.status.success() {
         true => ExitCode::SUCCESS,
@@ -182,4 +192,29 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
             ExitCode::FAILURE
         }
     })
+}
+
+fn rollback(launcher: &Launcher, rollback: args::Rollback) -> Result<ExitCode, Fail> {
+    let id = rollback.instance;
+    let (on_event, events) = events();
+    let job = launcher.rollback(id.clone(), on_event);
+    let answers = Answers { backups: &rollback.backups, update: None, quiet: true };
+    let rolled_back = follow(job, events, &answers)??;
+    println!("{}", print::rolled_back(id.as_str(), &rolled_back));
+    Ok(match rolled_back {
+        RolledBack::Done(_) => ExitCode::SUCCESS,
+        RolledBack::NotBackedUp(_) | RolledBack::Unanswered => ExitCode::FAILURE,
+    })
+}
+
+fn resume(launcher: &Launcher, id: InstanceId) -> Result<ExitCode, Fail> {
+    let (on_event, events) = events();
+    let job = launcher.resume(id.clone(), on_event);
+    let backups = args::Backups::default();
+    let answers = Answers { backups: &backups, update: None, quiet: true };
+    match follow(job, events, &answers)?? {
+        true => println!("{id} is updated again, from its next update or launch."),
+        false => println!("{id} wasn't held: nothing changed."),
+    }
+    Ok(ExitCode::SUCCESS)
 }

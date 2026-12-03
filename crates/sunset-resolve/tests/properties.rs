@@ -189,7 +189,7 @@ proptest! {
                     let index = |l: &Lock| GAMES.iter().position(|g| *g == l.game.version.as_str());
                     if let Some(old) = &lock {
                         prop_assert!(index(&change.lock) <= index(old), "went back");
-                        prop_assert_eq!(change.game.is_some(), index(&change.lock) != index(old));
+                        prop_assert_eq!(change.diff.game.is_some(), index(&change.lock) != index(old));
                     }
                     let again = resolve(&w.spec, Some(&change.lock), &c);
                     prop_assert!(matches!(again, Plan::UpToDate { .. }), "not stable: {:#?}", again);

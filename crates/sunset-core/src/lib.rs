@@ -9,6 +9,7 @@ mod jobs;
 mod launch;
 mod meta;
 mod question;
+mod rollback;
 mod settings;
 mod sources;
 mod update;
@@ -22,6 +23,7 @@ pub use dirs::Dirs;
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use question::{Ask, Question};
+pub use rollback::RolledBack;
 pub use settings::{Backups, Settings};
 pub use sources::{Online, Remote, Sources};
 use sunset_instance::{InstanceId, Instances};
@@ -114,6 +116,35 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             add::add(&launcher, &claim, &wanted, ctx)
+        })
+    }
+
+    /// Goes back to what was installed before the last update, and holds the
+    /// instance there until [`resume`](Self::resume). Rolling back again goes
+    /// forward again, still held. Worlds aren't rolled back, but if the game
+    /// version changes they are backed up first, as for an update.
+    pub fn rollback(
+        &self,
+        id: InstanceId,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<RolledBack, UpdateError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            rollback::rollback(&launcher, &claim, ctx)
+        })
+    }
+
+    /// Lets updates go on after a rollback. Whether the instance was held.
+    pub fn resume(
+        &self,
+        id: InstanceId,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<bool, sunset_instance::Error>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |_| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            claim.resume(launcher.store())
         })
     }
 

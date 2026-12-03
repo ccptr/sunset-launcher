@@ -79,6 +79,7 @@ impl Test {
             mod_id: Some(id.into()),
             group: Group::User,
             version_id: None,
+            version_number: None,
             file: Some(self.stored(&jar(id, n))),
             file_name: Some(name.parse().unwrap()),
             droppable: true,
@@ -685,6 +686,7 @@ fn packs_are_placed_and_the_users_left_alone() {
     let pack = |name: &str, bytes: &[u8]| LockedContent {
         key: modrinth(name),
         version_id: None,
+        version_number: None,
         file: Some(t.stored(bytes)),
         file_name: Some(name.parse().unwrap()),
         status: Status::Active,

@@ -209,7 +209,7 @@ fn ask_asks_and_unanswered_doesnt_play() {
 
     let (result, events) = launch_answering(&t, None, |q| match q {
         Question::Update(ask) => {
-            assert_eq!(ask.about().game, Some((Some("26.1".into()), "26.2".into())));
+            assert_eq!(ask.about().diff.game, Some((Some("26.1".into()), "26.2".into())));
             ask.answer(WhenToUpdate::Before);
         }
         _ => panic!("{q:?}"),

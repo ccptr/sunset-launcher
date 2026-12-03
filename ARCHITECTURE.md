@@ -448,8 +448,10 @@ A search looks at no more than 200 combinations of versions. Past that, the
 conflicts are settled one at a time, so that independent ones don't multiply.
 
 `Change` lists the decisions a person should see: a game version bump (so a
-world backup), mods suspended or restored, pack config conflicts, and
-CurseForge files that need a manual download.
+world backup), the loader's version, each mod, resource pack and shader pack
+added, removed, updated (from one version number to another), suspended or
+restored, and CurseForge files that need a manual download. What differs is a
+`Diff` between two locks, which a rollback shows too.
 
 ### Guessing droppable
 
@@ -625,6 +627,9 @@ go back three-way too: those the user hasn't edited since get their old
 contents, which are in the store as long as a lock or `instance.lock.prev`
 names them. Rolling back again goes forward again, still held.
 
+Worlds aren't rolled back, but when the game version changes they are backed up
+first, as for an update, with the same questions.
+
 Rolling back sets `held` in the lock and leaves `instance.toml` alone. A held
 instance gets no updates until `sunset resume`, and status shows the hold.
 
@@ -758,7 +763,7 @@ it starts until the game has ended:
 5. Cancelling the job while the game runs ends the game.
 
 `sunset-core` runs work as **jobs** on a small thread pool: checks, updates,
-installs, launches, imports, adding to `instance.toml`. Each job sends `Event`s
+installs, launches, imports, adding to `instance.toml`, rollbacks. Each job sends `Event`s
 (progress, state changes, questions, finished) to whoever started it, through a
 callback the front end gives:
 

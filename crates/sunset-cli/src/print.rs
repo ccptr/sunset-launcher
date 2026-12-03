@@ -3,9 +3,10 @@
 
 use std::fmt::Write;
 
-use sunset_core::{Changed, Outcome, Updated};
-use sunset_resolve::{Blocker, Change, ChangeKind};
-use sunset_types::{Lock, ModKey, Reason, ShadowedBy, Status};
+use sunset_core::{Changed, Outcome, RolledBack, Updated};
+use sunset_instance::NotBackedUp;
+use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
+use sunset_types::{Loader, Lock, Reason, ShadowedBy, Status};
 
 /// "1 world is", "2 worlds are".
 pub fn count(n: usize, one: &str, many: &str) -> String {
@@ -36,11 +37,12 @@ pub fn updated(id: &str, updated: &Updated) -> String {
             let _ = writeln!(text, "{id} can't be updated:");
             text.push_str(&blockers(why));
         }
+        Outcome::Held => {
+            let _ =
+                writeln!(text, "{id} is held by a rollback: `sunset resume {id}` lets it update.");
+        }
         Outcome::NotBackedUp(worlds) => {
-            let _ = writeln!(text, "{id} wasn't updated, as these worlds can't be backed up:");
-            for world in worlds.iter() {
-                let _ = writeln!(text, "  {}: {}", world.world.display(), world.why);
-            }
+            let _ = writeln!(text, "{id} wasn't updated, as {}", not_backed_up(worlds));
         }
         Outcome::Unanswered => {
             let _ = writeln!(text, "{id} wasn't updated, as a question went unanswered.");
@@ -51,6 +53,36 @@ pub fn updated(id: &str, updated: &Updated) -> String {
         }
     }
     text.trim_end().to_owned()
+}
+
+/// What a rollback did.
+pub fn rolled_back(id: &str, rolled_back: &RolledBack) -> String {
+    match rolled_back {
+        RolledBack::Done(changed) => {
+            let mut text = format!(
+                "{id} is back to what it had before, and held there until `sunset resume {id}`:\n"
+            );
+            text.push_str(&self::changed(changed));
+            if changed.change.diff.game.is_some() {
+                text.push_str("\nWorlds weren't rolled back.");
+            }
+            text
+        }
+        RolledBack::NotBackedUp(worlds) => {
+            format!("{id} wasn't rolled back, as {}", not_backed_up(worlds))
+        }
+        RolledBack::Unanswered => {
+            format!("{id} wasn't rolled back, as a question went unanswered.")
+        }
+    }
+}
+
+fn not_backed_up(worlds: &[NotBackedUp]) -> String {
+    let mut text = "these worlds can't be backed up:".to_owned();
+    for world in worlds {
+        let _ = write!(text, "\n  {}: {}", world.world.display(), world.why);
+    }
+    text
 }
 
 fn changed(changed: &Changed) -> String {
@@ -75,37 +107,97 @@ fn changed(changed: &Changed) -> String {
 
 /// What an update changes, one thing a line.
 pub fn change(change: &Change) -> String {
-    let mut text = String::new();
-    if let Some((from, to)) = &change.game {
-        let _ = match from {
-            Some(from) => writeln!(text, "  Minecraft {from} → {to}"),
-            None => writeln!(text, "  Minecraft {to}"),
-        };
-    }
-    for m in &change.mods {
-        let name = name(&change.lock, &m.key);
-        let what = match &m.kind {
-            ChangeKind::Added => "added".to_owned(),
-            ChangeKind::Removed => "removed".to_owned(),
-            ChangeKind::Updated { .. } => "updated".to_owned(),
-            ChangeKind::Suspended(reason) => format!("suspended: {}", self::reason(reason)),
-            ChangeKind::Restored => "back again".to_owned(),
-            ChangeKind::Shadowed(ShadowedBy::Pack(_)) => "left out: the pack has it".to_owned(),
-            ChangeKind::Shadowed(ShadowedBy::Mod(other)) => {
-                format!("left out: {} is the same mod", self::name(&change.lock, other))
-            }
-            ChangeKind::Disabled => "turned off".to_owned(),
-        };
-        let _ = writeln!(text, "  {name}: {what}");
-    }
+    let mut text = diff(&change.diff);
     for file in &change.manual_downloads {
-        let _ = writeln!(text, "  {}: has to be downloaded by hand", name(&change.lock, &file.key));
+        let _ = writeln!(text, "  {}: has to be downloaded by hand", file.key);
     }
     if text.is_empty() {
         text.push_str("  Nothing that shows: the lock is written again.\n");
     }
     text.push_str(&blockers(&change.passed_over));
     text.trim_end().to_owned()
+}
+
+/// What differs, one thing a line, with each list under a heading.
+pub fn diff(diff: &Diff) -> String {
+    let mut text = String::new();
+    if let Some((from, to)) = &diff.game {
+        let _ = match from {
+            Some(from) => writeln!(text, "  Minecraft {from} → {to}"),
+            None => writeln!(text, "  Minecraft {to}"),
+        };
+    }
+    if let Some((from, to)) = &diff.loader {
+        let _ = match (from, to) {
+            (Some(from), Some(to)) if from.kind == to.kind => {
+                writeln!(text, "  {} {} → {}", loader(to.kind), from.version, to.version)
+            }
+            (Some(from), Some(to)) => writeln!(
+                text,
+                "  {} {} → {} {}",
+                loader(from.kind),
+                from.version,
+                loader(to.kind),
+                to.version
+            ),
+            (None, Some(to)) => writeln!(text, "  {} {}", loader(to.kind), to.version),
+            (Some(from), None) => {
+                writeln!(text, "  {} {} → none: it runs vanilla", loader(from.kind), from.version)
+            }
+            (None, None) => Ok(()),
+        };
+    }
+    let mods: Vec<_> =
+        diff.mods.iter().map(|m| (m.name.as_str(), m.version.as_deref(), &m.kind)).collect();
+    let lists = [
+        ("Pack", content(&diff.pack)),
+        ("Mods", mods),
+        ("Resource packs", content(&diff.resource_packs)),
+        ("Shader packs", content(&diff.shader_packs)),
+    ];
+    for (heading, list) in lists.iter().filter(|(_, list)| !list.is_empty()) {
+        let _ = writeln!(text, "  {heading}:");
+        for (name, version, kind) in list {
+            let _ = writeln!(text, "    {name}: {}", self::kind(kind, *version));
+        }
+    }
+    text
+}
+
+fn content(list: &[ContentChange]) -> Vec<(&str, Option<&str>, &ChangeKind)> {
+    list.iter().map(|c| (c.name.as_str(), c.version.as_deref(), &c.kind)).collect()
+}
+
+/// What happened to one, which has `version` now.
+fn kind(kind: &ChangeKind, version: Option<&str>) -> String {
+    match (kind, version) {
+        (ChangeKind::Added, Some(version)) => format!("added, {version}"),
+        (ChangeKind::Restored, Some(version)) => format!("back again, {version}"),
+        _ => what(kind),
+    }
+}
+
+fn what(kind: &ChangeKind) -> String {
+    match kind {
+        ChangeKind::Added => "added".to_owned(),
+        ChangeKind::Removed => "removed".to_owned(),
+        ChangeKind::Updated { from: Some(from), to: Some(to) } => format!("{from} → {to}"),
+        ChangeKind::Updated { .. } => "another version".to_owned(),
+        ChangeKind::Suspended(reason) => format!("suspended: {}", self::reason(reason)),
+        ChangeKind::Restored => "back again".to_owned(),
+        ChangeKind::Shadowed(ShadowedBy::Pack(_)) => "left out: the pack has it".to_owned(),
+        ChangeKind::Shadowed(ShadowedBy::Mod(other)) => {
+            format!("left out: {other} is the same mod")
+        }
+        ChangeKind::Disabled => "turned off".to_owned(),
+    }
+}
+
+pub fn loader(loader: Loader) -> &'static str {
+    match loader {
+        Loader::Fabric => "Fabric",
+        Loader::NeoForge => "NeoForge",
+    }
 }
 
 fn blockers(blockers: &[Blocker]) -> String {
@@ -130,29 +222,11 @@ pub fn reason(reason: &Reason) -> String {
     }
 }
 
-/// A mod by its jar's mod id or file name, which say more than its key.
-pub fn name(lock: &Lock, key: &ModKey) -> String {
-    let from_mod = lock
-        .mods
-        .iter()
-        .find(|m| m.key == *key)
-        .and_then(|m| m.mod_id.clone().or_else(|| m.file_name.as_ref().map(|f| f.to_string())));
-    let packs = lock.resource_packs.iter().chain(&lock.shader_packs);
-    let from_pack = || {
-        packs
-            .clone()
-            .find(|p| p.key == *key)
-            .and_then(|p| p.file_name.as_ref())
-            .map(|f| f.to_string())
-    };
-    from_mod.or_else(from_pack).unwrap_or_else(|| key.to_string())
-}
-
 /// One line about an installed instance: its game, loader and content.
 pub fn installed(lock: &Lock) -> String {
     let mut parts = vec![format!("Minecraft {}", lock.game.version)];
     if let Some(loader) = &lock.loader {
-        parts.push(format!("{:?} {}", loader.kind, loader.version));
+        parts.push(format!("{} {}", self::loader(loader.kind), loader.version));
     }
     let active = lock.mods.iter().filter(|m| m.status == Status::Active).count();
     let suspended = lock.mods.iter().filter(|m| m.status == Status::Suspended).count();

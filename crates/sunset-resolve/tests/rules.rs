@@ -70,7 +70,7 @@ fn a_bump_reports_both_versions() {
     let c = catalog(GG);
     let lock = install(&release(&[]), &before(&c));
     let ch = change(&release(&[]), Some(&lock), &c);
-    assert_eq!(ch.game, Some((Some("26.1".into()), "26.2".into())));
+    assert_eq!(ch.diff.game, Some((Some("26.1".into()), "26.2".into())));
 }
 
 #[test]
@@ -105,9 +105,9 @@ fn a_mod_without_a_version_is_suspended_and_restored() {
     add(&mut c, "sodium", &[G, GG], &[]);
     let restored = change(&s, Some(&bumped.lock), &c);
     assert_active(&restored.lock, "sodium", "sodium-2");
-    assert_eq!(restored.mods.len(), 1);
-    assert_eq!(restored.mods[0].kind, ChangeKind::Restored);
-    assert_eq!(restored.game, None);
+    assert_eq!(restored.diff.mods.len(), 1);
+    assert_eq!(restored.diff.mods[0].kind, ChangeKind::Restored);
+    assert_eq!(restored.diff.game, None);
 }
 
 #[test]
@@ -891,7 +891,7 @@ fn follow_pack_takes_its_game_version() {
     add_pack_version(&mut c, "p2", "2.0", 2, "26.2");
     let ch = change(&s, Some(&lock), &c);
     assert_eq!((ch.lock.game.version.as_str(), pack_id(&ch.lock).as_str()), ("26.2", "p2"));
-    assert_eq!(ch.game, Some((Some("26.1".into()), "26.2".into())));
+    assert_eq!(ch.diff.game, Some((Some("26.1".into()), "26.2".into())));
 }
 
 #[test]

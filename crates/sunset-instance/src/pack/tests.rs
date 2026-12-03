@@ -655,6 +655,7 @@ fn assembling_leaves_the_packs_files_alone() {
     let content = |t: &Test, text: &str| LockedContent {
         key: ModKey::Modrinth("faithful".into()),
         version_id: None,
+        version_number: None,
         file: Some(t.stored(text)),
         file_name: Some("f.zip".parse().unwrap()),
         status: Status::Active,

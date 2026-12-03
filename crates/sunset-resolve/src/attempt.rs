@@ -638,11 +638,15 @@ impl<'a> Attempt<'a> {
 
     fn locked_mod(&self, e: &Entry, droppable: bool) -> LockedMod {
         let running = e.version.filter(|_| e.active());
-        let (version_id, file, file_name) = match (running, e.locked) {
-            (Some(v), _) => (Some(v.id.clone()), v.file, v.file_name.clone()),
+        let (version_id, version_number, file, file_name) = match (running, e.locked) {
+            (Some(v), _) => {
+                (Some(v.id.clone()), Some(v.number.clone()), v.file, v.file_name.clone())
+            }
             // The last good version.
-            (None, Some(l)) => (l.version_id.clone(), l.file, l.file_name.clone()),
-            (None, None) => (None, None, None),
+            (None, Some(l)) => {
+                (l.version_id.clone(), l.version_number.clone(), l.file, l.file_name.clone())
+            }
+            (None, None) => (None, None, None, None),
         };
         let (status, reason, shadowed_by) = match &e.state {
             State::Active => (Status::Active, None, None),
@@ -662,6 +666,7 @@ impl<'a> Attempt<'a> {
             mod_id: e.mod_id.clone(),
             group: e.group,
             version_id,
+            version_number,
             file,
             file_name,
             droppable,
@@ -685,6 +690,10 @@ impl<'a> Attempt<'a> {
                     version_id: match picked {
                         Some(v) => Some(v.id.clone()),
                         None => locked.and_then(|l| l.version_id.clone()),
+                    },
+                    version_number: match picked {
+                        Some(v) => Some(v.number.clone()),
+                        None => locked.and_then(|l| l.version_number.clone()),
                     },
                     file: match picked {
                         Some(v) => v.file,

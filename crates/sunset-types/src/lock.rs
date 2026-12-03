@@ -141,6 +141,9 @@ pub struct LockedMod {
     /// good one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_id: Option<VersionId>,
+    /// The platform's name for that version, to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_number: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileHash>,
     /// What it is called in the instance. Recorded so that launching needs no
@@ -162,6 +165,9 @@ pub struct LockedContent {
     pub key: ModKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_id: Option<VersionId>,
+    /// The platform's name for that version, to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_number: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<FileHash>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

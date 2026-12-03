@@ -52,6 +52,8 @@ pub enum Outcome {
         /// Why newer game versions weren't taken.
         passed_over: Vec<Blocker>,
     },
+    /// Nothing changed: a rollback holds the instance until it's resumed.
+    Held,
     /// Nothing changed, for these reasons.
     Blocked(Vec<Blocker>),
     /// Nothing changed: the game version would have, and the user didn't skip
@@ -113,6 +115,9 @@ pub(crate) fn plan(
     let imported = claim.import(store)?;
     let spec = claim.spec()?;
     let lock = claim.lock()?;
+    if lock.as_ref().is_some_and(|lock| lock.game.held) {
+        return Ok(Planned::Done(Updated { imported, recovered, outcome: Outcome::Held }));
+    }
 
     ctx.send(EventKind::Step(Step::Fetching));
     let mut known = Known::fetch(launcher.sources(), store, &spec, lock.as_ref(), ctx.cancel())?;
@@ -166,7 +171,7 @@ impl Pending {
     ) -> Result<Updated, UpdateError> {
         let Self { imported, recovered, change, .. } = self;
         let mut backups = Vec::new();
-        if change.game.is_some() {
+        if change.diff.game.is_some() {
             match back_up(claim, ctx)? {
                 Ok(made) => backups = made,
                 Err(outcome) => return Ok(Updated { imported, recovered, outcome }),
@@ -179,13 +184,7 @@ impl Pending {
         ctx.send(EventKind::Step(Step::Committing));
         let store = launcher.store();
         let kept = claim.commit(store, change.lock.clone())?;
-        let pruned = match backups.is_empty() {
-            true => Vec::new(),
-            false => {
-                let settings = launcher.settings().backups(&claim.spec()?);
-                claim.prune(settings.keep, settings.size_budget.map(|size| size.0))?
-            }
-        };
+        let pruned = prune(launcher, claim, &backups)?;
         let changed = Changed { change: *change, backups, kept, pruned };
         Ok(Updated { imported, recovered, outcome: Outcome::Changed(Box::new(changed)) })
     }
@@ -240,9 +239,25 @@ fn download(
     })
 }
 
+/// Deletes old backups, if `made` are new ones.
+pub(crate) fn prune(
+    launcher: &Launcher,
+    claim: &Claim,
+    made: &[Backup],
+) -> Result<Vec<Backup>, sunset_instance::Error> {
+    if made.is_empty() {
+        return Ok(Vec::new());
+    }
+    let settings = launcher.settings().backups(&claim.spec()?);
+    claim.prune(settings.keep, settings.size_budget.map(|size| size.0))
+}
+
 /// Backs up every world the user doesn't skip. `Err` with why the update stops
 /// instead.
-fn back_up(claim: &Claim, ctx: &JobCtx) -> Result<Result<Vec<Backup>, Outcome>, UpdateError> {
+pub(crate) fn back_up(
+    claim: &Claim,
+    ctx: &JobCtx,
+) -> Result<Result<Vec<Backup>, Outcome>, UpdateError> {
     let worlds = claim.worlds()?;
     if worlds.is_empty() {
         return Ok(Ok(Vec::new()));

@@ -15,7 +15,7 @@ fn a_new_instance_gets_its_mods_and_what_they_need() {
     let t = on_26_1();
     let (result, events) = t.update_answering(|_| panic!("nothing to ask"));
     let Outcome::Changed(changed) = result.unwrap().outcome else { panic!() };
-    assert_eq!(changed.change.game, Some((None, "26.1".into())));
+    assert_eq!(changed.change.diff.game, Some((None, "26.1".into())));
     assert!(changed.backups.is_empty());
     let lock = t.lock();
     assert_eq!(lock.loader.as_ref().unwrap().version, "0.19.0");
@@ -73,7 +73,7 @@ fn a_game_bump_backs_up_worlds_first() {
         }
     });
     let Outcome::Changed(changed) = result.unwrap().outcome else { panic!() };
-    assert_eq!(changed.change.game, Some((Some("26.1".into()), "26.2".into())));
+    assert_eq!(changed.change.diff.game, Some((Some("26.1".into()), "26.2".into())));
     assert_eq!(changed.backups.len(), 1);
     assert!(changed.backups[0].path.is_file());
     assert_eq!(active(&t.lock()), pairs(&[("lib", "lib-2"), ("zoom", "zoom-2")]));

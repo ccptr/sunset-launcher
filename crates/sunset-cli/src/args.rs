@@ -29,6 +29,15 @@ pub enum Command {
     Update(Update),
     /// Play an instance, updating it first or afterwards as `at-launch` says.
     Launch(Launch),
+    /// Go back to what an instance had before its last update, and hold it
+    /// there. Worlds aren't rolled back, but are backed up first if the game
+    /// version changes. Rolling back again goes forward again.
+    Rollback(Rollback),
+    /// Let a rolled back instance be updated again.
+    Resume {
+        /// Its id, as `sunset list` shows it.
+        instance: InstanceId,
+    },
     /// Show the accounts, or add, choose or remove one.
     Accounts {
         #[command(subcommand)]
@@ -66,6 +75,14 @@ pub struct Add {
     /// Each a Modrinth project's slug or id, or its page on modrinth.com.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct Rollback {
+    /// Its id, as `sunset list` shows it.
+    pub instance: InstanceId,
+    #[command(flatten)]
+    pub backups: Backups,
 }
 
 #[derive(Debug, Args)]

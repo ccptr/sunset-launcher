@@ -95,3 +95,13 @@ fn unknown_instances_are_errors() {
     // Not an id at all.
     assert!(f.fails(&["launch", "a/b"]).contains("invalid value"));
 }
+
+#[test]
+fn what_was_never_updated_has_nothing_to_roll_back_to() {
+    let f = Folders::new();
+    f.ok(&["new", "Fresh"]);
+    let error = f.fails(&["rollback", "fresh"]);
+    assert!(error.contains("fresh has nothing to roll back to"), "{error}");
+    assert!(f.ok(&["resume", "fresh"]).contains("wasn't held"));
+    assert!(f.fails(&["rollback", "nope"]).contains("there is no instance nope"));
+}

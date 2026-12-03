@@ -4,12 +4,14 @@
 
 mod attempt;
 mod catalog;
+mod diff;
 mod pick;
 mod plan;
 mod search;
 
 pub use catalog::{Catalog, Snapshot};
-pub use plan::{Blocker, Change, ChangeKind, ModChange, NeededFile, NeededKind, Plan, Why};
+pub use diff::{ChangeKind, ContentChange, Diff, ModChange};
+pub use plan::{Blocker, Change, NeededFile, NeededKind, Plan, Why};
 
 use sunset_types::*;
 
