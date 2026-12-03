@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! The `sunset` command, with folders of its own. Nothing here needs a network.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Folders(PathBuf);
+
+impl Folders {
+    fn new() -> Self {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("sunset-cli-{}-{count}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        Self(folder)
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_sunset"))
+            .args(args)
+            .env("SUNSET_DATA_DIR", self.0.join("data"))
+            .env("SUNSET_CONFIG_DIR", self.0.join("config"))
+            // Nor anyone else's.
+            .env("PRISMLAUNCHER_DATA_DIR", self.0.join("prism"))
+            .output()
+            .unwrap()
+    }
+
+    /// stdout, if it succeeded.
+    fn ok(&self, args: &[&str]) -> String {
+        let output = self.run(args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {stderr}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// stderr, if it failed.
+    fn fails(&self, args: &[&str]) -> String {
+        let output = self.run(args);
+        assert!(!output.status.success(), "{args:?} succeeded");
+        String::from_utf8(output.stderr).unwrap()
+    }
+}
+
+impl Drop for Folders {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn new_instances_are_listed() {
+    let f = Folders::new();
+    assert!(f.ok(&["list"]).contains("There are no instances"));
+    assert!(f.ok(&["new", "My World", "--loader", "fabric"]).starts_with("Made my-world"));
+    f.ok(&["new", "My World", "--game", "26.1"]);
+    let list = f.ok(&["list"]);
+    let lines: Vec<_> = list.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).collect();
+    assert_eq!(lines.len(), 2, "{list}");
+    assert_eq!(lines[0][0], "my-world");
+    assert!(list.contains("not installed yet"));
+    let spec = fs::read_to_string(f.0.join("data/instances/my-world/instance.toml")).unwrap();
+    assert!(spec.contains("kind = \"fabric\""), "{spec}");
+}
+
+#[test]
+fn an_exact_version_and_snapshots_are_both_policies() {
+    let f = Folders::new();
+    let error = f.fails(&["new", "x", "--game", "26.1", "--snapshots"]);
+    assert!(error.contains("cannot be used with"), "{error}");
+}
+
+#[test]
+fn without_accounts_nobody_plays() {
+    let f = Folders::new();
+    assert!(f.ok(&["accounts"]).contains("There are no accounts"));
+    f.ok(&["new", "x"]);
+    let error = f.fails(&["launch", "x", "--update", "skip"]);
+    assert!(error.contains("there is no account to play with"), "{error}");
+    let error = f.fails(&["new", "y", "--account", "bob"]);
+    assert!(error.contains("there is no account bob"), "{error}");
+    let error = f.fails(&["accounts", "add"]);
+    assert!(error.contains("Prism Launcher"), "{error}");
+}
+
+#[test]
+fn unknown_instances_are_errors() {
+    let f = Folders::new();
+    assert!(f.fails(&["launch", "nope"]).contains("there is no instance nope"));
+    assert!(f.fails(&["add", "nope", "sodium"]).contains("there is no instance nope"));
+    assert!(f.fails(&["update", "nope"]).contains("nope"));
+    // Not an id at all.
+    assert!(f.fails(&["launch", "a/b"]).contains("invalid value"));
+}

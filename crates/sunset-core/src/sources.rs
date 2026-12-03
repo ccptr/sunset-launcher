@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use sunset_loader::{Fabric, FabricVersions, LoaderError, Profile};
-use sunset_modrinth::{Filter, Modrinth, RemoteFile};
+use sunset_modrinth::{Filter, Modrinth, Project, RemoteFile};
 use sunset_mojang::{Entry, JavaIndex, Manifest, Mojang};
 use sunset_net::{BatchError, Cancel, Client, Download, Error, Event, download_all};
 use sunset_types::{FileName, GameVersion, GameVersionId, Loader, ModKey, ModVersion, VersionId};
@@ -36,6 +36,9 @@ pub trait Sources: Send + Sync {
     /// A project's versions, for `loader` if given. `None` if there is no such
     /// project, or its platform isn't asked.
     fn versions(&self, key: &ModKey, loader: Option<Loader>) -> Result<Option<Vec<Remote>>, Error>;
+
+    /// A Modrinth project, by its id or slug. `None` if there is no such one.
+    fn project(&self, id_or_slug: &str) -> Result<Option<Project>, Error>;
 
     /// Those that still exist, of any project.
     fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error>;
@@ -122,6 +125,10 @@ impl Sources for Online {
         let ModKey::Modrinth(id) = key else { return Ok(None) };
         let found = self.modrinth.versions(id, &Filter { loader, games: Vec::new() })?;
         Ok(found.map(|list| list.into_iter().map(remote).collect()))
+    }
+
+    fn project(&self, id_or_slug: &str) -> Result<Option<Project>, Error> {
+        self.modrinth.project(id_or_slug)
     }
 
     fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error> {

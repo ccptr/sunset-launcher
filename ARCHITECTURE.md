@@ -46,7 +46,7 @@ a dependency that only some of the tree needs.
 | `sunset-instance` | `instance.toml` and `instance.lock`, worlds, backups, the downgrade guard, assembling `mods/` | types, store |
 | `sunset-launch` | The `Runtime` trait; the Java runtime: JRE install, classpath, arguments, spawning, logs | types, net, mojang, loader |
 | `sunset-core` | Ties it together: jobs, the update state machine, events | all of the above |
-| `sunset-cli` | `sunset` binary: commands over `sunset-core` | core |
+| `sunset-cli` | `sunset` binary: commands over `sunset-core` | core, and the crates whose types it shows |
 | `sunset-gui` | `sunset-gui` binary on `ossteam-ui` (v0.2) | core, `ossteam-ui` |
 
 `sunset-resolve` depends only on `sunset-types` on purpose: it sees the world
@@ -758,14 +758,17 @@ it starts until the game has ended:
 5. Cancelling the job while the game runs ends the game.
 
 `sunset-core` runs work as **jobs** on a small thread pool: checks, updates,
-installs, launches, imports. Each job sends `Event`s (progress, state changes,
-questions, finished) to whoever started it, through a callback the front end
-gives:
+installs, launches, imports, adding to `instance.toml`. Each job sends `Event`s
+(progress, state changes, questions, finished) to whoever started it, through a
+callback the front end gives:
 
 - `sunset-gui` forwards events into `ossteam_ui::Sender`, which wakes the UI
   loop.
-- `sunset-cli` prints them, and answers questions from the terminal (or from
-  flags like `--yes`).
+- `sunset-cli` prints steps and progress on stderr and the game's lines on
+  stdout. Flags answer questions first (`--skip-backup <world>`,
+  `--skip-backups`, `--even-without-backups`, `--update <when>`). What they
+  don't answer is asked in the terminal; with no terminal, it goes unanswered.
+  Backups are never skipped unless a flag says so.
 
 A question comes in an event, and the job waits for its answer, which any copy
 of the event can give. Once every copy is dropped unanswered, or the job is

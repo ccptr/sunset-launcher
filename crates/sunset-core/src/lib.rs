@@ -2,6 +2,7 @@
 //! Ties the launcher together: where its files are, its settings, and the jobs
 //! that do its work, which front ends start and follow through events.
 
+mod add;
 mod catalog;
 mod dirs;
 mod jobs;
@@ -16,6 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub use add::{AddError, Added, Content};
 pub use dirs::Dirs;
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
@@ -96,6 +98,22 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             update::update(&launcher, &claim, ctx)
+        })
+    }
+
+    /// Adds mods, resource packs and shader packs from Modrinth to an
+    /// instance's `instance.toml`, by their slugs, ids or pages. If one can't be
+    /// added, none are. The next update installs them.
+    pub fn add(
+        &self,
+        id: InstanceId,
+        wanted: Vec<String>,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Vec<Added>, AddError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            add::add(&launcher, &claim, &wanted, ctx)
         })
     }
 

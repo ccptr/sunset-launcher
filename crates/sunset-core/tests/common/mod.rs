@@ -16,7 +16,7 @@ use sha2::{Digest, Sha512};
 use sunset_core::*;
 use sunset_instance::{Instance, InstanceId};
 use sunset_loader::{FabricVersions, LoaderError, Profile};
-use sunset_modrinth::RemoteFile;
+use sunset_modrinth::{Kind, Project, RemoteFile};
 use sunset_mojang::{Entry, JavaIndex};
 use sunset_net::{BatchError, Cancel, Client, Config, Download, Error, Event as NetEvent};
 use sunset_types::*;
@@ -32,6 +32,8 @@ pub struct Platforms {
     pub files: HashMap<String, Vec<u8>>,
     /// What Mojang lists, for launching. It's kept, so it's there offline too.
     pub entries: Vec<Entry>,
+    /// What Modrinth says about projects.
+    pub projects: Vec<Project>,
     pub offline: bool,
     /// Asking about it fails.
     pub failing: Option<ModKey>,
@@ -114,6 +116,16 @@ impl Sources for Fake {
         Ok(now.versions.get(key).cloned())
     }
 
+    fn project(&self, id_or_slug: &str) -> Result<Option<Project>, Error> {
+        self.offline()?;
+        let now = self.now();
+        let found = now
+            .projects
+            .iter()
+            .find(|p| p.slug == id_or_slug || p.key == ModKey::Modrinth(id_or_slug.into()));
+        Ok(found.cloned())
+    }
+
     fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error> {
         self.offline()?;
         let now = self.now();
@@ -188,6 +200,17 @@ impl Platforms {
         let file = RemoteFile { url: url.clone(), name: file_name, size, hash };
         self.versions.entry(key(name)).or_default().push(Remote { key: key(name), version, file });
         self.files.insert(url, bytes);
+    }
+
+    /// A project Modrinth knows by `slug`, whose id is `slug` in capitals.
+    pub fn project(&mut self, slug: &str, kind: Kind) {
+        self.projects.push(Project {
+            key: key(&slug.to_uppercase()),
+            slug: slug.into(),
+            title: format!("The {slug}"),
+            description: String::new(),
+            kind,
+        });
     }
 
     pub fn url(&self, version: &str) -> String {
