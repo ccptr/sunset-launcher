@@ -176,6 +176,7 @@ Unmanaged files there are left alone.
 ```toml
 format = 1
 name = "Vanilla+"
+# account = "069a79f444e94726a5befca90e38aaf5"  # who plays; absent = the default account
 
 [game]
 runtime = "java"                 # later: a Rust rewrite's id (see Rust rewrites)
@@ -242,6 +243,7 @@ data-version = 4671              # the world version this game writes (example v
 # held = true                    # set by a rollback, cleared by `sunset resume`
 
 [loader]
+kind = "fabric"
 version = "0.18.1"
 
 [pack]
@@ -511,7 +513,10 @@ One instance's update, run by `sunset-core` on a worker thread:
 - **Committing** is the only step that changes the instance (see
   [Committing](#committing)).
 
-When a launch-time check finds a change, the `at-launch` setting decides:
+A launch checks for updates first, unless the user says to skip it, and a
+check that fails (offline, say) doesn't stop it: the game starts as the instance
+is. An instance that has never been installed is installed first, without
+asking. When a launch-time check finds a change, the `at-launch` setting decides:
 `before` applies it and then launches; `after` launches now, downloads while
 the game runs, and backs up and commits once it exits; `ask` (the default)
 prompts. Flags override it, and without a terminal `ask` means `before`. Nothing
@@ -736,6 +741,21 @@ The **Java runtime** (`sunset-launch`):
    may keep its outputs open. Leaving the launcher doesn't end the game.
 
 ## Jobs and events
+
+A launch in `sunset-core` is one job, which keeps the instance from the moment
+it starts until the game has ended:
+
+1. Sign in: the instance's `account`, or else the default one. An expired Prism
+   sign-in is waited for (see Prism Launcher accounts); Mojang unreachable means
+   offline play. This comes first, before a long update.
+2. Update, as `at-launch` says (see The update state machine).
+3. Assemble `mods/` and the other folders, then prepare and start the game as
+   the lock says, not the spec: the loader's kind is in the lock for that.
+   What Mojang and Fabric say about the version comes from `meta/` when they
+   can't be reached (see Network).
+4. Each launch's log is `logs/<UTC time>.log`. Lines also go to the front end as
+   events, and so does the game's ending, before an update made after it.
+5. Cancelling the job while the game runs ends the game.
 
 `sunset-core` runs work as **jobs** on a small thread pool: checks, updates,
 installs, launches, imports. Each job sends `Event`s (progress, state changes,

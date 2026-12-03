@@ -123,7 +123,7 @@ pub(crate) fn attempt<'a>(
         }),
         held: false,
     });
-    new.loader = loader.map(|(_, l)| LockedLoader { version: l.version.clone() });
+    new.loader = loader.map(|(kind, l)| LockedLoader { kind, version: l.version.clone() });
 
     // The pack, whole.
     let mut carried: Vec<LockedMod> = Vec::new();

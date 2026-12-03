@@ -78,6 +78,35 @@ pub(crate) fn update(
     claim: &Claim,
     ctx: &JobCtx,
 ) -> Result<Updated, UpdateError> {
+    match plan(launcher, claim, ctx)? {
+        Planned::Done(updated) => Ok(updated),
+        Planned::Pending(pending) => {
+            pending.download(launcher, ctx)?;
+            pending.finish(launcher, claim, ctx)
+        }
+    }
+}
+
+/// How far an update gets without changing the instance.
+pub(crate) enum Planned {
+    Done(Updated),
+    Pending(Pending),
+}
+
+/// A change that has been worked out, but not made.
+pub(crate) struct Pending {
+    imported: Import,
+    recovered: Vec<Kept>,
+    known: Known,
+    pub change: Box<Change>,
+}
+
+/// Takes in the user's jars, and works out what changes.
+pub(crate) fn plan(
+    launcher: &Launcher,
+    claim: &Claim,
+    ctx: &JobCtx,
+) -> Result<Planned, UpdateError> {
     let store = launcher.store();
     let recovered = claim.recovered().to_vec();
     ctx.send(EventKind::Step(Step::Importing));
@@ -94,14 +123,12 @@ pub(crate) fn update(
         let files = match resolve(&spec, lock.as_ref(), &known) {
             Plan::NeedsFiles(files) => files,
             Plan::UpToDate { passed_over } => {
-                return Ok(Updated {
-                    imported,
-                    recovered,
-                    outcome: Outcome::UpToDate { passed_over },
-                });
+                let outcome = Outcome::UpToDate { passed_over };
+                return Ok(Planned::Done(Updated { imported, recovered, outcome }));
             }
             Plan::Blocked(why) => {
-                return Ok(Updated { imported, recovered, outcome: Outcome::Blocked(why) });
+                let outcome = Outcome::Blocked(why);
+                return Ok(Planned::Done(Updated { imported, recovered, outcome }));
             }
             Plan::Change(change) => break change,
         };
@@ -119,31 +146,49 @@ pub(crate) fn update(
             known.read(store, hash)?;
         }
     };
+    Ok(Planned::Pending(Pending { imported, recovered, known, change }))
+}
 
-    download(launcher, &known, &files(&change.lock), ctx)?;
-
-    let mut backups = Vec::new();
-    if change.game.is_some() {
-        match back_up(claim, ctx)? {
-            Ok(made) => backups = made,
-            Err(outcome) => return Ok(Updated { imported, recovered, outcome }),
-        }
+impl Pending {
+    /// Gets the new files into the store. The instance doesn't change, so a game
+    /// may be running.
+    pub fn download(&self, launcher: &Launcher, ctx: &JobCtx) -> Result<(), UpdateError> {
+        download(launcher, &self.known, &files(&self.change.lock), ctx)
     }
 
-    if ctx.cancel().is_cancelled() {
-        return Err(UpdateError::Cancelled);
-    }
-    ctx.send(EventKind::Step(Step::Committing));
-    let kept = claim.commit(store, change.lock.clone())?;
-    let pruned = match backups.is_empty() {
-        true => Vec::new(),
-        false => {
-            let settings = launcher.settings().backups(&spec);
-            claim.prune(settings.keep, settings.size_budget.map(|size| size.0))?
+    /// Backs up worlds if the game version changes, and makes the change. Not
+    /// while the game is running.
+    pub fn finish(
+        self,
+        launcher: &Launcher,
+        claim: &Claim,
+        ctx: &JobCtx,
+    ) -> Result<Updated, UpdateError> {
+        let Self { imported, recovered, change, .. } = self;
+        let mut backups = Vec::new();
+        if change.game.is_some() {
+            match back_up(claim, ctx)? {
+                Ok(made) => backups = made,
+                Err(outcome) => return Ok(Updated { imported, recovered, outcome }),
+            }
         }
-    };
-    let changed = Changed { change: *change, backups, kept, pruned };
-    Ok(Updated { imported, recovered, outcome: Outcome::Changed(Box::new(changed)) })
+
+        if ctx.cancel().is_cancelled() {
+            return Err(UpdateError::Cancelled);
+        }
+        ctx.send(EventKind::Step(Step::Committing));
+        let store = launcher.store();
+        let kept = claim.commit(store, change.lock.clone())?;
+        let pruned = match backups.is_empty() {
+            true => Vec::new(),
+            false => {
+                let settings = launcher.settings().backups(&claim.spec()?);
+                claim.prune(settings.keep, settings.size_budget.map(|size| size.0))?
+            }
+        };
+        let changed = Changed { change: *change, backups, kept, pruned };
+        Ok(Updated { imported, recovered, outcome: Outcome::Changed(Box::new(changed)) })
+    }
 }
 
 /// The files of what is active. The pack's files would come here too.

@@ -177,6 +177,7 @@ mod tests {
         let policy = GamePolicy::LatestRelease;
         let spec = Spec {
             name: "Test".into(),
+            account: None,
             game: GameSpec { runtime: "java".into(), policy, version: None, april_fools: false },
             loader: None,
             pack: None,

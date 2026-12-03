@@ -144,6 +144,7 @@ version = "26.1.2"
 data-version = 4671
 
 [loader]
+kind = "fabric"
 version = "0.18.1"
 
 [pack]

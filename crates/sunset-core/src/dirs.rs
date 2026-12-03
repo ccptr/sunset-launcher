@@ -24,6 +24,11 @@ impl Dirs {
     pub fn settings(&self) -> PathBuf {
         self.config.join("settings.toml")
     }
+
+    /// The accounts added, and which is the default.
+    pub fn accounts(&self) -> PathBuf {
+        self.data.join("accounts.toml")
+    }
 }
 
 fn find(var: impl Fn(&str) -> Option<OsString>, home: Option<PathBuf>) -> Option<Dirs> {

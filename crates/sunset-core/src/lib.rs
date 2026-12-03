@@ -5,6 +5,7 @@
 mod catalog;
 mod dirs;
 mod jobs;
+mod launch;
 mod meta;
 mod question;
 mod settings;
@@ -17,6 +18,7 @@ use std::sync::Arc;
 
 pub use dirs::Dirs;
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
+pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use question::{Ask, Question};
 pub use settings::{Backups, Settings};
 pub use sources::{Online, Remote, Sources};
@@ -94,6 +96,23 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             update::update(&launcher, &claim, ctx)
+        })
+    }
+
+    /// Plays an instance, as ARCHITECTURE.md (Launching) says: signs in, updates
+    /// as `at-launch` or `options` say, and starts the game. The job runs until
+    /// the game has ended, keeping the instance for itself; cancelling it ends
+    /// the game. A launch-time update that fails doesn't stop the launch.
+    pub fn launch(
+        &self,
+        id: InstanceId,
+        options: LaunchOptions,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Played, LaunchError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            launch::launch(&launcher, &claim, &options, ctx)
         })
     }
 

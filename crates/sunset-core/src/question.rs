@@ -7,6 +7,9 @@ use std::time::Duration;
 
 use sunset_instance::{NotBackedUp, World};
 use sunset_net::Cancel;
+use sunset_resolve::Change;
+
+use crate::WhenToUpdate;
 
 /// Something only the user can decide. The job waits for an answer, which any
 /// copy of the question can give. Once every copy is dropped unanswered, or the
@@ -19,6 +22,8 @@ pub enum Question {
     /// These worlds can't be backed up. Answer `true` to change the game version
     /// without backing them up.
     NotBackedUp(Ask<Vec<NotBackedUp>, bool>),
+    /// A launch found this update. Answer with when to make it.
+    Update(Ask<Change, WhenToUpdate>),
 }
 
 /// A question about `T`, answered with an `A`.

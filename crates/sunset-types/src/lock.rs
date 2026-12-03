@@ -4,7 +4,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::{FORMAT, FileHash, FileName, GameVersionId, ModKey, PackFile, VersionId};
+use crate::{FORMAT, FileHash, FileName, GameVersionId, Loader, ModKey, PackFile, VersionId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -60,6 +60,8 @@ pub struct LockedGame {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockedLoader {
+    /// What launching runs, which the spec may no longer say.
+    pub kind: Loader,
     pub version: String,
 }
 

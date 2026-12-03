@@ -3,11 +3,14 @@ use std::any::Any;
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 
 use sunset_instance::InstanceId;
+use sunset_launch::Line;
 use sunset_net::Cancel;
 
 use crate::question::{self, Ask, Question};
@@ -47,13 +50,30 @@ pub enum EventKind {
     /// It waits for an answer. A copy that is kept, in a log of events say,
     /// keeps it waiting until it is answered or the job is cancelled.
     Question(Question),
+    /// The account's sign-in has expired, and the job waits until Prism
+    /// Launcher has renewed it. Opening Prism does that.
+    Expired {
+        name: String,
+    },
+    /// The game has started. Cancelling the job now ends it.
+    Running {
+        pid: u32,
+        /// What it prints is written there.
+        log: PathBuf,
+    },
+    /// What the game printed, without the access token.
+    Line(Line),
+    /// The game has ended. An update may still be made after it.
+    Exited(ExitStatus),
     /// Its result can be taken from its [`JobHandle`].
     Finished,
 }
 
-/// A step of an update.
+/// A step of an update or a launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    /// Getting a session for the account.
+    SigningIn,
     /// Taking in the jars the user put in `mods/`.
     Importing,
     /// Finding out which versions there are.
@@ -63,6 +83,11 @@ pub enum Step {
     Downloading,
     BackingUp,
     Committing,
+    /// Making `mods/` and the other folders what the lock says.
+    Assembling,
+    /// Checking that the game's files and Java are there. Those that aren't
+    /// are downloaded, with `Downloading` and `Progress`.
+    Preparing,
 }
 
 /// Given to a job while it runs.
@@ -214,6 +239,12 @@ impl JobCtx {
 
     pub fn send(&self, kind: EventKind) {
         (self.on_event)(Event { job: self.id, kind });
+    }
+
+    /// Sends as [`send`](Self::send) does, from anywhere.
+    pub(crate) fn sender(&self) -> impl Fn(EventKind) + Send + Sync + 'static {
+        let (job, on_event) = (self.id, self.on_event.clone());
+        move |kind| on_event(Event { job, kind })
     }
 
     /// Asks whoever started the job, and waits. `None` if they didn't answer, or

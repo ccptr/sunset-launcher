@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Platforms that are made up, and a launcher of its own that uses them.
+#![allow(dead_code, reason = "each test uses some of it")]
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::io::{BufRead, BufReader, Cursor, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
+
+use jiff::Timestamp;
+use sha2::{Digest, Sha512};
+use sunset_core::*;
+use sunset_instance::{Instance, InstanceId};
+use sunset_loader::{FabricVersions, LoaderError, Profile};
+use sunset_modrinth::RemoteFile;
+use sunset_mojang::{Entry, JavaIndex};
+use sunset_net::{BatchError, Cancel, Client, Config, Download, Error, Event as NetEvent};
+use sunset_types::*;
+use zip::write::{SimpleFileOptions, ZipWriter};
+
+/// What the platforms have, which tests change between updates.
+#[derive(Default)]
+pub struct Platforms {
+    pub games: Vec<&'static str>,
+    pub versions: BTreeMap<ModKey, Vec<Remote>>,
+    /// Versions only found by their id.
+    pub unlisted: Vec<Remote>,
+    pub files: HashMap<String, Vec<u8>>,
+    /// What Mojang lists, for launching. It's kept, so it's there offline too.
+    pub entries: Vec<Entry>,
+    pub offline: bool,
+    /// Asking about it fails.
+    pub failing: Option<ModKey>,
+}
+
+#[derive(Default)]
+pub struct Fake {
+    pub now: Mutex<Platforms>,
+    pub downloads: AtomicUsize,
+    /// Projects being asked about now, and the most at once.
+    pub asking: AtomicUsize,
+    pub most: AtomicUsize,
+}
+
+impl Fake {
+    pub fn now(&self) -> std::sync::MutexGuard<'_, Platforms> {
+        self.now.lock().unwrap()
+    }
+
+    pub fn offline(&self) -> Result<(), Error> {
+        match self.now().offline {
+            true => Err(Error::Status { url: "made up".into(), code: 503, message: String::new() }),
+            false => Ok(()),
+        }
+    }
+}
+
+impl Sources for Fake {
+    fn game_versions(&self) -> Result<Vec<GameVersion>, Error> {
+        self.offline()?;
+        let games = self.now().games.clone();
+        Ok(games
+            .into_iter()
+            .map(|id| GameVersion {
+                id: id.into(),
+                kind: VersionKind::Release,
+                april_fools: false,
+                data_version: None,
+                fabric_id: None,
+            })
+            .collect())
+    }
+
+    fn fabric(&self) -> Result<FabricVersions, Error> {
+        self.offline()?;
+        let loader = LoaderVersion { version: "0.19.0".into(), stable: true };
+        let games = self.now().games.iter().map(|&g| g.into()).collect::<BTreeSet<_>>();
+        Ok(FabricVersions::new(vec![loader], games))
+    }
+
+    fn game(&self, id: &GameVersionId) -> Result<Option<Entry>, Error> {
+        Ok(self.now().entries.iter().find(|e| e.game_id() == *id).cloned())
+    }
+
+    /// Tests use a Java of their own.
+    fn java(&self) -> Result<JavaIndex, Error> {
+        Ok(serde_json::from_str("{}").unwrap())
+    }
+
+    fn fabric_profile(&self, _: &GameVersionId, _: &str) -> Result<Option<Profile>, LoaderError> {
+        Ok(Some(Profile {
+            main_class: "fabric.Main".into(),
+            game_arguments: Vec::new(),
+            jvm_arguments: Vec::new(),
+            libraries: Vec::new(),
+        }))
+    }
+
+    fn versions(&self, key: &ModKey, _: Option<Loader>) -> Result<Option<Vec<Remote>>, Error> {
+        self.offline()?;
+        let asking = self.asking.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(asking, Ordering::SeqCst);
+        // Long enough for the others to start.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        self.asking.fetch_sub(1, Ordering::SeqCst);
+        let now = self.now();
+        if now.failing.as_ref() == Some(key) {
+            return Err(Error::Status { url: key.to_string(), code: 500, message: String::new() });
+        }
+        Ok(now.versions.get(key).cloned())
+    }
+
+    fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error> {
+        self.offline()?;
+        let now = self.now();
+        let all = now.versions.values().flatten().chain(&now.unlisted);
+        Ok(all.filter(|r| ids.contains(&r.version.id)).cloned().collect())
+    }
+
+    fn download(
+        &self,
+        downloads: &[Download],
+        cancel: &Cancel,
+        on_event: &mut dyn FnMut(NetEvent),
+    ) -> Result<(), BatchError> {
+        for (index, download) in downloads.iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err(BatchError { index: None, error: Error::Cancelled });
+            }
+            let url = &download.urls[0];
+            let Some(bytes) = self.now().files.get(url).cloned() else {
+                let error = Error::Status { url: url.clone(), code: 404, message: String::new() };
+                return Err(BatchError { index: Some(index), error });
+            };
+            fs::create_dir_all(download.to.parent().unwrap()).unwrap();
+            fs::write(&download.to, bytes).unwrap();
+            self.downloads.fetch_add(1, Ordering::Relaxed);
+            on_event(NetEvent::Finished { index });
+        }
+        Ok(())
+    }
+}
+
+/// A Fabric mod's jar, which depends on `depends`.
+pub fn jar(id: &str, version: &str, depends: &[&str]) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("fabric.mod.json", SimpleFileOptions::default()).unwrap();
+    let depends: Vec<String> = depends.iter().map(|d| format!(r#""{d}":"*""#)).collect();
+    let json = format!(
+        r#"{{"schemaVersion":1,"id":"{id}","version":"{version}","depends":{{{}}}}}"#,
+        depends.join(",")
+    );
+    zip.write_all(json.as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+pub fn key(name: &str) -> ModKey {
+    ModKey::Modrinth(name.into())
+}
+
+impl Platforms {
+    /// Version `n` of a mod, for `game`. It requires `requires`, on its platform
+    /// and in its jar.
+    pub fn add(&mut self, name: &str, n: u32, game: &str, requires: &[&str]) {
+        let bytes = jar(name, &format!("{n}.0"), requires);
+        let hash = FileHash::from_bytes(Sha512::digest(&bytes).into());
+        let file_name: FileName = format!("{name}-{n}.jar").parse().unwrap();
+        let url = format!("https://example.com/{file_name}");
+        let version = ModVersion {
+            id: format!("{name}-{n}").into(),
+            number: format!("{n}.0"),
+            channel: Channel::Release,
+            published: Timestamp::from_second(i64::from(n)).unwrap(),
+            game_versions: vec![game.into()],
+            loaders: vec![Loader::Fabric],
+            requires: requires.iter().map(|r| key(r)).collect(),
+            sides: Sides::default(),
+            file: Some(hash),
+            file_name: Some(file_name.clone()),
+            manual_download: false,
+            jar: Jar::Unread,
+        };
+        let size = bytes.len() as u64;
+        let file = RemoteFile { url: url.clone(), name: file_name, size, hash };
+        self.versions.entry(key(name)).or_default().push(Remote { key: key(name), version, file });
+        self.files.insert(url, bytes);
+    }
+
+    pub fn url(&self, version: &str) -> String {
+        let mut all = self.versions.values().flatten();
+        all.find(|r| r.version.id.as_str() == version).unwrap().file.url.clone()
+    }
+}
+
+/// A launcher of its own, removed afterwards.
+pub struct Test {
+    pub folder: PathBuf,
+    pub fake: Arc<Fake>,
+    pub launcher: Launcher,
+    pub instance: Instance,
+}
+
+impl Drop for Test {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl Test {
+    pub fn new(mods: &[&str]) -> Self {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("sunset-core-{}-{count}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        let dirs = Dirs { data: folder.join("data"), config: folder.join("config") };
+        let fake = Arc::new(Fake::default());
+        // The game's files come from a local server.
+        let config = Config { https_only: false, retry_delay: Duration::ZERO, ..Config::default() };
+        let launcher = Launcher::open_with(dirs, Client::new(config), fake.clone()).unwrap();
+        let spec = Spec {
+            name: "Test".into(),
+            account: None,
+            game: GameSpec {
+                runtime: "java".into(),
+                policy: GamePolicy::LatestRelease,
+                version: None,
+                april_fools: false,
+            },
+            loader: Some(LoaderSpec {
+                kind: Loader::Fabric,
+                policy: LoaderPolicy::Latest,
+                version: None,
+            }),
+            pack: None,
+            mods: mods.iter().map(|m| ModSpec::new(key(m))).collect(),
+            resource_packs: Vec::new(),
+            shader_packs: Vec::new(),
+            java: JavaSpec::default(),
+            updates: UpdateSpec::default(),
+            backups: BackupSpec::default(),
+        };
+        let instance = launcher.instances().create(&spec).unwrap();
+        Self { folder, fake, launcher, instance }
+    }
+
+    pub fn id(&self) -> InstanceId {
+        self.instance.id().clone()
+    }
+
+    /// Updates, answering each question with `answer`. Questions aren't among
+    /// the events, which would keep them from being dropped unanswered.
+    pub fn update_answering(
+        &self,
+        answer: impl Fn(&Question) + Send + Sync + 'static,
+    ) -> (Result<Updated, UpdateError>, Vec<EventKind>) {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let job = self.launcher.update(self.id(), move |event| {
+            if let EventKind::Question(question) = event.kind {
+                return answer(&question);
+            }
+            // `Finished` comes after the result, when nobody may be listening.
+            let _ = tx.lock().unwrap().send(event.kind);
+        });
+        let result = job.wait().unwrap();
+        (result, rx.try_iter().collect())
+    }
+
+    pub fn update(&self) -> Result<Updated, UpdateError> {
+        self.update_answering(|_| {}).0
+    }
+
+    pub fn changed(&self) -> Changed {
+        match self.update().unwrap().outcome {
+            Outcome::Changed(changed) => *changed,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn lock(&self) -> Lock {
+        self.instance.lock().unwrap().unwrap()
+    }
+
+    pub fn world(&self, name: &str) -> PathBuf {
+        let world = self.instance.game().join("saves").join(name);
+        fs::create_dir_all(&world).unwrap();
+        fs::write(world.join("level.dat"), b"made up").unwrap();
+        world
+    }
+}
+
+/// Each mod's version, if it's active.
+pub fn active(lock: &Lock) -> Vec<(String, String)> {
+    let active = lock.mods.iter().filter(|m| m.status == Status::Active);
+    let mut found: Vec<_> =
+        active.map(|m| (m.key.to_string(), m.version_id.as_ref().unwrap().to_string())).collect();
+    found.sort();
+    found
+}
+
+pub fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter().map(|(k, v)| (format!("modrinth:{k}"), (*v).to_owned())).collect()
+}
+
+/// `zoom` needs `lib`, and both have a version for 26.1.
+pub fn on_26_1() -> Test {
+    let t = Test::new(&["zoom"]);
+    let mut now = t.fake.now();
+    now.games = vec!["26.1"];
+    now.add("lib", 1, "26.1", &[]);
+    now.add("zoom", 1, "26.1", &["lib"]);
+    drop(now);
+    t
+}
+
+/// Then 26.2 comes out, with versions of both.
+pub fn bump(t: &Test) {
+    let mut now = t.fake.now();
+    now.games = vec!["26.2", "26.1"];
+    now.add("lib", 2, "26.2", &[]);
+    now.add("zoom", 2, "26.2", &["lib"]);
+}
+
+/// Answers by path, and with 404 to everything else.
+pub struct Server {
+    pub base: String,
+    answers: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+}
+
+impl Server {
+    pub fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let answers: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+        let shared = answers.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut head = String::new();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                while reader.read_line(&mut head).unwrap_or(0) > 2 {}
+                let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+                let (code, body) = match shared.lock().unwrap().get(&path) {
+                    Some(body) => (200, body.clone()),
+                    None => (404, Vec::new()),
+                };
+                let length = body.len();
+                let head =
+                    format!("HTTP/1.1 {code} X\r\nconnection: close\r\ncontent-length: {length}");
+                let _ = write!(stream, "{head}\r\n\r\n").and_then(|()| stream.write_all(&body));
+            }
+        });
+        Self { base, answers }
+    }
+
+    /// What version JSONs say about a file.
+    pub fn file(&self, path: &str, contents: &[u8]) -> serde_json::Value {
+        self.answers.lock().unwrap().insert(path.to_owned(), contents.to_vec());
+        let url = format!("{}{path}", self.base);
+        serde_json::json!({ "url": url, "sha1": sha1(contents), "size": contents.len() })
+    }
+}
+
+pub fn sha1(bytes: &[u8]) -> Sha1Hash {
+    use sha1::Sha1;
+    Sha1Hash::from_bytes(Sha1::digest(bytes).into())
+}

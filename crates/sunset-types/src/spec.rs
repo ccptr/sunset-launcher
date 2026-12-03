@@ -15,6 +15,8 @@ pub const FORMAT: u32 = 1;
 #[serde(try_from = "RawSpec", into = "RawSpec")]
 pub struct Spec {
     pub name: String,
+    /// Who plays: an account's id. Absent, the default account.
+    pub account: Option<String>,
     pub game: GameSpec,
     pub loader: Option<LoaderSpec>,
     pub pack: Option<PackSpec>,
@@ -172,6 +174,8 @@ pub enum SpecError {
 struct RawSpec {
     format: u32,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account: Option<String>,
     game: GameSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loader: Option<LoaderSpec>,
@@ -220,6 +224,7 @@ impl TryFrom<RawSpec> for Spec {
         }
         Ok(Self {
             name: raw.name,
+            account: raw.account,
             game: raw.game,
             loader: raw.loader,
             pack: raw.pack,
@@ -238,6 +243,7 @@ impl From<Spec> for RawSpec {
         Self {
             format: FORMAT,
             name: spec.name,
+            account: spec.account,
             game: spec.game,
             loader: spec.loader,
             pack: spec.pack,
