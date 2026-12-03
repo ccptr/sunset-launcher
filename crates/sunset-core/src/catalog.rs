@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::panic;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 
 use jiff::Timestamp;
 use sunset_loader::FabricVersions;
@@ -69,7 +72,7 @@ impl Known {
         let relevant = relevant(spec, lock, &known.games);
 
         // A mod's versions are for the loader, resource and shader packs' for any.
-        let mut queue = VecDeque::new();
+        let mut queue = Vec::new();
         let content = spec.resource_packs.iter().chain(&spec.shader_packs).map(|m| &m.key);
         queue.extend(spec.mods.iter().map(|m| (m.key.clone(), loader)));
         queue.extend(content.map(|key| (key.clone(), None)));
@@ -85,39 +88,47 @@ impl Known {
                 .chain(&spec.shader_packs)
                 .find(|m| m.key == *key)
         };
-        while let Some((key, filter)) = queue.pop_front() {
-            if known.mods.contains_key(&key) {
-                continue;
-            }
+        // In rounds: what is named, then what that requires, and so on.
+        while !queue.is_empty() {
             if cancel.is_cancelled() {
                 return Err(UpdateError::Cancelled);
             }
-            let versions = match &key {
-                ModKey::Local(hash) => match in_spec(&key) {
-                    Some(m) => vec![local(store, hash, m.file_name.clone())?],
-                    // It's gone, and nothing can depend on it.
-                    None => Vec::new(),
-                },
-                ModKey::CurseForge(_) if in_spec(&key).is_some() => {
-                    return Err(UpdateError::NotYet("CurseForge"));
+            let mut asks: Vec<(ModKey, Option<Loader>)> = Vec::new();
+            for (key, filter) in queue.drain(..) {
+                if known.mods.contains_key(&key) || asks.iter().any(|(k, _)| *k == key) {
+                    continue;
                 }
-                ModKey::CurseForge(_) => Vec::new(),
-                ModKey::Modrinth(_) => {
-                    let found = sources.versions(&key, filter)?.unwrap_or_default();
-                    let mut versions = Vec::new();
-                    for remote in found.into_iter().filter(|r| r.key == key) {
-                        versions.push(known.add(store, remote, filter.is_some()));
+                match &key {
+                    ModKey::Modrinth(_) => asks.push((key, filter)),
+                    ModKey::Local(hash) => {
+                        let versions = match in_spec(&key) {
+                            Some(m) => vec![local(store, hash, m.file_name.clone())?],
+                            // It's gone, and nothing can depend on it.
+                            None => Vec::new(),
+                        };
+                        known.mods.insert(key, versions);
                     }
-                    // A dependency of one that may be chosen.
-                    let wanted = versions.iter().filter(|v| {
-                        filter.is_some() && v.game_versions.iter().any(|g| relevant.contains(g))
-                    });
-                    let requires = wanted.flat_map(|v| &v.requires);
-                    queue.extend(requires.map(|r| (r.clone(), filter)));
-                    versions
+                    ModKey::CurseForge(_) if in_spec(&key).is_some() => {
+                        return Err(UpdateError::NotYet("CurseForge"));
+                    }
+                    ModKey::CurseForge(_) => {
+                        known.mods.insert(key, Vec::new());
+                    }
                 }
-            };
-            known.mods.insert(key, versions);
+            }
+            let found = versions_of(sources, &asks, cancel)?;
+            for ((key, filter), found) in asks.into_iter().zip(found) {
+                let mut versions = Vec::new();
+                for remote in found.into_iter().filter(|r| r.key == key) {
+                    versions.push(known.add(store, remote, filter.is_some()));
+                }
+                // A dependency of one that may be chosen.
+                let wanted = versions.iter().filter(|v| {
+                    filter.is_some() && v.game_versions.iter().any(|g| relevant.contains(g))
+                });
+                queue.extend(wanted.flat_map(|v| &v.requires).map(|r| (r.clone(), filter)));
+                known.mods.insert(key, versions);
+            }
         }
 
         // Those the lock names that their platform no longer lists.
@@ -185,6 +196,59 @@ impl Known {
             self.files.insert(hash, remote.file);
         }
         version
+    }
+}
+
+/// How many projects are asked about at once. Modrinth allows 300 requests a
+/// minute from each address.
+const AT_ONCE: usize = 8;
+
+/// Each project's versions, asking about several at once. The first failure
+/// stops the rest.
+fn versions_of(
+    sources: &dyn Sources,
+    asks: &[(ModKey, Option<Loader>)],
+    cancel: &Cancel,
+) -> Result<Vec<Vec<Remote>>, UpdateError> {
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let mut results: Vec<Option<Result<Option<Vec<Remote>>, sunset_net::Error>>> =
+        (0..asks.len()).map(|_| None).collect();
+    thread::scope(|scope| {
+        let work = || {
+            let mut done = Vec::new();
+            while !failed.load(Ordering::Relaxed) && !cancel.is_cancelled() {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some((key, filter)) = asks.get(i) else { break };
+                let result = sources.versions(key, *filter);
+                failed.fetch_or(result.is_err(), Ordering::Relaxed);
+                done.push((i, result));
+            }
+            done
+        };
+        let workers: Vec<_> = (0..AT_ONCE.min(asks.len())).map(|_| scope.spawn(work)).collect();
+        for worker in workers {
+            let done = worker.join().unwrap_or_else(|panic| panic::resume_unwind(panic));
+            for (i, result) in done {
+                results[i] = Some(result);
+            }
+        }
+    });
+    if cancel.is_cancelled() {
+        return Err(UpdateError::Cancelled);
+    }
+    let mut found = Vec::new();
+    for result in results {
+        // Absent only after a failure, which comes first or later.
+        match result {
+            Some(Ok(versions)) => found.push(versions.unwrap_or_default()),
+            Some(Err(e)) => return Err(e.into()),
+            None => {}
+        }
+    }
+    match found.len() == asks.len() {
+        true => Ok(found),
+        false => Err(UpdateError::Cancelled),
     }
 }
 

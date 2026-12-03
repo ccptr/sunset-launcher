@@ -27,12 +27,17 @@ struct Platforms {
     unlisted: Vec<Remote>,
     files: HashMap<String, Vec<u8>>,
     offline: bool,
+    /// Asking about it fails.
+    failing: Option<ModKey>,
 }
 
 #[derive(Default)]
 struct Fake {
     now: Mutex<Platforms>,
     downloads: AtomicUsize,
+    /// Projects being asked about now, and the most at once.
+    asking: AtomicUsize,
+    most: AtomicUsize,
 }
 
 impl Fake {
@@ -73,7 +78,16 @@ impl Sources for Fake {
 
     fn versions(&self, key: &ModKey, _: Option<Loader>) -> Result<Option<Vec<Remote>>, Error> {
         self.offline()?;
-        Ok(self.now().versions.get(key).cloned())
+        let asking = self.asking.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(asking, Ordering::SeqCst);
+        // Long enough for the others to start.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        self.asking.fetch_sub(1, Ordering::SeqCst);
+        let now = self.now();
+        if now.failing.as_ref() == Some(key) {
+            return Err(Error::Status { url: key.to_string(), code: 500, message: String::new() });
+        }
+        Ok(now.versions.get(key).cloned())
     }
 
     fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error> {
@@ -334,11 +348,17 @@ fn a_game_bump_backs_up_worlds_first() {
     t.changed();
     t.world("World");
     bump(&t);
+    // Unanswered, nothing changes.
+    assert!(matches!(t.update().unwrap().outcome, Outcome::Unanswered));
+    assert_eq!(t.lock().game.version, "26.1".into());
+    assert!(t.instance.all_backups().unwrap().is_empty());
+
     let asked = Arc::new(Mutex::new(Vec::new()));
     let seen = asked.clone();
     let (result, _) = t.update_answering(move |q| {
         if let Question::BackUp(ask) = q {
             seen.lock().unwrap().extend(ask.about().iter().map(|w| w.name.clone()));
+            ask.answer(Vec::new());
         }
     });
     let Outcome::Changed(changed) = result.unwrap().outcome else { panic!() };
@@ -376,17 +396,31 @@ fn a_world_that_cant_be_backed_up_stops_the_bump_unless_skipped() {
     std::os::unix::fs::symlink(t.folder.join("nowhere"), world.join("region")).unwrap();
     t.world("Fine");
     bump(&t);
-    // Unanswered, nothing changes.
-    let Outcome::NotBackedUp(not) = t.update().unwrap().outcome else { panic!() };
-    assert_eq!(not.iter().map(|n| n.world.clone()).collect::<Vec<_>>(), ["Broken"]);
-    assert_eq!(t.lock().game.version, "26.1".into());
-    assert!(t.instance.all_backups().unwrap().is_empty());
-
-    let (result, _) = t.update_answering(|q| {
-        if let Question::NotBackedUp(ask) = q {
-            ask.answer(true);
+    let answering = |go_on: Option<bool>| {
+        move |q: &Question| match q {
+            Question::BackUp(ask) => ask.answer(Vec::new()),
+            Question::NotBackedUp(ask) => {
+                if let Some(go_on) = go_on {
+                    ask.answer(go_on);
+                }
+            }
         }
-    });
+    };
+    for go_on in [None, Some(false)] {
+        let outcome = t.update_answering(answering(go_on)).0.unwrap().outcome;
+        match (go_on, outcome) {
+            (None, Outcome::Unanswered) => {}
+            (Some(false), Outcome::NotBackedUp(not)) => {
+                let names: Vec<_> = not.iter().map(|n| n.world.clone()).collect();
+                assert_eq!(names, ["Broken"]);
+            }
+            (_, outcome) => panic!("{outcome:?}"),
+        }
+        assert_eq!(t.lock().game.version, "26.1".into());
+        assert!(t.instance.all_backups().unwrap().is_empty());
+    }
+
+    let (result, _) = t.update_answering(answering(Some(true)));
     let Outcome::Changed(changed) = result.unwrap().outcome else { panic!() };
     let backed_up: Vec<_> = changed.backups.iter().map(|b| b.world.clone()).collect();
     assert_eq!(backed_up, ["Fine"]);
@@ -451,5 +485,31 @@ fn a_mod_with_nothing_for_the_new_version_holds_it_back() {
     let Outcome::UpToDate { passed_over } = t.update().unwrap().outcome else { panic!() };
     assert_eq!(passed_over.len(), 1);
     assert_eq!(passed_over[0].game, Some("26.2".into()));
+    assert_eq!(t.lock().game.version, "26.1".into());
+}
+
+#[test]
+fn several_projects_are_asked_about_at_once() {
+    let names: Vec<String> = (0..12).map(|n| format!("m{n}")).collect();
+    let t = Test::new(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut now = t.fake.now();
+    now.games = vec!["26.1"];
+    for name in &names {
+        now.add(name, 1, "26.1", &[]);
+    }
+    drop(now);
+    assert_eq!(active(&t.changed().change.lock).len(), 12);
+    let most = t.fake.most.load(Ordering::SeqCst);
+    assert!((2..=8).contains(&most), "{most}");
+}
+
+#[test]
+fn a_failed_request_changes_nothing() {
+    let t = on_26_1();
+    t.changed();
+    bump(&t);
+    t.fake.now().failing = Some(key("lib"));
+    let Err(UpdateError::Net(Error::Status { url, .. })) = t.update() else { panic!() };
+    assert_eq!(url, "modrinth:lib");
     assert_eq!(t.lock().game.version, "26.1".into());
 }

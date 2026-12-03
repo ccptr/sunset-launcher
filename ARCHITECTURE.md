@@ -349,7 +349,11 @@ trait Catalog {
 including the versions the lock names even if their platform has since removed
 them; tests build one by hand. It fetches everything the spec and the lock name,
 and what the versions that could still be chosen (those for the current game
-version or a newer one) require, until nothing new turns up. Jars read before
+version or a newer one) require, until nothing new turns up. That goes in rounds,
+8 projects at a time: Modrinth has no request for many projects' versions, and
+allows 300 requests a minute. Asking for every version by id would take more
+requests for mods with long histories, and couldn't leave out other loaders'
+versions. Jars read before
 are known by their hash, and the user's own are their own only version. It gets
 them through a `Sources` trait, so the update is tested without a network.
 
@@ -741,9 +745,9 @@ gives:
   flags like `--yes`).
 
 A question comes in an event, and the job waits for its answer, which any copy
-of the event can give. Once every copy is dropped unanswered, it takes the safe
-way: an update backs up every world, and doesn't change the game version if one
-can't be backed up. Cancelling it stops the wait.
+of the event can give. Once every copy is dropped unanswered, or the job is
+cancelled, it stops and nothing changes, so a front end that can't ask has to
+answer for itself (with what a flag says, say).
 
 Two jobs never touch the same instance at once: one started while another works
 on it waits, and says so with an event, then runs in the order it was started. A

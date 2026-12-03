@@ -9,15 +9,15 @@ use sunset_instance::{NotBackedUp, World};
 use sunset_net::Cancel;
 
 /// Something only the user can decide. The job waits for an answer, which any
-/// copy of the question can give. Once every copy is dropped unanswered, the job
-/// goes on as each kind says, and so it does if it's cancelled.
+/// copy of the question can give. Once every copy is dropped unanswered, or the
+/// job is cancelled, it stops, and nothing changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Question {
     /// The game version changes, so these worlds are backed up first. Answer
-    /// with those not to back up. Unanswered, none are skipped.
+    /// with those not to back up.
     BackUp(Ask<Vec<World>, Vec<OsString>>),
     /// These worlds can't be backed up. Answer `true` to change the game version
-    /// without backing them up. Unanswered, nothing changes.
+    /// without backing them up.
     NotBackedUp(Ask<Vec<NotBackedUp>, bool>),
 }
 

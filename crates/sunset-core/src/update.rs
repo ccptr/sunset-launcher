@@ -57,6 +57,8 @@ pub enum Outcome {
     /// Nothing changed: the game version would have, and the user didn't skip
     /// these worlds' backups.
     NotBackedUp(Arc<Vec<NotBackedUp>>),
+    /// Nothing changed, as a question went unanswered.
+    Unanswered,
     Changed(Box<Changed>),
 }
 
@@ -124,10 +126,7 @@ pub(crate) fn update(
     if change.game.is_some() {
         match back_up(claim, ctx)? {
             Ok(made) => backups = made,
-            Err(not) => {
-                let outcome = Outcome::NotBackedUp(not);
-                return Ok(Updated { imported, recovered, outcome });
-            }
+            Err(outcome) => return Ok(Updated { imported, recovered, outcome }),
         }
     }
 
@@ -196,17 +195,16 @@ fn download(
     })
 }
 
-/// Backs up every world the user doesn't skip. `Err` with those that can't be,
-/// if the user wants to stop because of them.
-fn back_up(
-    claim: &Claim,
-    ctx: &JobCtx,
-) -> Result<Result<Vec<Backup>, Arc<Vec<NotBackedUp>>>, UpdateError> {
+/// Backs up every world the user doesn't skip. `Err` with why the update stops
+/// instead.
+fn back_up(claim: &Claim, ctx: &JobCtx) -> Result<Result<Vec<Backup>, Outcome>, UpdateError> {
     let worlds = claim.worlds()?;
     if worlds.is_empty() {
         return Ok(Ok(Vec::new()));
     }
-    let mut skip: Vec<OsString> = ctx.ask(worlds, Question::BackUp).unwrap_or_default();
+    let Some(mut skip) = answer(ctx, ctx.ask(worlds, Question::BackUp))? else {
+        return Ok(Err(Outcome::Unanswered));
+    };
     loop {
         if ctx.cancel().is_cancelled() {
             return Err(UpdateError::Cancelled);
@@ -217,13 +215,22 @@ fn back_up(
             Err(sunset_instance::Error::NotBackedUp(not)) => {
                 let not = Arc::new(not);
                 let names: Vec<OsString> = not.iter().map(|n| n.world.clone()).collect();
-                let go_on = ctx.ask(not.clone(), Question::NotBackedUp).unwrap_or(false);
-                if !go_on {
-                    return Ok(Err(not));
+                match answer(ctx, ctx.ask(not.clone(), Question::NotBackedUp))? {
+                    Some(true) => skip.extend(names),
+                    Some(false) => return Ok(Err(Outcome::NotBackedUp(not))),
+                    None => return Ok(Err(Outcome::Unanswered)),
                 }
-                skip.extend(names);
             }
             Err(e) => return Err(e.into()),
         }
+    }
+}
+
+/// An answer, if there was one. Without one, the job was cancelled or nobody
+/// answered.
+fn answer<A>(ctx: &JobCtx, answer: Option<A>) -> Result<Option<A>, UpdateError> {
+    match (answer, ctx.cancel().is_cancelled()) {
+        (_, true) => Err(UpdateError::Cancelled),
+        (answer, false) => Ok(answer),
     }
 }
