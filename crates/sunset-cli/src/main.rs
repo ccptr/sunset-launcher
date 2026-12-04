@@ -44,9 +44,7 @@ fn run(command: Command) -> Result<ExitCode, Fail> {
         Command::Launch(launch) => self::launch(&launcher, launch),
         Command::Rollback(rollback) => self::rollback(&launcher, rollback),
         Command::Resume { instance } => resume(&launcher, instance),
-        Command::Accounts { action } => {
-            accounts::run(&launcher, action).map(|()| ExitCode::SUCCESS)
-        }
+        Command::Accounts { action } => accounts::run(&launcher, action),
     }
 }
 

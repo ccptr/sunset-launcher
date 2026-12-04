@@ -38,7 +38,8 @@ pub enum Command {
         /// Its id, as `sunset list` shows it.
         instance: InstanceId,
     },
-    /// Show the accounts, or add, choose or remove one.
+    /// Show the accounts, import them from Prism Launcher, or choose or remove
+    /// one.
     Accounts {
         #[command(subcommand)]
         action: Option<Accounts>,
@@ -156,10 +157,15 @@ impl From<When> for WhenToUpdate {
 pub enum Accounts {
     /// Show them. This is what `sunset accounts` does on its own.
     List,
-    /// Add an account that is signed in to Prism Launcher.
-    Add {
+    /// Import an account that is signed in to Prism Launcher. It keeps signing
+    /// in there.
+    Import {
         /// Its name or id. Only needed if Prism has more than one.
+        #[arg(conflicts_with = "all")]
         account: Option<String>,
+        /// Import every Microsoft account Prism has.
+        #[arg(long)]
+        all: bool,
         /// Prism Launcher's data folder, if it isn't found.
         #[arg(long, value_name = "FOLDER")]
         prism: Option<PathBuf>,

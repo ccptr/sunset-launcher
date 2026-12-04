@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! `sunset accounts`.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use sunset_auth::{
     Account, Accounts, PrismAccount, PrismKind, Services, prism_folders, read_prism,
@@ -11,39 +13,71 @@ use sunset_core::Launcher;
 use crate::Fail;
 use crate::args::Accounts as Action;
 
-pub fn run(launcher: &Launcher, action: Option<Action>) -> Result<(), Fail> {
+pub fn run(launcher: &Launcher, action: Option<Action>) -> Result<ExitCode, Fail> {
     let mut accounts = Accounts::load(&launcher.dirs().accounts())?;
     match action.unwrap_or(Action::List) {
-        Action::List => list(&accounts),
-        Action::Add { account, prism } => {
-            let services = Services::new(launcher.net().clone());
-            let (folder, found) = in_prism(account.as_deref(), prism)?;
-            let added = accounts.add_prism(&services, &folder, &found.id)?;
-            println!("Added {}, signed in to Prism Launcher.", added.name);
-            println!(
-                "While a game is running, opening Prism Launcher may end its session, as Prism then signs in again."
-            );
-            Ok(())
+        Action::List => list(&accounts)?,
+        Action::Import { account, all, prism } => {
+            let wanted = if all { Wanted::All } else { Wanted::One(account.as_deref()) };
+            return import(launcher, &mut accounts, wanted, prism);
         }
         Action::Default { account } => {
             let id = find(&accounts, &account)?.id.clone();
             accounts.set_default(&id)?;
             println!("{} plays when an instance doesn't say who does.", find(&accounts, &id)?.name);
-            Ok(())
         }
         Action::Remove { account } => {
             let found = find(&accounts, &account)?.clone();
             accounts.remove(&found.id)?;
             println!("Removed {}.", found.name);
-            Ok(())
         }
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Which of Prism's accounts to import.
+#[derive(Debug, Clone, Copy)]
+enum Wanted<'a> {
+    /// This one, by its name or id; without one, the only one there is.
+    One(Option<&'a str>),
+    /// Every Microsoft account.
+    All,
+}
+
+/// Imports each, going on past those that can't be.
+fn import(
+    launcher: &Launcher,
+    accounts: &mut Accounts,
+    wanted: Wanted,
+    prism: Option<PathBuf>,
+) -> Result<ExitCode, Fail> {
+    let services = Services::new(launcher.net().clone());
+    let mut imported = false;
+    let mut failed = false;
+    for (folder, found) in in_prism(wanted, prism)? {
+        match accounts.add_prism(&services, &folder, &found.id) {
+            Ok(added) => {
+                println!("Imported {}, signed in to Prism Launcher.", added.name);
+                imported = true;
+            }
+            Err(error) => {
+                eprintln!("error: {} can't be imported: {error}", found.name);
+                failed = true;
+            }
+        }
+    }
+    if imported {
+        println!(
+            "While a game is running, opening Prism Launcher may end its session, as Prism then signs in again."
+        );
+    }
+    Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }
 
 fn list(accounts: &Accounts) -> Result<(), Fail> {
     if accounts.list().is_empty() {
         println!(
-            "There are no accounts. `sunset accounts add` adds one signed in to Prism Launcher."
+            "There are no accounts. `sunset accounts import` imports one signed in to Prism Launcher."
         );
         return Ok(());
     }
@@ -71,11 +105,8 @@ fn matches(id: &str, name: &str, wanted: &str) -> bool {
     id.eq_ignore_ascii_case(&wanted_id) || name.eq_ignore_ascii_case(wanted)
 }
 
-/// The Prism account asked for, or the only one there is, and Prism's folder.
-fn in_prism(
-    wanted: Option<&str>,
-    folder: Option<PathBuf>,
-) -> Result<(PathBuf, PrismAccount), Fail> {
+/// The Prism accounts asked for, each with Prism's folder.
+fn in_prism(wanted: Wanted, folder: Option<PathBuf>) -> Result<Vec<(PathBuf, PrismAccount)>, Fail> {
     let folders = match folder {
         Some(folder) => vec![folder],
         None => prism_folders(),
@@ -92,24 +123,29 @@ fn in_prism(
         usable.extend(microsoft.map(|account| (folder.clone(), account)));
     }
     let chosen: Vec<_> = match wanted {
-        Some(wanted) => {
+        Wanted::One(Some(wanted)) => {
             usable.into_iter().filter(|(_, a)| matches(&a.id, &a.name, wanted)).collect()
         }
-        None => usable,
-    };
-    match <[_; 1]>::try_from(chosen) {
-        Ok([one]) => Ok(one),
-        Err(chosen) if chosen.is_empty() => Err(match wanted {
-            Some(wanted) => format!("Prism Launcher has no Microsoft account {wanted}"),
-            None => "Prism Launcher has no Microsoft accounts".to_owned(),
+        Wanted::One(None) => usable,
+        // The same account, signed in to two Prisms, once.
+        Wanted::All => {
+            let mut seen = HashSet::new();
+            usable.into_iter().filter(|(_, a)| seen.insert(a.id.clone())).collect()
         }
-        .into()),
-        Err(chosen) => Err(several(&chosen).into()),
+    };
+    match (chosen.len(), wanted) {
+        (0, Wanted::One(Some(wanted))) => {
+            Err(format!("Prism Launcher has no Microsoft account {wanted}").into())
+        }
+        (0, _) => Err("Prism Launcher has no Microsoft accounts".into()),
+        (2.., Wanted::One(_)) => Err(several(&chosen).into()),
+        _ => Ok(chosen),
     }
 }
 
 fn several(chosen: &[(PathBuf, PrismAccount)]) -> String {
-    let mut text = "Prism Launcher has several accounts; say which one:".to_owned();
+    let mut text =
+        "Prism Launcher has several accounts; say which one, or --all for all of them:".to_owned();
     for (folder, account) in chosen {
         text.push_str(&format!("\n  {} {} ({})", account.name, account.id, folder.display()));
     }

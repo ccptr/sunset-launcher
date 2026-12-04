@@ -23,8 +23,11 @@ impl Folders {
             .args(args)
             .env("SUNSET_DATA_DIR", self.0.join("data"))
             .env("SUNSET_CONFIG_DIR", self.0.join("config"))
-            // Nor anyone else's.
+            // Nor Prism's: every place it is looked for is in here.
             .env("PRISMLAUNCHER_DATA_DIR", self.0.join("prism"))
+            .env("HOME", self.0.join("home"))
+            .env("XDG_DATA_HOME", self.0.join("home/data"))
+            .env("APPDATA", self.0.join("home/appdata"))
             .output()
             .unwrap()
     }
@@ -82,8 +85,34 @@ fn without_accounts_nobody_plays() {
     assert!(error.contains("there is no account to play with"), "{error}");
     let error = f.fails(&["new", "y", "--account", "bob"]);
     assert!(error.contains("there is no account bob"), "{error}");
-    let error = f.fails(&["accounts", "add"]);
+    let error = f.fails(&["accounts", "import"]);
     assert!(error.contains("Prism Launcher"), "{error}");
+    let error = f.fails(&["accounts", "import", "--all"]);
+    assert!(error.contains("Prism Launcher"), "{error}");
+    let error = f.fails(&["accounts", "import", "bob", "--all"]);
+    assert!(error.contains("cannot be used with"), "{error}");
+}
+
+/// Two Microsoft accounts whose Prism sign-ins have no token, so Mojang isn't
+/// asked about either.
+const PRISM_ACCOUNTS: &str = r#"{"formatVersion": 3, "accounts": [
+    {"type": "MSA", "profile": {"id": "ec561538f3fd461daff5086b22154bce", "name": "Steve"}},
+    {"type": "MSA", "profile": {"id": "6ab4317889fd490597f60f67d9d76fd9", "name": "Alex"}}
+]}"#;
+
+#[test]
+fn prism_accounts_are_imported_one_or_all() {
+    let f = Folders::new();
+    let prism = f.0.join("prism");
+    fs::create_dir_all(&prism).unwrap();
+    fs::write(prism.join("accounts.json"), PRISM_ACCOUNTS).unwrap();
+    let error = f.fails(&["accounts", "import"]);
+    assert!(error.contains("several accounts") && error.contains("--all"), "{error}");
+    let error = f.fails(&["accounts", "import", "steve"]);
+    assert!(error.contains("Steve") && !error.contains("Alex"), "{error}");
+    let error = f.fails(&["accounts", "import", "--all"]);
+    assert!(error.contains("Steve can't be imported"), "{error}");
+    assert!(error.contains("Alex can't be imported"), "{error}");
 }
 
 #[test]
