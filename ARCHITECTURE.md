@@ -268,7 +268,8 @@ status = "active"                # active | suspended | shadowed | disabled
 # reason = { no-version-for = "26.2" }      # when suspended
 # reason = { needs = "modrinth:P7dR8mSH" }  # suspended because a dependency is
 # reason = { needs-mod = "sodium" }         # the same, for a mod id its jar needs
-# reason = { no-loader-for = "26.2" }
+# reason = { no-loader-for = "26.2" }       # the loader has no version for it
+# reason = "no-loader"                      # the instance runs vanilla
 # reason = { incompatible-with = "modrinth:AANobbMI" }
 # reason = "pack-suspended"
 # shadowed-by = "pack"                      # or another mod's key, when shadowed
@@ -378,8 +379,11 @@ Steps, in order:
    for the same game version. No match: the pack is suspended if droppable,
    otherwise the plan is **blocked** with the reason.
 3. **Loader.** The newest loader version for the game version, or the pinned
-   one. None: every mod is suspended for this launch and the instance runs
-   vanilla; if any mod is not droppable, the plan is blocked instead.
+   one. None: every mod is suspended with `no-loader-for` and the instance runs
+   vanilla; if any mod is not droppable, the plan is blocked instead. An
+   instance whose `instance.toml` has no `[loader]` (`sunset loader <id> none`)
+   runs vanilla as the user chose: its mods are suspended with `no-loader`, and
+   nothing is blocked.
 4. **Mods.** For each user mod, the newest version that matches its policy,
    game version and loader, from the most stable channel that has one. None:
    suspended with `no-version-for`. Pack mods

@@ -147,6 +147,18 @@ fn without_a_loader_a_required_mod_blocks() {
     assert_eq!(summary(&over), [("26.2".into(), "modrinth:create has no loader for 26.2".into())]);
 }
 
+#[test]
+fn a_vanilla_instance_keeps_its_mods_without_blocking() {
+    let mut c = catalog(GG);
+    add_with(&mut c, "create", &[G], &[], BOTH);
+    let s = release(&["create"]);
+    let old = install(&s, &before(&c));
+    let vanilla = Spec { loader: None, ..s };
+    let lock = change(&vanilla, Some(&old), &c).lock;
+    assert_eq!((&lock.loader, lock.game.version.as_str()), (&None, "26.2"));
+    assert_suspended(&lock, "create", Reason::NoLoader);
+}
+
 // --- Droppable or required ---
 
 #[test]

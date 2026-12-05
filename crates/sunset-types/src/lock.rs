@@ -104,7 +104,11 @@ pub enum Status {
 #[serde(rename_all = "kebab-case")]
 pub enum Reason {
     NoVersionFor(GameVersionId),
+    /// The loader has no version for this game version.
     NoLoaderFor(GameVersionId),
+    /// The instance has no loader: it runs vanilla, as the user chose. This
+    /// doesn't hold an update back.
+    NoLoader,
     /// A dependency the platform lists is missing, suspended or disabled.
     Needs(ModKey),
     /// A mod id the jar depends on is missing, or its version doesn't fit.

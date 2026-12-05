@@ -25,6 +25,9 @@ pub enum Command {
     /// Add mods, resource packs or shader packs from Modrinth to an instance.
     /// The next update installs them.
     Add(Add),
+    /// Give an instance a mod loader, change it, or take it away. The next
+    /// update installs it.
+    Loader(SetLoader),
     /// Check instances for updates, and make them.
     Update(Update),
     /// Play an instance, updating it first or afterwards as `at-launch` says.
@@ -76,6 +79,26 @@ pub struct Add {
     /// Each a Modrinth project's slug or id, or its page on modrinth.com.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct SetLoader {
+    /// Its id, as `sunset list` shows it.
+    pub instance: InstanceId,
+    /// What runs its mods. With none, it runs vanilla, and its mods are kept
+    /// for when it has a loader again.
+    #[arg(value_enum)]
+    pub loader: LoaderChoice,
+    /// Stay on this loader version, instead of following the latest.
+    #[arg(long, value_name = "VERSION")]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LoaderChoice {
+    Fabric,
+    #[value(alias = "vanilla")]
+    None,
 }
 
 #[derive(Debug, Args)]
@@ -164,7 +187,7 @@ pub enum Accounts {
         #[arg(conflicts_with = "all")]
         account: Option<String>,
         /// Import every Microsoft account Prism has.
-        #[arg(long)]
+        #[arg(short, long)]
         all: bool,
         /// Prism Launcher's data folder, if it isn't found.
         #[arg(long, value_name = "FOLDER")]
@@ -193,5 +216,21 @@ mod tests {
         let cli = Cli::try_parse_from(["sunset", "launch", "my-world", "--update", "after"]);
         let Command::Launch(launch) = cli.unwrap().command else { panic!() };
         assert_eq!(launch.update, Some(When::After));
+    }
+
+    #[test]
+    fn all_is_a() {
+        let cli = Cli::try_parse_from(["sunset", "accounts", "import", "-a"]).unwrap();
+        let Command::Accounts { action: Some(Accounts::Import { all, .. }) } = cli.command else {
+            panic!()
+        };
+        assert!(all);
+    }
+
+    #[test]
+    fn vanilla_is_none() {
+        let cli = Cli::try_parse_from(["sunset", "loader", "x", "vanilla"]).unwrap();
+        let Command::Loader(set) = cli.command else { panic!() };
+        assert_eq!(set.loader, LoaderChoice::None);
     }
 }

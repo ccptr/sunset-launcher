@@ -116,6 +116,19 @@ fn prism_accounts_are_imported_one_or_all() {
 }
 
 #[test]
+fn the_loader_is_set_for_the_next_update() {
+    let f = Folders::new();
+    f.ok(&["new", "x"]);
+    let set = f.ok(&["loader", "x", "fabric"]);
+    assert!(set.starts_with("x runs the latest Fabric from its next update."), "{set}");
+    assert!(f.ok(&["loader", "x", "fabric"]).contains("already runs the latest Fabric"));
+    assert!(f.ok(&["loader", "x", "vanilla"]).starts_with("x runs vanilla"));
+    let error = f.fails(&["loader", "x", "none", "--version", "0.19.0"]);
+    assert!(error.contains("leave out --version"), "{error}");
+    assert!(f.fails(&["loader", "nope", "fabric"]).contains("there is no instance nope"));
+}
+
+#[test]
 fn unknown_instances_are_errors() {
     let f = Folders::new();
     assert!(f.fails(&["launch", "nope"]).contains("there is no instance nope"));

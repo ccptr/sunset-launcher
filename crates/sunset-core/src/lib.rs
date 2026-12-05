@@ -7,6 +7,7 @@ mod catalog;
 mod dirs;
 mod jobs;
 mod launch;
+mod loader;
 mod meta;
 mod question;
 mod rollback;
@@ -22,6 +23,7 @@ pub use add::{AddError, Added, Content};
 pub use dirs::Dirs;
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
+pub use loader::{LoaderSet, SetLoaderError};
 pub use question::{Ask, Question};
 pub use rollback::RolledBack;
 pub use settings::{Backups, Settings};
@@ -29,6 +31,7 @@ pub use sources::{Online, Remote, Sources};
 use sunset_instance::{InstanceId, Instances};
 use sunset_net::Client;
 use sunset_store::Store;
+use sunset_types::LoaderSpec;
 pub use update::{Changed, Outcome, UpdateError, Updated};
 
 /// How many jobs run at once.
@@ -116,6 +119,22 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             add::add(&launcher, &claim, &wanted, ctx)
+        })
+    }
+
+    /// Makes `loader` what runs an instance's mods, or with `None` runs it
+    /// vanilla, keeping its mods for later. An exact version is checked with
+    /// Fabric first. The next update installs it.
+    pub fn set_loader(
+        &self,
+        id: InstanceId,
+        loader: Option<LoaderSpec>,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<LoaderSet, SetLoaderError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            loader::set_loader(&launcher, &claim, loader, ctx)
         })
     }
 

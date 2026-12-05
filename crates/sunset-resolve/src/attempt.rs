@@ -88,6 +88,8 @@ pub(crate) struct Attempt<'a> {
     catalog: &'a dyn Catalog,
     game: &'a GameVersion,
     loader: Option<(Loader, &'a LoaderVersion)>,
+    /// The instance has no loader, as the user chose.
+    vanilla: bool,
     lock: Option<&'a Lock>,
     /// The pack's and the user's mods, before anything is decided.
     base: Vec<Entry<'a>>,
@@ -108,6 +110,7 @@ pub(crate) fn attempt<'a>(
         catalog,
         game,
         loader,
+        vanilla: spec.loader.is_none(),
         lock,
         base: Vec::new(),
         ranks: Ranks::new(),
@@ -295,6 +298,7 @@ impl<'a> Attempt<'a> {
         if e.state == State::Active && e.version.is_none() {
             let game = self.game.id.clone();
             e.state = State::Suspended(match self.loader {
+                None if self.vanilla => Reason::NoLoader,
                 None => Reason::NoLoaderFor(game),
                 Some(_) => Reason::NoVersionFor(game),
             });
@@ -578,7 +582,8 @@ impl<'a> Attempt<'a> {
     }
 
     /// Mods that would be missing although they aren't droppable. Dependencies
-    /// aren't listed: the mods that need them are.
+    /// aren't listed: the mods that need them are. Nor are mods of an instance
+    /// that the user made vanilla.
     pub fn blockers(&self) -> Vec<Why> {
         let droppable = self.droppable();
         let lost = |e: &Entry| match &e.state {
@@ -594,6 +599,7 @@ impl<'a> Attempt<'a> {
             .zip(droppable)
             .filter(|(e, droppable)| !droppable && e.origin != Origin::Dependency)
             .filter_map(|(e, _)| Some(Why::Mod { key: e.key.clone(), reason: lost(e)? }))
+            .filter(|why| !matches!(why, Why::Mod { reason: Reason::NoLoader, .. }))
             .collect()
     }
 

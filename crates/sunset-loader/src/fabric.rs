@@ -41,6 +41,11 @@ impl FabricVersions {
             false => &[],
         }
     }
+
+    /// Whether there is a loader `version`, for any game version.
+    pub fn has(&self, version: &str) -> bool {
+        self.loaders.iter().any(|loader| loader.version == version)
+    }
 }
 
 #[derive(Deserialize)]

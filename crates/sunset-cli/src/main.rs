@@ -11,14 +11,14 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use sunset_auth::Accounts;
-use sunset_core::{Content, Dirs, LaunchOptions, Launcher, Player, RolledBack};
+use sunset_core::{AddError, Content, Dirs, LaunchOptions, Launcher, Player, RolledBack};
 use sunset_instance::InstanceId;
 use sunset_net::{Client, Config};
 use sunset_types::{
     BackupSpec, GamePolicy, GameSpec, JavaSpec, Loader, LoaderPolicy, LoaderSpec, Spec, UpdateSpec,
 };
 
-use crate::args::{Cli, Command, LoaderArg};
+use crate::args::{Cli, Command, LoaderArg, LoaderChoice};
 use crate::follow::{Answers, events, follow};
 
 pub type Fail = Box<dyn Error>;
@@ -42,6 +42,7 @@ fn run(command: Command) -> Result<ExitCode, Fail> {
         Command::Add(add) => self::add(&launcher, add),
         Command::Update(update) => self::update(&launcher, update),
         Command::Launch(launch) => self::launch(&launcher, launch),
+        Command::Loader(set) => loader(&launcher, set),
         Command::Rollback(rollback) => self::rollback(&launcher, rollback),
         Command::Resume { instance } => resume(&launcher, instance),
         Command::Accounts { action } => accounts::run(&launcher, action),
@@ -108,7 +109,12 @@ fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
     let job = launcher.add(add.instance.clone(), add.projects, on_event);
     let backups = args::Backups::default();
     let answers = Answers { backups: &backups, update: None, quiet: true };
-    let added = follow(job, events, &answers)??;
+    let added = match follow(job, events, &answers)? {
+        Err(error @ AddError::NoLoader { .. }) => {
+            return Err(format!("{error}, with `sunset loader {} fabric`", add.instance).into());
+        }
+        added => added?,
+    };
     for added in &added {
         let what = match added.content {
             Content::Mod => "mod",
@@ -123,6 +129,28 @@ fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
     if added.iter().any(|added| !added.already) {
         println!("`sunset update {}` installs them.", add.instance);
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn loader(launcher: &Launcher, set: args::SetLoader) -> Result<ExitCode, Fail> {
+    let id = set.instance;
+    let loader = match (set.loader, set.version) {
+        (LoaderChoice::None, Some(_)) => {
+            return Err("vanilla has no version: leave out --version".into());
+        }
+        (LoaderChoice::None, None) => None,
+        (LoaderChoice::Fabric, version) => Some(LoaderSpec {
+            kind: Loader::Fabric,
+            policy: if version.is_some() { LoaderPolicy::Exact } else { LoaderPolicy::Latest },
+            version,
+        }),
+    };
+    let (on_event, events) = events();
+    let job = launcher.set_loader(id.clone(), loader, on_event);
+    let backups = args::Backups::default();
+    let answers = Answers { backups: &backups, update: None, quiet: true };
+    let set = follow(job, events, &answers)??;
+    println!("{}", print::loader_set(id.as_str(), &set));
     Ok(ExitCode::SUCCESS)
 }
 

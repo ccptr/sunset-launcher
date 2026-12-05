@@ -78,6 +78,7 @@ impl fmt::Display for Why {
             Self::Mod { key, reason } => match reason {
                 Reason::NoVersionFor(game) => write!(f, "{key} has no version for {game}"),
                 Reason::NoLoaderFor(game) => write!(f, "{key} has no loader for {game}"),
+                Reason::NoLoader => write!(f, "{key} needs a loader, and the instance has none"),
                 Reason::Needs(dep) => write!(f, "{key} needs {dep}, which isn't available"),
                 Reason::NeedsMod(id) => write!(f, "{key} needs a compatible version of {id}"),
                 Reason::IncompatibleWith(other) => write!(f, "{key} can't run with {other}"),

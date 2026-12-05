@@ -39,9 +39,7 @@ pub enum AddError {
     Unsupported { title: String },
     #[error("{0} can't be added yet")]
     NotYet(&'static str),
-    #[error(
-        "{title} is a mod, and the instance runs vanilla: give it a [loader] in its instance.toml first"
-    )]
+    #[error("{title} is a mod, and the instance runs vanilla: give it a loader first")]
     NoLoader { title: String },
     #[error("adding was cancelled")]
     Cancelled,

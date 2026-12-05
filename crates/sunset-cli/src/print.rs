@@ -3,10 +3,10 @@
 
 use std::fmt::Write;
 
-use sunset_core::{Changed, Outcome, RolledBack, Updated};
+use sunset_core::{Changed, LoaderSet, Outcome, RolledBack, Updated};
 use sunset_instance::NotBackedUp;
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
-use sunset_types::{Loader, Lock, Reason, ShadowedBy, Status};
+use sunset_types::{Loader, LoaderPolicy, LoaderSpec, Lock, Reason, ShadowedBy, Status};
 
 /// "1 world is", "2 worlds are".
 pub fn count(n: usize, one: &str, many: &str) -> String {
@@ -53,6 +53,30 @@ pub fn updated(id: &str, updated: &Updated) -> String {
         }
     }
     text.trim_end().to_owned()
+}
+
+/// What `sunset loader` changed.
+pub fn loader_set(id: &str, set: &LoaderSet) -> String {
+    let runs = match &set.new {
+        None => "vanilla".to_owned(),
+        Some(LoaderSpec { kind, policy: LoaderPolicy::Exact, version: Some(version) }) => {
+            format!("{} {version}", loader(*kind))
+        }
+        Some(spec) => format!("the latest {}", loader(spec.kind)),
+    };
+    if !set.changed() {
+        return format!("{id} already runs {runs}: nothing changed.");
+    }
+    let mut text = format!("{id} runs {runs} from its next update.");
+    if set.new.is_none() && set.mods > 0 {
+        let mods = count(set.mods, "mod is", "mods are");
+        let _ = write!(text, " Its {mods} kept, for when it has a loader again.");
+    }
+    let _ = match set.held {
+        true => write!(text, "\nIt's held by a rollback: `sunset resume {id}` lets it update."),
+        false => write!(text, "\n`sunset update {id}` makes it now, or its next launch does."),
+    };
+    text
 }
 
 /// What a rollback did.
@@ -215,6 +239,7 @@ pub fn reason(reason: &Reason) -> String {
     match reason {
         Reason::NoVersionFor(game) => format!("no version for Minecraft {game}"),
         Reason::NoLoaderFor(game) => format!("no loader for Minecraft {game}"),
+        Reason::NoLoader => "kept until the instance has a loader again".to_owned(),
         Reason::Needs(key) => format!("needs {key}, which isn't there"),
         Reason::NeedsMod(id) => format!("needs a version of {id} that fits"),
         Reason::IncompatibleWith(key) => format!("can't run with {key}"),
