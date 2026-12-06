@@ -142,7 +142,7 @@ pub struct PackFile {
 }
 
 /// The loader a pack was made with, and the version it names.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackLoader {
     pub kind: Loader,
     pub version: String,

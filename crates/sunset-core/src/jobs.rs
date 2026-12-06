@@ -14,6 +14,7 @@ use sunset_launch::Line;
 use sunset_net::Cancel;
 
 use crate::question::{self, Ask, Question};
+use crate::update::UnreadablePack;
 
 /// Work for the launcher (checks, updates, installs, launches, imports), done on a
 /// small pool of threads. Two jobs for the same instance never run at once: the
@@ -47,6 +48,8 @@ pub enum EventKind {
         done: usize,
         of: usize,
     },
+    /// A pack version can't be read, and the update goes on without it.
+    UnreadablePack(UnreadablePack),
     /// It waits for an answer. A copy that is kept, in a log of events say,
     /// keeps it waiting until it is answered or the job is cancelled.
     Question(Question),

@@ -4,15 +4,18 @@
 
 mod mrpack;
 
-use std::io;
+use std::fs::File;
+use std::io::{self, BufReader};
 
 pub use mrpack::read_mrpack;
+use serde::{Deserialize, Serialize};
+use sunset_store::{Health, Store};
 pub use sunset_types::PackLoader;
 use sunset_types::{FileHash, FileName, GameVersionId, PackPath};
 use zip::result::ZipError;
 
 /// What one version of a pack installs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pack {
     pub name: String,
     /// The pack's own version string.
@@ -31,7 +34,7 @@ pub struct Pack {
 }
 
 /// A file a pack installs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry<P> {
     pub to: P,
     pub hash: FileHash,
@@ -41,7 +44,7 @@ pub struct Entry<P> {
     pub optional: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Origin {
     /// To be downloaded from any of these, in order.
     Download(Vec<String>),
@@ -86,7 +89,73 @@ pub enum Error {
     Entry { name: String, source: io::Error },
     #[error(transparent)]
     Store(#[from] sunset_store::Error),
+    /// Why it couldn't be read before, which was kept.
+    #[error("{0}")]
+    Before(String),
 }
+
+impl Error {
+    /// The pack's own fault, as opposed to the disk's or the store's: reading
+    /// it again would fail the same way.
+    fn is_the_packs(&self) -> bool {
+        !matches!(self, Self::Store(_) | Self::Entry { .. } | Self::Zip(ZipError::Io(_)))
+    }
+}
+
+/// Raised when packs are read differently, so that they are read again.
+const PACK_FORMAT: u32 = 1;
+
+/// What reading a pack came to, as kept in the store.
+#[derive(Serialize, Deserialize)]
+enum Kept<P> {
+    Read(P),
+    Unreadable(String),
+}
+
+/// What a pack in the store was read into before. `None` if it wasn't, or was
+/// read differently, or the files it has inside it are no longer all in the
+/// store.
+pub fn read_before(store: &Store, hash: &FileHash) -> Option<Result<Pack, Error>> {
+    match store.derived(KIND, hash, PACK_FORMAT)? {
+        Kept::Read(pack) => {
+            let pack: Pack = pack;
+            let mods = pack.mods.iter().map(|m| (&m.origin, &m.hash));
+            let mut all = mods.chain(pack.files.iter().map(|f| (&f.origin, &f.hash)));
+            let there =
+                all.all(|(origin, hash)| *origin != Origin::Included || store.contains(hash));
+            there.then_some(Ok(pack))
+        }
+        Kept::Unreadable(why) => Some(Err(Error::Before(why))),
+    }
+}
+
+/// Reads a pack in the store once: what it says, or why it can't be read, is
+/// kept, so later this is [`read_before`].
+pub fn read_stored(store: &Store, hash: &FileHash) -> Result<Pack, Error> {
+    if let Some(read) = read_before(store, hash) {
+        return read;
+    }
+    // Or a damaged one's contents would be kept under this hash.
+    match store.check(hash)? {
+        Health::Good => {}
+        Health::Missing => return Err(sunset_store::Error::Missing { hash: *hash }.into()),
+        Health::Damaged => return Err(sunset_store::Error::Damaged { hash: *hash }.into()),
+    }
+    let path = store.path(hash);
+    let file = File::open(&path).map_err(|source| sunset_store::Error::File { path, source })?;
+    let read = read_mrpack(BufReader::new(file), store);
+    match &read {
+        Ok(pack) => store.keep_derived(KIND, hash, PACK_FORMAT, &Kept::Read(pack)),
+        Err(e) if e.is_the_packs() => {
+            store.keep_derived(KIND, hash, PACK_FORMAT, &Kept::<()>::Unreadable(e.to_string()));
+        }
+        Err(_) => {}
+    }
+    read
+}
+
+/// Where in `meta/` what packs say is kept.
+const KIND: &str = "packs";
 
 /// What all the files a pack has inside it may unpack to together. Packs come
 /// from anyone, so nothing in one is trusted to be small.

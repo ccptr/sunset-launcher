@@ -38,6 +38,8 @@ pub struct Platforms {
     /// Asking about it fails.
     pub failing: Option<ModKey>,
     pub packs: BTreeMap<ModKey, Vec<RemotePack>>,
+    /// Pack versions only found by their id.
+    pub unlisted_packs: Vec<RemotePack>,
 }
 
 #[derive(Default)]
@@ -137,6 +139,13 @@ impl Sources for Fake {
     fn pack_versions(&self, key: &ModKey) -> Result<Option<Vec<RemotePack>>, Error> {
         self.offline()?;
         Ok(self.now().packs.get(key).cloned())
+    }
+
+    fn pack_versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<RemotePack>, Error> {
+        self.offline()?;
+        let now = self.now();
+        let all = now.packs.values().flatten().chain(&now.unlisted_packs);
+        Ok(all.filter(|r| ids.contains(&r.version.id)).cloned().collect())
     }
 
     fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error> {
@@ -295,8 +304,11 @@ impl Platforms {
         });
         zip.start_file("modrinth.index.json", SimpleFileOptions::default()).unwrap();
         zip.write_all(index.to_string().as_bytes()).unwrap();
-        let bytes = zip.finish().unwrap().into_inner();
+        self.add_pack_file(name, n, game, zip.finish().unwrap().into_inner());
+    }
 
+    /// Version `n` of the pack `name`, listed for `game`, whose file is `bytes`.
+    pub fn add_pack_file(&mut self, name: &str, n: u32, game: &str, bytes: Vec<u8>) {
         let file_name: FileName = format!("{name}-{n}.mrpack").parse().unwrap();
         let url = format!("https://example.com/{file_name}");
         let hash = sha512(&bytes);
@@ -311,7 +323,8 @@ impl Platforms {
             contents: None,
         };
         let file = RemoteFile { url: url.clone(), name: file_name, size: bytes.len() as u64, hash };
-        self.packs.entry(key(name)).or_default().push(RemotePack { version, file });
+        let remote = RemotePack { key: key(name), version, file };
+        self.packs.entry(key(name)).or_default().push(remote);
         self.files.insert(url, bytes);
     }
 

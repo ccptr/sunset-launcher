@@ -10,7 +10,7 @@ use sunset_instance::{Backup, Claim, Import, Kept, NotBackedUp};
 use sunset_net::{BatchError, Download, Event as NetEvent};
 use sunset_resolve::{Blocker, Change, NeededKind, Plan, resolve};
 use sunset_store::Health;
-use sunset_types::{FileHash, Group, Lock, ModKey, PackStatus, Spec, Status, VersionId};
+use sunset_types::{FileHash, Group, Lock, ModKey, PackStatus, Spec, Status};
 
 use crate::catalog::Known;
 use crate::jobs::{EventKind, JobCtx, Step};
@@ -29,13 +29,22 @@ pub enum UpdateError {
     Download { file: String, error: BatchError },
     #[error("{0} can't be updated yet")]
     NotYet(&'static str),
-    #[error("version {version} of the pack {pack} can't be read: {source}")]
-    Pack { pack: ModKey, version: VersionId, source: Box<sunset_pack::Error> },
     #[error("the update was cancelled")]
     Cancelled,
     /// A bug in resolving.
     #[error("resolving asks for files again that it has been given")]
     AskedAgain,
+}
+
+/// A pack version whose file can't be read. The update goes on without it, so
+/// the instance keeps the version it has, or gets the newest other one that
+/// fits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadablePack {
+    pub pack: ModKey,
+    /// The platform's name for the version.
+    pub version: String,
+    pub why: String,
 }
 
 /// What an update did.
@@ -183,15 +192,34 @@ pub(crate) fn plan(
         if found.is_empty() || !found.iter().all(|(_, hash)| given.insert(*hash)) {
             return Err(UpdateError::AskedAgain);
         }
-        let hashes: Vec<FileHash> = found.iter().map(|(_, hash)| *hash).collect();
+        // A pack read before needn't be downloaded again.
+        let mut before: Vec<_> = found
+            .iter()
+            .map(|(f, hash)| match f.kind {
+                NeededKind::Pack => sunset_pack::read_before(store, hash),
+                _ => None,
+            })
+            .collect();
+        let hashes: Vec<FileHash> = found
+            .iter()
+            .zip(&before)
+            .filter(|(_, before)| before.is_none())
+            .map(|((_, hash), _)| *hash)
+            .collect();
         download(launcher, &known, &hashes, ctx)?;
         ctx.send(EventKind::Step(Step::Resolving));
-        for (f, hash) in found {
-            match f.kind {
-                NeededKind::Pack => {
-                    known.read_pack(sources, store, &spec, &f.key, &f.version, ctx.cancel())?;
-                }
-                _ => known.read(store, &hash)?,
+        for ((f, hash), before) in found.into_iter().zip(before.iter_mut()) {
+            if f.kind != NeededKind::Pack {
+                known.read(store, &hash)?;
+                continue;
+            }
+            let read = before.take().unwrap_or_else(|| sunset_pack::read_stored(store, &hash));
+            let cancel = ctx.cancel();
+            let (key, id) = (&f.key, &f.version);
+            if let Some(unreadable) =
+                known.read_pack(sources, store, &spec, key, id, read, cancel)?
+            {
+                ctx.send(EventKind::UnreadablePack(unreadable));
             }
         }
     };

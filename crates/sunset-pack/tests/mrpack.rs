@@ -252,3 +252,48 @@ fn refuses_what_it_cant_install() {
     };
     assert!(matches!(read(&dir, link), Err(Error::Link(l)) if l == "overrides/config"));
 }
+
+/// Puts a pack into the store, as a download would.
+fn stored(store: &Store, bytes: &[u8]) -> FileHash {
+    store.import_from(bytes).unwrap()
+}
+
+#[test]
+fn a_stored_pack_is_read_once() {
+    let dir = Dir::new("read-once");
+    let store = dir.store();
+    let pack = mrpack(&index(&[], FABRIC), &[("overrides/config/a.toml", b"a")]);
+    let h = stored(&store, &pack);
+    assert!(read_before(&store, &h).is_none());
+    let first = read_stored(&store, &h).unwrap();
+    // It isn't read again, even with the file gone.
+    fs::remove_file(store.path(&h)).unwrap();
+    assert_eq!(read_before(&store, &h).unwrap().unwrap(), first);
+    assert_eq!(read_stored(&store, &h).unwrap(), first);
+    // Unless what it had inside it is no longer in the store.
+    fs::remove_file(store.path(&first.files[0].hash)).unwrap();
+    assert!(read_before(&store, &h).is_none());
+    assert!(matches!(read_stored(&store, &h), Err(Error::Store(_))));
+}
+
+#[test]
+fn why_a_stored_pack_cant_be_read_is_kept() {
+    let dir = Dir::new("unreadable-kept");
+    let store = dir.store();
+    let h = stored(&store, &mrpack(&index(&[], r#""minecraft":"1.21.1","quilt-loader":"1""#), &[]));
+    let why = read_stored(&store, &h).unwrap_err().to_string();
+    fs::remove_file(store.path(&h)).unwrap();
+    let Some(Err(Error::Before(before))) = read_before(&store, &h) else { panic!() };
+    assert_eq!(before, why);
+}
+
+#[test]
+fn a_damaged_stored_pack_is_not_read() {
+    let dir = Dir::new("damaged");
+    let store = dir.store();
+    let h = stored(&store, &mrpack(&index(&[], FABRIC), &[]));
+    fs::write(store.path(&h), b"not a pack").unwrap();
+    assert!(matches!(read_stored(&store, &h), Err(Error::Store(_))));
+    // Nothing is kept for it.
+    assert!(read_before(&store, &h).is_none());
+}

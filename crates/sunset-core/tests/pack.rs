@@ -4,6 +4,7 @@
 mod common;
 
 use std::fs;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use common::*;
@@ -191,4 +192,55 @@ fn turning_a_file_off_again_is_kept() {
     assert_eq!(asked, ["resourcepacks/x.zip"]);
     let spec = t.instance.spec().unwrap();
     assert_eq!(spec.pack.unwrap().disabled, ["resourcepacks/x.zip"]);
+}
+
+#[test]
+fn a_pack_read_before_isnt_downloaded_or_read_again() {
+    let t = with_pack(Vec::new());
+    t.changed();
+    let downloads = t.fake.downloads.load(Ordering::Relaxed);
+    let file = t.fake.now().packs[&key("pack")][0].file.hash;
+    fs::remove_file(t.launcher.store().path(&file)).unwrap();
+    assert!(matches!(t.update().unwrap().outcome, Outcome::UpToDate { .. }));
+    assert_eq!(t.fake.downloads.load(Ordering::Relaxed), downloads);
+    assert!(!t.launcher.store().contains(&file));
+}
+
+fn unreadable(events: &[EventKind]) -> Vec<String> {
+    let found = events.iter().filter_map(|e| match e {
+        EventKind::UnreadablePack(u) => Some(format!("{} {}", u.pack, u.version)),
+        _ => None,
+    });
+    found.collect()
+}
+
+#[test]
+fn a_pack_version_that_cant_be_read_is_passed_over() {
+    let t = with_pack(Vec::new());
+    t.fake.now().add_pack_file("pack", 2, "26.1", b"not a pack".to_vec());
+    // A new instance gets the one before.
+    let (result, events) = t.update_answering(|_| {});
+    assert!(matches!(result.unwrap().outcome, Outcome::Changed(_)));
+    assert_eq!(unreadable(&events), ["modrinth:pack 2.0"]);
+    assert_eq!(t.lock().pack.unwrap().version_id, "pack-1".into());
+
+    // Each update says so again, without downloading it again.
+    let downloads = t.fake.downloads.load(Ordering::Relaxed);
+    let (result, events) = t.update_answering(|_| {});
+    assert!(matches!(result.unwrap().outcome, Outcome::UpToDate { .. }));
+    assert_eq!(unreadable(&events), ["modrinth:pack 2.0"]);
+    assert_eq!(t.fake.downloads.load(Ordering::Relaxed), downloads);
+}
+
+#[test]
+fn a_pack_version_no_longer_listed_stays() {
+    let t = with_pack(Vec::new());
+    t.changed();
+    let mut now = t.fake.now();
+    let gone = now.packs.remove(&key("pack")).unwrap();
+    now.packs.insert(key("pack"), Vec::new());
+    now.unlisted_packs.extend(gone);
+    drop(now);
+    assert!(matches!(t.update().unwrap().outcome, Outcome::UpToDate { .. }));
+    assert_eq!(t.lock().pack.unwrap().status, PackStatus::Active);
 }

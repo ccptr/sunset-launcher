@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::File;
 use std::panic;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,7 +17,7 @@ use sunset_types::{
 };
 
 use crate::pack::{self, Notes};
-use crate::{Remote, Sources, UpdateError};
+use crate::{Remote, Sources, UnreadablePack, UpdateError};
 
 /// What exists for one instance, as far as is known: what its platforms list, and
 /// what the jars in the store say.
@@ -110,7 +109,15 @@ impl Known {
             None => None,
         };
         if let Some(pack) = &spec.pack {
-            let found = sources.pack_versions(&pack.key)?.unwrap_or_default();
+            let mut found = sources.pack_versions(&pack.key)?.unwrap_or_default();
+            // The one installed, if it's no longer listed.
+            let locked = lock.and_then(|l| l.pack.as_ref()).filter(|l| l.key == pack.key);
+            if let Some(locked) = locked
+                && !found.iter().any(|r| r.version.id == locked.version_id)
+            {
+                let gone = sources.pack_versions_by_id(std::slice::from_ref(&locked.version_id))?;
+                found.extend(gone.into_iter().filter(|r| r.key == pack.key));
+            }
             let mut versions = Vec::new();
             for remote in found {
                 known.pack_files.insert(remote.version.id.clone(), remote.file.hash);
@@ -230,8 +237,10 @@ impl Known {
         self.notes.get(id)
     }
 
-    /// Reads a pack version's file, which is in the store, and looks up its jars.
-    /// What they require that the pack doesn't have is fetched as well.
+    /// Takes in what a pack version's file was read into, and looks up its
+    /// jars. What they require that the pack doesn't have is fetched as well. A
+    /// version that can't be read is no longer known, and is given back.
+    #[expect(clippy::too_many_arguments, reason = "all of an update's context")]
     pub fn read_pack(
         &mut self,
         sources: &dyn Sources,
@@ -239,17 +248,20 @@ impl Known {
         spec: &Spec,
         key: &ModKey,
         id: &VersionId,
+        read: Result<sunset_pack::Pack, sunset_pack::Error>,
         cancel: &Cancel,
-    ) -> Result<(), UpdateError> {
-        let hash = self.pack_file(id).ok_or(UpdateError::AskedAgain)?;
-        let path = store.path(&hash);
-        let file =
-            File::open(&path).map_err(|source| sunset_store::Error::File { path, source })?;
-        let pack = sunset_pack::read_mrpack(file, store).map_err(|source| UpdateError::Pack {
-            pack: key.clone(),
-            version: id.clone(),
-            source: Box::new(source),
-        })?;
+    ) -> Result<Option<UnreadablePack>, UpdateError> {
+        let versions = self.packs.get_mut(key).ok_or(UpdateError::AskedAgain)?;
+        let at = versions.iter().position(|v| v.id == *id).ok_or(UpdateError::AskedAgain)?;
+        let pack = match read {
+            Ok(pack) => pack,
+            Err(sunset_pack::Error::Store(e)) => return Err(e.into()),
+            Err(e) => {
+                let version = versions.remove(at);
+                let (pack, why) = (key.clone(), e.to_string());
+                return Ok(Some(UnreadablePack { pack, version: version.number, why }));
+            }
+        };
         let jars: Vec<FileHash> = pack.mods.iter().map(|m| m.hash).collect();
         let found = sources.versions_by_hash(&jars)?;
         let read = pack::read(store, pack, found);
@@ -259,11 +271,12 @@ impl Known {
         let has = |k: &ModKey| read.contents.mods.iter().any(|m| m.key == *k);
         let requires = read.contents.mods.iter().flat_map(|m| &m.version.requires);
         let queue = requires.filter(|r| !has(r)).map(|r| (r.clone(), self.loader)).collect();
-        let versions = self.packs.get_mut(key).into_iter().flatten();
-        let version = versions.into_iter().find(|v| v.id == *id).ok_or(UpdateError::AskedAgain)?;
-        version.contents = Some(read.contents);
+        if let Some(version) = self.packs.get_mut(key).and_then(|v| v.get_mut(at)) {
+            version.contents = Some(read.contents);
+        }
         self.notes.insert(id.clone(), read.notes);
-        self.fetch_mods(sources, store, spec, queue, cancel)
+        self.fetch_mods(sources, store, spec, queue, cancel)?;
+        Ok(None)
     }
 
     /// Where to get a file, if it can be downloaded.

@@ -33,7 +33,7 @@ use sunset_instance::{InstanceId, Instances};
 use sunset_net::Client;
 use sunset_store::Store;
 use sunset_types::LoaderSpec;
-pub use update::{Changed, Outcome, UpdateError, Updated};
+pub use update::{Changed, Outcome, UnreadablePack, UpdateError, Updated};
 
 /// How many jobs run at once.
 const WORKERS: usize = 4;

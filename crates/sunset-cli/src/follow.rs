@@ -42,6 +42,10 @@ pub fn follow<T>(
             EventKind::Step(step) => screen.step(step),
             EventKind::Progress { done, of } => screen.progress(done, of),
             EventKind::Question(question) => ask(&mut screen, question, answers),
+            EventKind::UnreadablePack(u) => screen.say(&format!(
+                "Version {} of the pack {} can't be read, so it isn't installed: {}.",
+                u.version, u.pack, u.why
+            )),
             EventKind::Expired { name } => screen.say(&format!(
                 "{name}'s sign-in has expired. Open Prism Launcher to renew it; this waits until then."
             )),

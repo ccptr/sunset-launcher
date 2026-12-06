@@ -51,6 +51,9 @@ pub trait Sources: Send + Sync {
     /// such project, or its platform isn't asked.
     fn pack_versions(&self, key: &ModKey) -> Result<Option<Vec<RemotePack>>, Error>;
 
+    /// Those that still exist and the launcher can install, of any pack.
+    fn pack_versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<RemotePack>, Error>;
+
     /// The versions that files are, for those a platform knows. Each version's
     /// file is the one asked about.
     fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error>;
@@ -75,6 +78,7 @@ pub struct Remote {
 /// A version of a pack, still unread, and where its file is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemotePack {
+    pub key: ModKey,
     pub version: PackVersion,
     pub file: RemoteFile,
 }
@@ -157,9 +161,11 @@ impl Sources for Online {
     fn pack_versions(&self, key: &ModKey) -> Result<Option<Vec<RemotePack>>, Error> {
         let ModKey::Modrinth(id) = key else { return Ok(None) };
         let found = self.modrinth.versions(id, &Filter::default())?;
-        let pack =
-            |v: sunset_modrinth::Version| Some(RemotePack { version: v.pack()?, file: v.file });
-        Ok(found.map(|list| list.into_iter().filter_map(pack).collect()))
+        Ok(found.map(|list| list.into_iter().filter_map(remote_pack).collect()))
+    }
+
+    fn pack_versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<RemotePack>, Error> {
+        Ok(self.modrinth.versions_by_id(ids)?.into_iter().filter_map(remote_pack).collect())
     }
 
     fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error> {
@@ -175,6 +181,10 @@ impl Sources for Online {
     ) -> Result<(), BatchError> {
         download_all(&self.net, downloads, cancel, on_event).map(drop)
     }
+}
+
+fn remote_pack(v: sunset_modrinth::Version) -> Option<RemotePack> {
+    Some(RemotePack { version: v.pack()?, key: v.project, file: v.file })
 }
 
 fn remote(v: sunset_modrinth::Version) -> Remote {

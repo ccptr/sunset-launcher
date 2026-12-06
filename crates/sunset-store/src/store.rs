@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use sunset_types::{FileHash, Jar, JarMeta};
@@ -30,7 +31,8 @@ pub struct Store {
     files: PathBuf,
     incoming: PathBuf,
     checked: PathBuf,
-    jars: PathBuf,
+    /// What is worked out from files, kept: `meta/<kind>/ab/cdef…`.
+    derived: PathBuf,
 }
 
 impl Store {
@@ -40,9 +42,9 @@ impl Store {
             files: store.join("sha512"),
             incoming: store.join("incoming"),
             checked: store.join("checked"),
-            jars: data.join("meta").join("jars"),
+            derived: data.join("meta"),
         };
-        for folder in [&store.files, &store.incoming, &store.checked, &store.jars] {
+        for folder in [&store.files, &store.incoming, &store.checked, &store.derived] {
             fs::create_dir_all(folder).map_err(|e| file_error(folder, e))?;
         }
         Ok(store)
@@ -147,10 +149,8 @@ impl Store {
 
     /// What a jar in the store says about itself. Each is only read once.
     pub fn jar(&self, hash: &FileHash) -> Result<Jar, Error> {
-        let cache = sharded(&self.jars, hash);
-        let cached = fs::read(&cache).ok().and_then(|b| serde_json::from_slice::<Cached>(&b).ok());
-        if let Some(cached) = cached.filter(|c| c.format == JAR_FORMAT) {
-            return Ok(cached.meta.map_or(Jar::NoMetadata, Jar::Read));
+        if let Some(meta) = self.derived::<Option<JarMeta>>("jars", hash, JAR_FORMAT) {
+            return Ok(meta.map_or(Jar::NoMetadata, Jar::Read));
         }
         // Or a damaged one's metadata would be kept under this hash.
         match self.check(hash)? {
@@ -162,11 +162,31 @@ impl Store {
         let file = File::open(&path).map_err(|e| file_error(&path, e))?;
         let jar = read_jar(io::BufReader::new(file))
             .map_err(|source| Error::Jar { hash: *hash, source })?;
-        let cached = Cached { format: JAR_FORMAT, meta: jar.meta().cloned() };
-        if let Ok(json) = serde_json::to_vec(&cached) {
-            self.write_cache(&cache, &json);
-        }
+        self.keep_derived("jars", hash, JAR_FORMAT, &jar.meta());
         Ok(jar)
+    }
+
+    /// What was worked out from a file in the store and kept with
+    /// [`keep_derived`](Self::keep_derived). `None` if nothing was, or it was
+    /// worked out with another `format`.
+    pub fn derived<T: DeserializeOwned>(
+        &self,
+        kind: &str,
+        hash: &FileHash,
+        format: u32,
+    ) -> Option<T> {
+        let bytes = fs::read(sharded(&self.derived.join(kind), hash)).ok()?;
+        let kept: Derived<T> = serde_json::from_slice(&bytes).ok()?;
+        (kept.format == format).then_some(kept.value)
+    }
+
+    /// Keeps what was worked out from a file, which then needn't be read again.
+    /// `kind` says what it is, and `format` how it was worked out: it's raised
+    /// whenever that changes.
+    pub fn keep_derived<T: Serialize>(&self, kind: &str, hash: &FileHash, format: u32, value: &T) {
+        if let Ok(json) = serde_json::to_vec(&Derived { format, value }) {
+            self.write_cache(&sharded(&self.derived.join(kind), hash), &json);
+        }
     }
 
     /// Everything written with this can be worked out again, so failing to
@@ -180,9 +200,9 @@ impl Store {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Cached {
+struct Derived<T> {
     format: u32,
-    meta: Option<JarMeta>,
+    value: T,
 }
 
 /// A reader that remembers its own error, to tell it from the writer's.

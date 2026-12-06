@@ -69,6 +69,7 @@ work between the store and instances.
   store/incoming/                files on their way into the store
   meta/                          what launching needs from Mojang and Fabric, kept for offline
   meta/jars/ab/cdef…             cached jar metadata
+  meta/packs/ab/cdef…            what each pack file was read into, or why it can't be
   mojang/                        shared by every instance, in Mojang's layout
   mojang/versions/<id>/          version JSON, client jar, extracted natives
   mojang/libraries/
@@ -367,8 +368,11 @@ Then its file is downloaded and read (see [Reading packs](#reading-packs)), and
 its jars are looked up on Modrinth by hash, all in one request: those it knows
 are its versions, whatever the pack calls the file. The pack's mods aren't asked
 about one by one, as a pack can have hundreds; only what they require and the
-pack doesn't have is fetched, as for the user's mods. A pack version's file is
-read again on each update, as nothing is kept of it but the files in the store.
+pack doesn't have is fetched, as for the user's mods. What a pack's file was read
+into is kept by its hash, like a jar's metadata, so it's read once and needn't
+stay in the store; it's read again if a file it had inside it is gone. The
+installed pack version is looked up by its id if its platform no longer lists
+it, as mods' versions are.
 
 ### `resolve()`
 
@@ -627,6 +631,11 @@ store as they're read. A `.mrpack` is read like this:
   so only that version's files are asked about; what is turned off then resolves
   again. Unanswered, nothing changes.
 - **Left out** of `mods/` is reported when a pack version is installed.
+- **Unreadable** versions are passed over: the update says which and why, and
+  goes on as if the platform didn't list them, so the instance keeps the version
+  it has, or gets the newest other one that fits. Why is kept, so the file isn't
+  downloaded again; a failure of the disk or the store isn't, and stops the
+  update.
 
 ### Backups
 

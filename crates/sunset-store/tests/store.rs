@@ -313,7 +313,7 @@ fn a_bad_cache_is_ignored() {
     let h = store.import(&dir.file("a", &fabric("a", ""))).unwrap();
     let hex = h.to_hex();
     let cache = dir.0.join("meta/jars").join(&hex[..2]).join(&hex[2..]);
-    for bad in ["", "{", r#"{"format":0,"meta":null}"#] {
+    for bad in ["", "{", r#"{"format":0,"value":null}"#] {
         fs::create_dir_all(cache.parent().unwrap()).unwrap();
         fs::write(&cache, bad).unwrap();
         assert_eq!(store.jar(&h).unwrap().meta().unwrap().id, "a", "{bad}");
