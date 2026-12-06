@@ -1101,6 +1101,119 @@ fn an_unread_pack_is_asked_for_first() {
 }
 
 #[test]
+fn the_packs_file_decides_its_game_version() {
+    // Listed for both, but the file names 26.1.
+    let mut c = with_pack(GG);
+    c.packs.get_mut(&key("pack")).unwrap()[0].game_versions = vec!["26.2".into(), "26.1".into()];
+    assert_eq!(install(&follow(PackPolicy::LATEST), &c).game.version.as_str(), "26.1");
+    let s = with(GamePolicy::LatestRelease, PackPolicy::LATEST, &[]);
+    let Plan::Change(ch) = resolve(&s, None, &c) else { panic!() };
+    assert_eq!(ch.lock.game.version.as_str(), "26.1");
+    let why = summary(&ch.passed_over);
+    assert_eq!(why, [("26.2".into(), "the pack modrinth:pack has no matching version".into())]);
+    // Until it has been read, the listing is all there is.
+    c.packs.get_mut(&key("pack")).unwrap()[0].contents = None;
+    let Plan::NeedsFiles(files) = resolve(&s, None, &c) else { panic!() };
+    assert_eq!(files[0].kind, NeededKind::Pack);
+}
+
+/// Sodium and Iris for 26.1, and a pack of both that names this Fabric Loader
+/// version. Loader versions for 26.1 are a beta, 0.18.1 and 0.17.0.
+fn pack_naming(loader: &str) -> Snapshot {
+    let mut c = with_pack(G);
+    let versions = [("0.19.0-beta.1", false), ("0.18.1", true), ("0.17.0", true)];
+    let versions = versions.map(|(v, stable)| LoaderVersion { version: v.into(), stable });
+    c.loaders.insert((Loader::Fabric, "26.1".into()), versions.into());
+    set_loader(&mut c, 0, loader);
+    c
+}
+
+fn set_loader(c: &mut Snapshot, i: usize, loader: &str) {
+    let contents = c.packs.get_mut(&key("pack")).unwrap()[i].contents.as_mut().unwrap();
+    contents.loader.as_mut().unwrap().version = loader.into();
+}
+
+fn exact_loader(s: &mut Spec, version: &str) {
+    let loader = s.loader.as_mut().unwrap();
+    (loader.policy, loader.version) = (LoaderPolicy::Exact, Some(version.into()));
+}
+
+#[test]
+fn the_loader_is_no_older_than_the_packs() {
+    let s = follow(PackPolicy::LATEST);
+    let loader = |named: &str| install(&s, &pack_naming(named)).loader.unwrap().version;
+    assert_eq!(loader("0.16.0"), "0.18.1"); // not listed, but older
+    assert_eq!(loader("0.18.1"), "0.18.1");
+    assert_eq!(loader("0.19.0-beta.1"), "0.19.0-beta.1");
+    assert_eq!(loader("0.18.5"), "0.19.0-beta.1"); // not listed, read as a number
+}
+
+#[test]
+fn a_pack_version_that_needs_a_newer_loader_is_passed_over() {
+    let mut c = pack_naming("0.17.0");
+    let mut s = follow(PackPolicy::LATEST);
+    exact_loader(&mut s, "0.17.0");
+    let lock = install(&s, &c);
+    add_pack_version(&mut c, "p2", "2.0", 2, "26.1");
+    set_loader(&mut c, 1, "0.18.1");
+    assert!(up_to_date(&s, &lock, &c).is_empty());
+    // Moving the loader up lets it update.
+    exact_loader(&mut s, "0.18.1");
+    let ch = change(&s, Some(&lock), &c);
+    assert_eq!(pack_id(&ch.lock), "p2");
+    assert_eq!(ch.lock.loader.unwrap().version, "0.18.1");
+}
+
+#[test]
+fn a_pack_that_only_runs_on_a_newer_loader_says_so() {
+    let needs = |named: &str| {
+        "the pack modrinth:pack needs Fabric Loader ".to_owned() + named + " or newer"
+    };
+    // Newer than any there is, for an instance that follows the pack.
+    let c = pack_naming("0.20.0");
+    let why = summary(&blocked(&follow(PackPolicy::LATEST), None, &c));
+    assert_eq!(why, [("-".into(), needs("0.20.0"))]);
+
+    // Newer than the one the instance is pinned to, for one that doesn't.
+    let c = pack_naming("0.18.1");
+    let mut s = with(GamePolicy::LatestRelease, PackPolicy::LATEST, &[]);
+    s.pack.as_mut().unwrap().droppable = Droppable::No;
+    exact_loader(&mut s, "0.17.0");
+    let why = summary(&blocked(&s, None, &c));
+    assert_eq!(why, [("26.1".into(), needs("0.18.1"))]);
+}
+
+#[test]
+fn a_packs_own_jars_are_known_by_their_hash() {
+    let mut c = with_pack(G);
+    let hash = FileHash::from_bytes([9; 64]);
+    let local = ModKey::Local(Box::new(hash));
+    let mut v = version("bundled", 1, &[], BOTH);
+    (v.jar, v.file, v.loaders) = (jar("lib", "1.0", &[]), Some(hash), Vec::new());
+    let contents = c.packs.get_mut(&key("pack")).unwrap()[0].contents.as_mut().unwrap();
+    contents.mods.push(PackMod { key: local.clone(), version: v });
+    // A mod of the user's needs it, and the user has the same jar too.
+    add(&mut c, "lib", &[G], &[]);
+    add(&mut c, "needs-lib", &[G], &["lib"]);
+    let mut s = with(GamePolicy::FollowPack, PackPolicy::LATEST, &["needs-lib"]);
+    s.mods.push(ModSpec::new(local.clone()));
+    let lock = install(&s, &c);
+    let pack_copy = lock.mods.iter().find(|m| m.key == local && m.group == Group::Pack).unwrap();
+    assert_eq!((pack_copy.status, pack_copy.file), (Status::Active, Some(hash)));
+    assert_eq!(pack_copy.mod_id.as_deref(), Some("lib"));
+    let users = lock.mods.iter().find(|m| m.key == local && m.group == Group::User).unwrap();
+    assert_eq!(users.status, Status::Shadowed);
+    assert_active(&lock, "needs-lib", "needs-lib-1");
+    assert!(lock.mods.iter().all(|m| m.key != key("lib")), "{:#?}", lock.mods);
+
+    // One that hasn't been read is asked for like any other.
+    let contents = c.packs.get_mut(&key("pack")).unwrap()[0].contents.as_mut().unwrap();
+    contents.mods.last_mut().unwrap().version.jar = Jar::Unread;
+    let Plan::NeedsFiles(files) = resolve(&s, None, &c) else { panic!() };
+    assert!(files.iter().any(|f| f.key == local && f.kind == NeededKind::Mod), "{files:#?}");
+}
+
+#[test]
 fn removing_or_replacing_the_pack_forgets_its_mods() {
     let mut c = with_pack(G);
     let mut s = with(GamePolicy::LatestRelease, PackPolicy::LATEST, &[]);

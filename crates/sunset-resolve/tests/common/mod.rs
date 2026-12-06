@@ -96,6 +96,8 @@ pub fn add_with(c: &mut Snapshot, id: &str, games: &[&[&str]], requires: &[&str]
     }
 }
 
+/// A pack version for `games`, whose file names the first of them (or a
+/// version no catalog has).
 pub fn pack(
     id: &str,
     number: &str,
@@ -112,6 +114,8 @@ pub fn pack(
         loaders: vec![Loader::Fabric],
         manual_download: false,
         contents: Some(PackContents {
+            game: games.first().copied().unwrap_or("none").into(),
+            loader: Some(PackLoader { kind: Loader::Fabric, version: "0.18.1".into() }),
             mods: mods
                 .iter()
                 .map(|v| PackMod {

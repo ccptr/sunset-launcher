@@ -141,8 +141,22 @@ pub struct PackFile {
     pub hash: FileHash,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The loader a pack was made with, and the version it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackLoader {
+    pub kind: Loader,
+    pub version: String,
+}
+
+/// What a pack version's file says, once it has been read. It goes over the
+/// platform's listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackContents {
+    /// The one game version it was made for.
+    pub game: GameVersionId,
+    /// None for a vanilla pack.
+    pub loader: Option<PackLoader>,
+    /// Jars no platform knows are keyed by their hash.
     pub mods: Vec<PackMod>,
     pub files: Vec<PackFile>,
 }

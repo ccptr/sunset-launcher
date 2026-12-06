@@ -357,7 +357,9 @@ version or a newer one) require, until nothing new turns up. That goes in rounds
 allows 300 requests a minute. Asking for every version by id would take more
 requests for mods with long histories, and couldn't leave out other loaders'
 versions. Jars read before
-are known by their hash, and the user's own are their own only version. It gets
+are known by their hash, and the user's own are their own only version. So are
+the jars of a pack that no platform knows: they are mods of the pack like any
+other, keyed `local:sha512:…`. It gets
 them through a `Sources` trait, so the update is tested without a network.
 
 ### `resolve()`
@@ -376,10 +378,15 @@ Steps, in order:
 2. **Pack version.** The newest pack version matching the pack's range and
    channel that targets the game version (or, for `follow-pack`, any game
    version allowed). An installed pack never goes back to an older pack version
-   for the same game version. No match: the pack is suspended if droppable,
-   otherwise the plan is **blocked** with the reason.
+   for the same game version. Once a pack version's file has been read, what it
+   names goes over the platform's listing: the one game version it was made for,
+   and its loader. A version that needs a newer loader than the instance can run
+   (see step 3) is passed over. No match: the pack is suspended if droppable,
+   otherwise the plan is **blocked** with the reason, which is the loader if
+   that is all that stopped it.
 3. **Loader.** The newest loader version for the game version, or the pinned
-   one. None: every mod is suspended with `no-loader-for` and the instance runs
+   one, but never older than the one the pack names. None: every mod is
+   suspended with `no-loader-for` and the instance runs
    vanilla; if any mod is not droppable, the plan is blocked instead. An
    instance whose `instance.toml` has no `[loader]` (`sunset loader <id> none`)
    runs vanilla as the user chose: its mods are suspended with `no-loader`, and

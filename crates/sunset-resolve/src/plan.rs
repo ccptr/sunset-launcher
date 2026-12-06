@@ -64,6 +64,12 @@ pub enum Why {
     PackHasNoVersion(ModKey),
     /// The pack isn't droppable and its loader doesn't support the version.
     PackHasNoLoader(ModKey),
+    /// The pack isn't droppable and the loader version is older than the one
+    /// it names, which is the oldest it runs on.
+    PackNeedsLoader {
+        key: ModKey,
+        loader: PackLoader,
+    },
     /// The pack's policy is a range, but its version numbers can't be read.
     PackNotNumbered(ModKey),
     UnknownGameVersion(GameVersionId),
@@ -86,6 +92,13 @@ impl fmt::Display for Why {
             },
             Self::PackHasNoVersion(key) => write!(f, "the pack {key} has no matching version"),
             Self::PackHasNoLoader(key) => write!(f, "the pack {key} has no loader to run on"),
+            Self::PackNeedsLoader { key, loader } => {
+                let name = match loader.kind {
+                    Loader::Fabric => "Fabric Loader",
+                    Loader::NeoForge => "NeoForge",
+                };
+                write!(f, "the pack {key} needs {name} {} or newer", loader.version)
+            }
             Self::PackNotNumbered(key) => {
                 write!(f, "the pack {key} isn't numbered, so it can't follow a range")
             }

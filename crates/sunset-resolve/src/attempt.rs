@@ -105,7 +105,14 @@ pub(crate) fn attempt<'a>(
     candidate: &Candidate<'a>,
 ) -> Outcome {
     let game = candidate.game;
-    let loader = spec.loader.as_ref().and_then(|l| Some((l.kind, pick::loader(l, catalog, game)?)));
+    let pack_loader = match candidate.pack {
+        PackChoice::Version(v) => pick::named_loader(v),
+        _ => None,
+    };
+    let loader = spec.loader.as_ref().and_then(|l| {
+        let oldest = pack_loader.filter(|p| p.kind == l.kind).map(|p| p.version.as_str());
+        Some((l.kind, pick::loader(l, catalog, game, oldest)?))
+    });
     let mut this = Attempt {
         catalog,
         game,
@@ -225,10 +232,9 @@ fn usable_pack<'a>(
     key: &ModKey,
 ) -> Result<&'a PackVersion, Why> {
     match choice {
-        PackChoice::Version(v) if v.loaders.is_empty() || has_loader => Ok(v),
+        PackChoice::Version(v) if !pick::needs_loader(v) || has_loader => Ok(v),
         PackChoice::Version(_) => Err(Why::PackHasNoLoader(key.clone())),
-        PackChoice::NotNumbered => Err(Why::PackNotNumbered(key.clone())),
-        PackChoice::Nothing | PackChoice::NoPack => Err(Why::PackHasNoVersion(key.clone())),
+        other => Err(other.why(key)),
     }
 }
 
@@ -237,12 +243,18 @@ impl<'a> Attempt<'a> {
         self.lock?.mods.iter().find(|m| m.group == group && m.key == *key)
     }
 
+    /// A key's versions: the platform's, and the one the pack has. A jar no
+    /// platform knows only has the pack's.
+    fn all_versions(&self, key: &ModKey) -> impl Iterator<Item = &'a ModVersion> {
+        let packs = self.base.iter().filter(|e| e.origin == Origin::Pack && e.key == *key);
+        self.catalog.mod_versions(key).iter().chain(packs.filter_map(|e| e.version))
+    }
+
     /// The mod id of a key, from whichever of its jars has been read.
     fn known_mod_id(&self, key: &ModKey, version: Option<&ModVersion>) -> Option<String> {
-        let all = self.catalog.mod_versions(key).iter();
         version
             .into_iter()
-            .chain(all)
+            .chain(self.all_versions(key))
             .find_map(|v| Some(v.jar.meta()?.id.clone()))
             .or_else(|| self.lock?.mods.iter().find(|m| m.key == *key)?.mod_id.clone())
     }
@@ -355,7 +367,7 @@ impl<'a> Attempt<'a> {
     /// The mod ids a key is known to have, from whichever of its jars have been
     /// read.
     fn known_ids(&self, key: &ModKey) -> BTreeSet<&str> {
-        let jars = self.catalog.mod_versions(key).iter().filter_map(|v| v.jar.meta());
+        let jars = self.all_versions(key).filter_map(|v| v.jar.meta());
         let locked = self.lock.map_or(&[][..], |l| &l.mods).iter().filter(|m| m.key == *key);
         jars.flat_map(|jar| jar.provided().map(|(id, _)| id))
             .chain(locked.filter_map(|m| m.mod_id.as_deref()))

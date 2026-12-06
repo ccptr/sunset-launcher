@@ -102,7 +102,7 @@ fn world() -> impl Strategy<Value = World> {
                 })
                 .collect();
             let mut p = pack_version(&games(mask));
-            p.contents = Some(PackContents { mods, files: Vec::new() });
+            p.contents = Some(PackContents { mods, ..p.contents.unwrap() });
             catalog.packs.insert(key("pack"), vec![p]);
             spec.pack =
                 Some(PackSpec { disabled: vec![name(off)], ..pack_spec(PackPolicy::LATEST) });

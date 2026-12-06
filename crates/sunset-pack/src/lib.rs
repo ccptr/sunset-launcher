@@ -7,7 +7,8 @@ mod mrpack;
 use std::io;
 
 pub use mrpack::read_mrpack;
-use sunset_types::{FileHash, FileName, GameVersionId, Loader, PackPath};
+pub use sunset_types::PackLoader;
+use sunset_types::{FileHash, FileName, GameVersionId, PackPath};
 use zip::result::ZipError;
 
 /// What one version of a pack installs.
@@ -27,13 +28,6 @@ pub struct Pack {
     /// readme. The loader wouldn't read it, and `mods/` is the launcher's, so
     /// it's left out.
     pub left_out: Vec<String>,
-}
-
-/// The loader a pack was made with, and the version it names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackLoader {
-    pub kind: Loader,
-    pub version: String,
 }
 
 /// A file a pack installs.

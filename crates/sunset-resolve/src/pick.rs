@@ -7,16 +7,34 @@ use sunset_types::*;
 
 use crate::{Catalog, Why};
 
-/// The newest stable loader version, or the newest if none is stable.
+/// The newest stable loader version, or the newest if none is stable. None is
+/// older than `oldest`, the version the pack names.
 pub(crate) fn loader<'a>(
     spec: &LoaderSpec,
     catalog: &'a dyn Catalog,
     game: &GameVersion,
+    oldest: Option<&str>,
 ) -> Option<&'a LoaderVersion> {
     let all = catalog.loader_versions(spec.kind, &game.id);
+    let new_enough = |l: &&LoaderVersion| oldest.is_none_or(|o| at_least(all, &l.version, o));
+    let mut fit = all.iter().filter(new_enough);
     match spec.policy {
-        LoaderPolicy::Latest => all.iter().find(|l| l.stable).or(all.first()),
-        LoaderPolicy::Exact => all.iter().find(|l| Some(&l.version) == spec.version.as_ref()),
+        LoaderPolicy::Latest => fit.clone().find(|l| l.stable).or_else(|| fit.next()),
+        LoaderPolicy::Exact => fit.find(|l| Some(&l.version) == spec.version.as_ref()),
+    }
+}
+
+/// Whether loader version `v` is `oldest` or newer: by their places in the
+/// list (newest first), or by number for one that isn't listed. Two that
+/// can't be compared are taken to be.
+pub(crate) fn at_least(all: &[LoaderVersion], v: &str, oldest: &str) -> bool {
+    let place = |v: &str| all.iter().position(|l| l.version == v);
+    if let (Some(v), Some(oldest)) = (place(v), place(oldest)) {
+        return v <= oldest;
+    }
+    match (Number::parse_lenient(v, &[]), Number::parse_lenient(oldest, &[])) {
+        (Some(v), Some(oldest)) => v >= oldest,
+        _ => true,
     }
 }
 
@@ -112,6 +130,21 @@ pub(crate) enum PackChoice<'a> {
     /// There is a pack, but no version of it for this game version.
     Nothing,
     NotNumbered,
+    /// Its versions for this game version need a newer loader than the
+    /// instance runs; this is what the newest names.
+    NeedsLoader(&'a PackLoader),
+}
+
+impl PackChoice<'_> {
+    /// Why it can't be had.
+    pub(crate) fn why(self, key: &ModKey) -> Why {
+        let key = key.clone();
+        match self {
+            Self::NotNumbered => Why::PackNotNumbered(key),
+            Self::NeedsLoader(loader) => Why::PackNeedsLoader { key, loader: loader.clone() },
+            Self::Version(_) | Self::Nothing | Self::NoPack => Why::PackHasNoVersion(key),
+        }
+    }
 }
 
 /// A pack's versions in order, by number if most have one and by date if not.
@@ -137,6 +170,48 @@ fn pack_number(v: &PackVersion) -> Option<Number> {
     Number::parse_lenient(&v.number, &v.game_versions)
 }
 
+/// Whether a pack version is for this game version. Once its file has been
+/// read, that is the one game version the file names.
+fn targets(v: &PackVersion, game: &GameVersionId) -> bool {
+    match &v.contents {
+        Some(contents) => contents.game == *game,
+        None => v.game_versions.contains(game),
+    }
+}
+
+/// Whether a pack version runs with this loader, or without one (None).
+fn runs_on(v: &PackVersion, kind: Option<Loader>) -> bool {
+    match &v.contents {
+        Some(contents) => contents.loader.as_ref().is_none_or(|l| Some(l.kind) == kind),
+        None => v.loaders.is_empty() || kind.is_some_and(|k| v.loaders.contains(&k)),
+    }
+}
+
+/// Whether the instance's loader has a version at this game version that the
+/// pack version's file accepts: the one it names, or a newer one.
+fn loader_runs(spec: &Spec, catalog: &dyn Catalog, game: &GameVersion, v: &PackVersion) -> bool {
+    let named = v.contents.as_ref().and_then(|c| c.loader.as_ref());
+    match (&spec.loader, named) {
+        (Some(l), Some(named)) if l.kind == named.kind => {
+            loader(l, catalog, game, Some(&named.version)).is_some()
+        }
+        _ => true,
+    }
+}
+
+/// The loader version a pack version's file names, once read.
+pub(crate) fn named_loader(v: &PackVersion) -> Option<&PackLoader> {
+    v.contents.as_ref()?.loader.as_ref()
+}
+
+/// Whether a pack version needs a loader.
+pub(crate) fn needs_loader(v: &PackVersion) -> bool {
+    match &v.contents {
+        Some(contents) => contents.loader.is_some(),
+        None => !v.loaders.is_empty(),
+    }
+}
+
 /// The pack's locked version, if the lock is about this pack.
 pub(crate) fn locked_pack<'a>(pack: &PackSpec, lock: Option<&'a Lock>) -> Option<&'a LockedPack> {
     lock?.pack.as_ref().filter(|locked| locked.key == pack.key)
@@ -144,8 +219,29 @@ pub(crate) fn locked_pack<'a>(pack: &PackSpec, lock: Option<&'a Lock>) -> Option
 
 /// The pack's versions its policy allows, newest first. The locked version is
 /// always allowed (unless another one is pinned), and nothing older than it
-/// is. Only versions that `targets` accepts count.
+/// is. Only versions that `targets` accepts count, and that `runs` does: a
+/// version that needs a newer loader is passed over, and it's only the reason
+/// when that leaves none.
 fn pack_versions<'a>(
+    spec: &Spec,
+    pack: &PackSpec,
+    lock: Option<&Lock>,
+    catalog: &'a dyn Catalog,
+    targets: impl Fn(&PackVersion) -> bool,
+    runs: impl Fn(&PackVersion) -> bool,
+) -> Result<Vec<&'a PackVersion>, PackChoice<'a>> {
+    let found = allowed_versions(spec, pack, lock, catalog, |v| targets(v) && runs(v))?;
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    let anyway = allowed_versions(spec, pack, lock, catalog, targets)?;
+    match anyway.first().and_then(|v| named_loader(v)) {
+        Some(named) => Err(PackChoice::NeedsLoader(named)),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn allowed_versions<'a>(
     spec: &Spec,
     pack: &PackSpec,
     lock: Option<&Lock>,
@@ -161,9 +257,7 @@ fn pack_versions<'a>(
     let locked_id = locked_pack(pack, lock).map(|l| &l.version_id);
     let exact = pack.policy.pack == VersionPolicy::Exact;
     let pinned = pack.version.as_ref().filter(|_| exact).or(locked_id);
-    let usable = |v: &&PackVersion| {
-        (v.loaders.is_empty() || kind.is_some_and(|k| v.loaders.contains(&k))) && targets(v)
-    };
+    let usable = |v: &&PackVersion| runs_on(v, kind) && targets(v);
     let locked =
         ordered.versions.iter().filter(|v| !exact && Some(&v.id) == locked_id).find(|v| usable(v));
     let mut found: Vec<&PackVersion> = ordered
@@ -188,8 +282,8 @@ pub(crate) fn pack_for<'a>(
     game: &GameVersion,
 ) -> PackChoice<'a> {
     let Some(pack) = &spec.pack else { return PackChoice::NoPack };
-    let targets = |v: &PackVersion| v.game_versions.contains(&game.id);
-    match pack_versions(spec, pack, lock, catalog, targets) {
+    let runs = |v: &PackVersion| loader_runs(spec, catalog, game, v);
+    match pack_versions(spec, pack, lock, catalog, |v| targets(v, &game.id), runs) {
         Ok(found) => found.first().map_or(PackChoice::Nothing, |v| PackChoice::Version(v)),
         Err(choice) => choice,
     }
@@ -215,12 +309,12 @@ pub(crate) fn follow_pack<'a>(
         // Never below the current version, which itself always stays allowed.
         Some(i) == current || (in_axis && current.is_none_or(|c| i < c))
     };
-    let newest_game = |v: &PackVersion| {
-        (0..games.len()).find(|&i| permitted(i) && v.game_versions.contains(&games[i].id))
-    };
-    let targets = |v: &PackVersion| newest_game(v).is_some();
-    let found = pack_versions(spec, pack, lock, catalog, targets)
-        .map_err(|_| Why::PackNotNumbered(pack.key.clone()))?;
+    let newest_game =
+        |v: &PackVersion| (0..games.len()).find(|&i| permitted(i) && targets(v, &games[i].id));
+    let runs =
+        |v: &PackVersion| newest_game(v).is_some_and(|i| loader_runs(spec, catalog, &games[i], v));
+    let found = pack_versions(spec, pack, lock, catalog, |v| newest_game(v).is_some(), runs)
+        .map_err(|choice| choice.why(&pack.key))?;
     if found.is_empty() {
         return Err(Why::PackHasNoVersion(pack.key.clone()));
     }
