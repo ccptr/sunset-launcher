@@ -49,6 +49,12 @@ pub(crate) fn rollback(
     all.extend(kept);
     let pruned = update::prune(launcher, claim, &backups)?;
     let diff = Diff::new(now.as_ref(), &lock);
-    let change = Change { lock, diff, manual_downloads: Vec::new(), passed_over: Vec::new() };
+    let change = Change {
+        lock,
+        diff,
+        manual_downloads: Vec::new(),
+        passed_over: Vec::new(),
+        warnings: Vec::new(),
+    };
     Ok(RolledBack::Done(Box::new(Changed { change, backups, kept: all, pruned })))
 }

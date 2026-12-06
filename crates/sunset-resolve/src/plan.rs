@@ -3,7 +3,7 @@ use std::fmt;
 
 use sunset_types::*;
 
-use crate::{Catalog, Diff};
+use crate::{Catalog, Diff, pick};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
@@ -26,6 +26,36 @@ pub struct Change {
     /// Files only the user can download.
     pub manual_downloads: Vec<NeededFile>,
     pub passed_over: Vec<Blocker>,
+    /// What may go wrong, though nothing stopped the plan.
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Warning {
+    /// The loader version the pack names and the one picked can't be
+    /// compared, so the one picked may be too old for the pack.
+    LoaderUnclear { pack: ModKey, named: PackLoader, running: String },
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LoaderUnclear { pack, named, running } => write!(
+                f,
+                "the pack {pack} names {} {}, and it can't be told whether {running} is as \
+                 new; if the game doesn't start, a newer loader may help",
+                loader_name(named.kind),
+                named.version,
+            ),
+        }
+    }
+}
+
+fn loader_name(kind: Loader) -> &'static str {
+    match kind {
+        Loader::Fabric => "Fabric Loader",
+        Loader::NeoForge => "NeoForge",
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,10 +123,7 @@ impl fmt::Display for Why {
             Self::PackHasNoVersion(key) => write!(f, "the pack {key} has no matching version"),
             Self::PackHasNoLoader(key) => write!(f, "the pack {key} has no loader to run on"),
             Self::PackNeedsLoader { key, loader } => {
-                let name = match loader.kind {
-                    Loader::Fabric => "Fabric Loader",
-                    Loader::NeoForge => "NeoForge",
-                };
+                let name = loader_name(loader.kind);
                 write!(f, "the pack {key} needs {name} {} or newer", loader.version)
             }
             Self::PackNotNumbered(key) => {
@@ -135,5 +162,24 @@ pub(crate) fn finish(
     // A mod's file is always read before it is locked; these aren't.
     let mut manual_downloads = manual(NeededKind::ResourcePack, &new.resource_packs);
     manual_downloads.extend(manual(NeededKind::ShaderPack, &new.shader_packs));
-    Plan::Change(Box::new(Change { lock: new, diff, manual_downloads, passed_over }))
+    let warnings = warnings(&new, catalog);
+    Plan::Change(Box::new(Change { lock: new, diff, manual_downloads, passed_over, warnings }))
+}
+
+fn warnings(new: &Lock, catalog: &dyn Catalog) -> Vec<Warning> {
+    let (Some(pack), Some(loader)) = (&new.pack, &new.loader) else { return Vec::new() };
+    let version = catalog.pack_versions(&pack.key).iter().find(|v| v.id == pack.version_id);
+    let named = version.and_then(pick::named_loader).filter(|n| n.kind == loader.kind);
+    let Some(named) = named.filter(|_| pack.status == PackStatus::Active) else {
+        return Vec::new();
+    };
+    let all = catalog.loader_versions(loader.kind, &new.game.version);
+    match pick::compare(all, &loader.version, &named.version) {
+        Some(_) => Vec::new(),
+        None => vec![Warning::LoaderUnclear {
+            pack: pack.key.clone(),
+            named: named.clone(),
+            running: loader.version.clone(),
+        }],
+    }
 }

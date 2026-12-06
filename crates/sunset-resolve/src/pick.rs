@@ -24,18 +24,21 @@ pub(crate) fn loader<'a>(
     }
 }
 
-/// Whether loader version `v` is `oldest` or newer: by their places in the
-/// list (newest first), or by number for one that isn't listed. Two that
-/// can't be compared are taken to be.
+/// Whether loader version `v` is `oldest` or newer. Two that can't be
+/// compared are taken to be; the plan warns about it (see `compare`).
 pub(crate) fn at_least(all: &[LoaderVersion], v: &str, oldest: &str) -> bool {
+    compare(all, v, oldest).unwrap_or(true)
+}
+
+/// Whether loader version `v` is `oldest` or newer: by their places in the
+/// list (newest first), or by number for one that isn't listed. None if
+/// either has no number to go by.
+pub(crate) fn compare(all: &[LoaderVersion], v: &str, oldest: &str) -> Option<bool> {
     let place = |v: &str| all.iter().position(|l| l.version == v);
     if let (Some(v), Some(oldest)) = (place(v), place(oldest)) {
-        return v <= oldest;
+        return Some(v <= oldest);
     }
-    match (Number::parse_lenient(v, &[]), Number::parse_lenient(oldest, &[])) {
-        (Some(v), Some(oldest)) => v >= oldest,
-        _ => true,
-    }
+    Some(Number::parse_lenient(v, &[])? >= Number::parse_lenient(oldest, &[])?)
 }
 
 /// The versions of a mod that could run, best first: the most stable channel,

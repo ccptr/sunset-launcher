@@ -139,6 +139,9 @@ pub fn change(change: &Change) -> String {
         text.push_str("  Nothing that shows: the lock is written again.\n");
     }
     text.push_str(&blockers(&change.passed_over));
+    for warning in &change.warnings {
+        let _ = writeln!(text, "  Warning: {warning}.");
+    }
     text.trim_end().to_owned()
 }
 

@@ -607,7 +607,10 @@ store as they're read. A `.mrpack` is read like this:
   that isn't HTTPS, a loader the launcher can't install, more than one loader, and
   more than 8 GiB unpacked in all.
 - **The loader version** a pack names is the oldest the instance runs; the
-  instance's own loader policy picks from there up.
+  instance's own loader policy picks from there up. Versions are compared by
+  their places in the loader's list, or by number when one isn't listed. When
+  one has no number either, the loader picked is taken to be new enough, and
+  the update warns that it may not be.
 - **Optional files** are asked about when there's a terminal, all at once in a
   list; those turned off go into `[pack] disabled`, and a later version only asks
   about new ones. Without a terminal they're installed, unless a flag says not to.

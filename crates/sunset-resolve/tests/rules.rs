@@ -1149,6 +1149,21 @@ fn the_loader_is_no_older_than_the_packs() {
 }
 
 #[test]
+fn a_loader_version_that_cant_be_compared_is_warned_about() {
+    let s = follow(PackPolicy::LATEST);
+    let ch = change(&s, None, &pack_naming("dev"));
+    assert_eq!(ch.lock.loader.unwrap().version, "0.18.1");
+    let warnings: Vec<String> = ch.warnings.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        warnings,
+        ["the pack modrinth:pack names Fabric Loader dev, and it can't be told whether 0.18.1 \
+          is as new; if the game doesn't start, a newer loader may help"]
+    );
+    assert!(change(&s, None, &pack_naming("0.18.1")).warnings.is_empty());
+    assert!(change(&s, None, &pack_naming("0.16.0")).warnings.is_empty());
+}
+
+#[test]
 fn a_pack_version_that_needs_a_newer_loader_is_passed_over() {
     let mut c = pack_naming("0.17.0");
     let mut s = follow(PackPolicy::LATEST);

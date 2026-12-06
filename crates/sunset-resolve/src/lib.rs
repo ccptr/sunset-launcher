@@ -11,7 +11,7 @@ mod search;
 
 pub use catalog::{Catalog, Snapshot};
 pub use diff::{ChangeKind, ContentChange, Diff, ModChange};
-pub use plan::{Blocker, Change, NeededFile, NeededKind, Plan, Why};
+pub use plan::{Blocker, Change, NeededFile, NeededKind, Plan, Warning, Why};
 
 use sunset_types::*;
 
