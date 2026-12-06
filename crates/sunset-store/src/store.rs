@@ -78,11 +78,23 @@ impl Store {
 
     /// Copies a file into the store.
     pub fn import(&self, file: &Path) -> Result<FileHash, Error> {
-        let mut from = File::open(file).map_err(|e| file_error(file, e))?;
+        let from = File::open(file).map_err(|e| file_error(file, e))?;
+        self.import_from(from).map_err(|e| match e {
+            Error::Read(e) => file_error(file, e),
+            e => e,
+        })
+    }
+
+    /// Puts what `from` reads into the store. Its errors are [`Error::Read`].
+    pub fn import_from(&self, from: impl Read) -> Result<FileHash, Error> {
+        let mut from = Tagged { inner: from, failed: None };
         let part = Temp(self.incoming());
         let error = |e| file_error(&part.0, e);
         let mut to = File::create_new(&part.0).map_err(error)?;
-        let hash = hash_into(&mut from, &mut to).map_err(|e| file_error(file, e))?;
+        let hash = match hash_into(&mut from, &mut to) {
+            Ok(hash) => hash,
+            Err(e) => return Err(from.failed.take().map_or_else(|| error(e), Error::Read)),
+        };
         // On disk before it gets its name, so a name never stands for half a file.
         to.sync_all().map_err(error)?;
         drop(to);
@@ -171,6 +183,22 @@ impl Store {
 struct Cached {
     format: u32,
     meta: Option<JarMeta>,
+}
+
+/// A reader that remembers its own error, to tell it from the writer's.
+struct Tagged<R> {
+    inner: R,
+    failed: Option<io::Error>,
+}
+
+impl<R: Read> Read for Tagged<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf).map_err(|e| {
+            let kind = e.kind();
+            self.failed = Some(e);
+            io::Error::from(kind)
+        })
+    }
 }
 
 /// A file deleted when this is dropped, if it's still there.

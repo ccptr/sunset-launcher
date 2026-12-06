@@ -1021,6 +1021,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sunset-pack"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "sunset-store",
+ "sunset-types",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "sunset-resolve"
 version = "0.1.0"
 dependencies = [

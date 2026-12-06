@@ -96,6 +96,25 @@ fn import_files_under_their_hash() {
     assert_eq!(leftovers(&dir), 0);
 }
 
+#[test]
+fn import_from_a_reader() {
+    let dir = Dir::new("import-from");
+    let store = dir.store();
+    let h = store.import_from(&b"hello"[..]).unwrap();
+    assert_eq!(h, hash(b"hello"));
+    assert_eq!(fs::read(store.path(&h)).unwrap(), b"hello");
+
+    struct Failing;
+    impl std::io::Read for Failing {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("bad CRC"))
+        }
+    }
+    let error = store.import_from(Failing).unwrap_err();
+    assert!(matches!(&error, Error::Read(e) if e.to_string() == "bad CRC"), "{error}");
+    assert_eq!(leftovers(&dir), 0);
+}
+
 /// Makes it look as if it was last written to a while ago.
 fn age(path: &Path, seconds: u64) {
     let time = SystemTime::now() - Duration::from_secs(seconds);

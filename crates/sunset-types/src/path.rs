@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -52,6 +53,30 @@ impl FromStr for PackPath {
 }
 
 serde_as_string!(PackPath);
+
+/// Two paths that are in each other's place: the same on a file system that
+/// ignores case, or one where the other's folder would be.
+pub fn overlap<'a>(
+    paths: impl IntoIterator<Item = &'a PackPath>,
+) -> Option<(&'a PackPath, &'a PackPath)> {
+    let mut seen = HashMap::new();
+    let mut all = Vec::new();
+    for path in paths {
+        let folded = path.folded();
+        if let Some(other) = seen.insert(folded.clone(), path) {
+            return Some((other, path));
+        }
+        all.push((folded, path));
+    }
+    for (folded, path) in &all {
+        for (i, _) in folded.match_indices('/') {
+            if let Some(other) = seen.get(&folded[..i]) {
+                return Some((other, path));
+            }
+        }
+    }
+    None
+}
 
 /// Whether file systems that ignore case could take one for the other. Uppercase
 /// also catches letters that only have it in common, such as `ſ` and `s`.
@@ -135,6 +160,26 @@ mod tests {
         for path in ["mods", "mods/a.jar", "Mods/a.jar", "mod\u{17f}/a.jar", "mods/1.21/a.jar"] {
             assert!(path.parse::<PackPath>().is_err(), "{path:?}");
         }
+    }
+
+    #[test]
+    fn overlaps() {
+        let paths =
+            |list: &[&str]| -> Vec<PackPath> { list.iter().map(|p| p.parse().unwrap()).collect() };
+        let found = |list: &[&str]| {
+            let paths = paths(list);
+            overlap(&paths).map(|(a, b)| (a.to_string(), b.to_string()))
+        };
+        assert_eq!(
+            found(&["config/a.json", "config/b.json", "config"]),
+            Some(("config".into(), "config/a.json".into()))
+        );
+        assert_eq!(
+            found(&["config/A.json", "config/a.json"]),
+            Some(("config/A.json".into(), "config/a.json".into()))
+        );
+        assert_eq!(found(&["Config", "config/a/b"]), Some(("Config".into(), "config/a/b".into())));
+        assert_eq!(found(&["config/a", "config/ab", "configs/a"]), None);
     }
 
     #[test]

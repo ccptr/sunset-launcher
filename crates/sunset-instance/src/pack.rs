@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The files a pack has outside `mods/`, which are changed as part of a commit.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sunset_store::{Store, hash_file};
-use sunset_types::{FileHash, Lock, ModKey, PackFile, PackPath};
+use sunset_types::{FileHash, Lock, ModKey, PackFile, PackPath, overlap};
 
 use crate::{Error, check, file};
 
@@ -171,22 +171,10 @@ fn worlds(files: &[PackFile]) -> BTreeMap<PackPath, Vec<PackFile>> {
 /// Not everything can be installed if two files have the same path, or one is
 /// where another has a folder.
 fn refuse_overlaps(files: &[PackFile]) -> Result<(), Error> {
-    let mut seen = HashMap::new();
-    let overlap = |a: &PackPath, b: &PackPath| Error::Overlap(a.clone(), b.clone());
-    for file in files {
-        if let Some(other) = seen.insert(file.path.folded(), &file.path) {
-            return Err(overlap(other, &file.path));
-        }
+    match overlap(files.iter().map(|f| &f.path)) {
+        Some((a, b)) => Err(Error::Overlap(a.clone(), b.clone())),
+        None => Ok(()),
     }
-    for file in files {
-        let folded = file.path.folded();
-        for (i, _) in folded.match_indices('/') {
-            if let Some(other) = seen.get(&folded[..i]) {
-                return Err(overlap(other, &file.path));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// What there is at a path.

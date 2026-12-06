@@ -18,6 +18,7 @@ sunset-launch = { path = "crates/sunset-launch" }
 sunset-loader = { path = "crates/sunset-loader" }
 sunset-modrinth = { path = "crates/sunset-modrinth" }
 sunset-mojang = { path = "crates/sunset-mojang" }
+sunset-pack = { path = "crates/sunset-pack" }
 sunset-net = { path = "crates/sunset-net" }
 sunset-resolve = { path = "crates/sunset-resolve" }
 sunset-store = { path = "crates/sunset-store" }

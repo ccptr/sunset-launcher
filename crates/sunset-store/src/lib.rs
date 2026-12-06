@@ -21,6 +21,8 @@ pub enum Error {
     Missing { hash: FileHash },
     #[error("{hash} has been changed in the store")]
     Damaged { hash: FileHash },
+    #[error("{0}")]
+    Read(io::Error),
     #[error("{hash}: {source}")]
     Jar { hash: FileHash, source: JarError },
 }

@@ -580,6 +580,31 @@ folders before the journal is removed.
   rolled back, as the game writes to them all the time and mixing two versions
   would break one.
 
+### Reading packs
+
+`sunset-pack` reads a pack version's file into one model, whichever platform it
+comes from: its game version, its loader and the loader version it names, the
+jars it puts in `mods/`, and its other files, each with a hash, a size, where it
+comes from and whether it's optional. Files the pack has inside it go into the
+store as they're read. A `.mrpack` is read like this:
+
+- **Order.** The index's files, then `overrides/`, then `client-overrides/`; a
+  later file replaces an earlier one at the same path, also one that differs only
+  in case. `server-overrides/` and files the index marks unsupported on the
+  client are left out, as the launcher only starts clients.
+- **`mods/`.** A `.jar` directly in it is one of the pack's mods. Anything else
+  there (a readme, a folder) is left out and reported: the loader wouldn't read
+  it, and `mods/` is assembled by the launcher.
+- **Refused:** a path a pack can't have (see [Pack files](#pack-files)), two files
+  in each other's place, a link, a file to download with no SHA-512 or with a link
+  that isn't HTTPS, a loader the launcher can't install, more than one loader, and
+  more than 8 GiB unpacked in all.
+- **The loader version** a pack names is the oldest the instance runs; the
+  instance's own loader policy picks from there up.
+- **Optional files** are asked about when there's a terminal, all at once in a
+  list; those turned off go into `[pack] disabled`, and a later version only asks
+  about new ones. Without a terminal they're installed, unless a flag says not to.
+
 ### Backups
 
 A backup is a `.tar.zst` of a world's folder, named by the time in UTC with `-`

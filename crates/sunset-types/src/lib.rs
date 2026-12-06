@@ -20,7 +20,7 @@ pub use hash::{FileHash, Sha1Hash};
 pub use id::{FileName, GameVersionId, ModKey, Source, VersionId};
 pub use lock::*;
 pub use number::{Number, NumberRange};
-pub use path::PackPath;
+pub use path::{PackPath, overlap};
 pub use policy::*;
 pub use predicate::Predicate;
 pub use session::{Session, Token};
