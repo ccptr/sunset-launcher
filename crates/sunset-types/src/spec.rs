@@ -60,7 +60,8 @@ pub struct PackSpec {
     pub policy: PackPolicy,
     pub version: Option<VersionId>,
     pub droppable: Droppable,
-    /// Mod ids (or keys) the user turned off in the pack.
+    /// What the user turned off in the pack: mod ids or keys, and the paths of
+    /// its other files.
     pub disabled: Vec<String>,
 }
 

@@ -37,6 +37,7 @@ pub struct Platforms {
     pub offline: bool,
     /// Asking about it fails.
     pub failing: Option<ModKey>,
+    pub packs: BTreeMap<ModKey, Vec<RemotePack>>,
 }
 
 #[derive(Default)]
@@ -133,6 +134,19 @@ impl Sources for Fake {
         Ok(all.filter(|r| ids.contains(&r.version.id)).cloned().collect())
     }
 
+    fn pack_versions(&self, key: &ModKey) -> Result<Option<Vec<RemotePack>>, Error> {
+        self.offline()?;
+        Ok(self.now().packs.get(key).cloned())
+    }
+
+    fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error> {
+        self.offline()?;
+        let now = self.now();
+        let all = now.versions.values().flatten();
+        let found = all.filter(|r| r.version.file.is_some_and(|h| hashes.contains(&h)));
+        Ok(found.map(|r| (r.file.hash, r.clone())).collect())
+    }
+
     fn download(
         &self,
         downloads: &[Download],
@@ -219,6 +233,94 @@ impl Platforms {
     }
 }
 
+/// A file in a pack.
+pub enum InPack {
+    /// In its index, to be downloaded.
+    Listed { path: &'static str, bytes: Vec<u8>, optional: bool },
+    /// In its `overrides/`.
+    Inside { path: &'static str, bytes: Vec<u8> },
+}
+
+impl InPack {
+    pub fn listed(path: &'static str, bytes: impl Into<Vec<u8>>) -> Self {
+        Self::Listed { path, bytes: bytes.into(), optional: false }
+    }
+
+    pub fn optional(path: &'static str, bytes: impl Into<Vec<u8>>) -> Self {
+        Self::Listed { path, bytes: bytes.into(), optional: true }
+    }
+
+    pub fn inside(path: &'static str, bytes: impl Into<Vec<u8>>) -> Self {
+        Self::Inside { path, bytes: bytes.into() }
+    }
+}
+
+pub fn sha512(bytes: &[u8]) -> FileHash {
+    FileHash::from_bytes(Sha512::digest(bytes).into())
+}
+
+impl Platforms {
+    /// Version `n` of the pack `name`, made for `game` and Fabric Loader 0.18.1.
+    pub fn add_pack(&mut self, name: &str, n: u32, game: &str, files: Vec<InPack>) {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let mut listed = Vec::new();
+        for file in files {
+            match file {
+                InPack::Listed { path, bytes, optional } => {
+                    let url = format!("https://example.com/{name}-{n}/{path}");
+                    let side = if optional { "optional" } else { "required" };
+                    listed.push(serde_json::json!({
+                        "path": path,
+                        "hashes": { "sha512": sha512(&bytes).to_hex() },
+                        "env": { "client": side, "server": "required" },
+                        "downloads": [url],
+                        "fileSize": bytes.len(),
+                    }));
+                    self.files.insert(url, bytes);
+                }
+                InPack::Inside { path, bytes } => {
+                    zip.start_file(format!("overrides/{path}"), SimpleFileOptions::default())
+                        .unwrap();
+                    zip.write_all(&bytes).unwrap();
+                }
+            }
+        }
+        let index = serde_json::json!({
+            "formatVersion": 1,
+            "game": "minecraft",
+            "versionId": format!("{n}.0"),
+            "name": name,
+            "files": listed,
+            "dependencies": { "minecraft": game, "fabric-loader": "0.18.1" },
+        });
+        zip.start_file("modrinth.index.json", SimpleFileOptions::default()).unwrap();
+        zip.write_all(index.to_string().as_bytes()).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+
+        let file_name: FileName = format!("{name}-{n}.mrpack").parse().unwrap();
+        let url = format!("https://example.com/{file_name}");
+        let hash = sha512(&bytes);
+        let version = PackVersion {
+            id: format!("{name}-{n}").into(),
+            number: format!("{n}.0"),
+            channel: Channel::Release,
+            published: Timestamp::from_second(i64::from(n)).unwrap(),
+            game_versions: vec![game.into()],
+            loaders: vec![Loader::Fabric],
+            manual_download: false,
+            contents: None,
+        };
+        let file = RemoteFile { url: url.clone(), name: file_name, size: bytes.len() as u64, hash };
+        self.packs.entry(key(name)).or_default().push(RemotePack { version, file });
+        self.files.insert(url, bytes);
+    }
+
+    /// The jar of a version added with `add`.
+    pub fn jar_of(&self, version: &str) -> Vec<u8> {
+        self.files[&self.url(version)].clone()
+    }
+}
+
 /// A launcher of its own, removed afterwards.
 pub struct Test {
     pub folder: PathBuf,
@@ -292,6 +394,23 @@ impl Test {
         });
         let result = job.wait().unwrap();
         (result, rx.try_iter().collect())
+    }
+
+    /// Gives the instance the pack `name`, which the game version follows.
+    pub fn follow_pack(&self, name: &str) {
+        let claim = self.instance.claim(self.launcher.store()).unwrap();
+        claim
+            .edit(|spec| {
+                spec.game.policy = GamePolicy::FollowPack;
+                spec.pack = Some(PackSpec {
+                    key: key(name),
+                    policy: PackPolicy::LATEST,
+                    version: None,
+                    droppable: Droppable::Auto,
+                    disabled: Vec::new(),
+                });
+            })
+            .unwrap();
     }
 
     pub fn update(&self) -> Result<Updated, UpdateError> {

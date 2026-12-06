@@ -155,7 +155,11 @@ pub(crate) fn attempt<'a>(
                     version_id: version.id.clone(),
                     version_number: version.number.clone(),
                     status: PackStatus::Active,
-                    files: version.contents.as_ref().map_or_else(Vec::new, |c| c.files.clone()),
+                    files: version.contents.as_ref().map_or_else(Vec::new, |c| {
+                        // Optional ones the user turned off are left out.
+                        let on = |f: &&PackFile| !pack.disabled.contains(&f.path.to_string());
+                        c.files.iter().filter(on).cloned().collect()
+                    }),
                 });
             }
             Err(why) => {

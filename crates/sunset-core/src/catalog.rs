@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::File;
 use std::panic;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
 use jiff::Timestamp;
 use sunset_loader::FabricVersions;
 use sunset_modrinth::RemoteFile;
-use sunset_net::Cancel;
+use sunset_net::{Cancel, Checksum, Download};
 use sunset_resolve::Catalog;
 use sunset_store::Store;
 use sunset_types::{
-    Channel, FileHash, GamePolicy, GameVersion, GameVersionId, Jar, Loader, LoaderVersion, Lock,
-    ModKey, ModVersion, PackVersion, Sides, Spec, VersionId,
+    Channel, FileHash, GamePolicy, GameVersion, GameVersionId, Group, Jar, Loader, LoaderVersion,
+    Lock, ModKey, ModVersion, PackVersion, Sides, Spec, VersionId,
 };
 
+use crate::pack::{self, Notes};
 use crate::{Remote, Sources, UpdateError};
 
 /// What exists for one instance, as far as is known: what its platforms list, and
@@ -24,8 +27,46 @@ pub(crate) struct Known {
     games: Vec<GameVersion>,
     fabric: Option<FabricVersions>,
     mods: BTreeMap<ModKey, Vec<ModVersion>>,
+    /// The pack's versions; those read have their contents.
+    packs: BTreeMap<ModKey, Vec<PackVersion>>,
+    /// The file of each pack version.
+    pack_files: HashMap<VersionId, FileHash>,
+    /// What else there is to know about each pack version read.
+    notes: HashMap<VersionId, Notes>,
     /// Where to download each file.
-    files: HashMap<FileHash, RemoteFile>,
+    files: HashMap<FileHash, Fetch>,
+    /// What the instance's mods are for.
+    loader: Option<Loader>,
+    /// The game versions the instance may move to.
+    relevant: BTreeSet<GameVersionId>,
+}
+
+/// Where a file can be downloaded from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fetch {
+    /// Tried in order.
+    pub urls: Vec<String>,
+    /// What it's called, to say which one can't be downloaded.
+    pub name: String,
+    pub size: u64,
+    pub hash: FileHash,
+}
+
+impl Fetch {
+    pub fn download(&self, to: PathBuf) -> Download {
+        Download {
+            urls: self.urls.clone(),
+            to,
+            checksum: Some(Checksum::Sha512(self.hash)),
+            size: Some(self.size),
+        }
+    }
+}
+
+impl From<RemoteFile> for Fetch {
+    fn from(file: RemoteFile) -> Self {
+        Self { urls: vec![file.url], name: file.name.to_string(), size: file.size, hash: file.hash }
+    }
 }
 
 impl Catalog for Known {
@@ -44,8 +85,8 @@ impl Catalog for Known {
         self.mods.get(key).map_or(&[], Vec::as_slice)
     }
 
-    fn pack_versions(&self, _: &ModKey) -> &[PackVersion] {
-        &[]
+    fn pack_versions(&self, key: &ModKey) -> &[PackVersion] {
+        self.packs.get(key).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -59,82 +100,45 @@ impl Known {
         lock: Option<&Lock>,
         cancel: &Cancel,
     ) -> Result<Self, UpdateError> {
-        if spec.pack.is_some() {
-            return Err(UpdateError::NotYet("modpacks"));
-        }
         let loader = spec.loader.as_ref().map(|l| l.kind);
-        let mut known = Self { games: sources.game_versions()?, ..Self::default() };
+        let games = sources.game_versions()?;
+        let relevant = relevant(spec, lock, &games);
+        let mut known = Self { games, loader, relevant, ..Self::default() };
         known.fabric = match loader {
             Some(Loader::Fabric) => Some(sources.fabric()?),
             Some(Loader::NeoForge) => return Err(UpdateError::NotYet("NeoForge")),
             None => None,
         };
-        let relevant = relevant(spec, lock, &known.games);
+        if let Some(pack) = &spec.pack {
+            let found = sources.pack_versions(&pack.key)?.unwrap_or_default();
+            let mut versions = Vec::new();
+            for remote in found {
+                known.pack_files.insert(remote.version.id.clone(), remote.file.hash);
+                known.files.insert(remote.file.hash, remote.file.into());
+                versions.push(remote.version);
+            }
+            known.packs.insert(pack.key.clone(), versions);
+        }
 
         // A mod's versions are for the loader, resource and shader packs' for any.
+        // The pack's mods are what its file says, once it's read.
         let mut queue = Vec::new();
         let content = spec.resource_packs.iter().chain(&spec.shader_packs).map(|m| &m.key);
         queue.extend(spec.mods.iter().map(|m| (m.key.clone(), loader)));
         queue.extend(content.map(|key| (key.clone(), None)));
         if let Some(lock) = lock {
             let content = lock.resource_packs.iter().chain(&lock.shader_packs);
-            queue.extend(lock.mods.iter().map(|m| (m.key.clone(), loader)));
+            let mods = lock.mods.iter().filter(|m| m.group == Group::User);
+            queue.extend(mods.map(|m| (m.key.clone(), loader)));
             queue.extend(content.map(|c| (c.key.clone(), None)));
         }
-        let in_spec = |key: &ModKey| {
-            spec.mods
-                .iter()
-                .chain(&spec.resource_packs)
-                .chain(&spec.shader_packs)
-                .find(|m| m.key == *key)
-        };
-        // In rounds: what is named, then what that requires, and so on.
-        while !queue.is_empty() {
-            if cancel.is_cancelled() {
-                return Err(UpdateError::Cancelled);
-            }
-            let mut asks: Vec<(ModKey, Option<Loader>)> = Vec::new();
-            for (key, filter) in queue.drain(..) {
-                if known.mods.contains_key(&key) || asks.iter().any(|(k, _)| *k == key) {
-                    continue;
-                }
-                match &key {
-                    ModKey::Modrinth(_) => asks.push((key, filter)),
-                    ModKey::Local(hash) => {
-                        let versions = match in_spec(&key) {
-                            Some(m) => vec![local(store, hash, m.file_name.clone())?],
-                            // It's gone, and nothing can depend on it.
-                            None => Vec::new(),
-                        };
-                        known.mods.insert(key, versions);
-                    }
-                    ModKey::CurseForge(_) if in_spec(&key).is_some() => {
-                        return Err(UpdateError::NotYet("CurseForge"));
-                    }
-                    ModKey::CurseForge(_) => {
-                        known.mods.insert(key, Vec::new());
-                    }
-                }
-            }
-            let found = versions_of(sources, &asks, cancel)?;
-            for ((key, filter), found) in asks.into_iter().zip(found) {
-                let mut versions = Vec::new();
-                for remote in found.into_iter().filter(|r| r.key == key) {
-                    versions.push(known.add(store, remote, filter.is_some()));
-                }
-                // A dependency of one that may be chosen.
-                let wanted = versions.iter().filter(|v| {
-                    filter.is_some() && v.game_versions.iter().any(|g| relevant.contains(g))
-                });
-                queue.extend(wanted.flat_map(|v| &v.requires).map(|r| (r.clone(), filter)));
-                known.mods.insert(key, versions);
-            }
-        }
+        known.fetch_mods(sources, store, spec, queue, cancel)?;
 
         // Those the lock names that their platform no longer lists.
         let mut gone = Vec::new();
         if let Some(lock) = lock {
-            let locked = lock.mods.iter().map(|m| (&m.key, &m.version_id));
+            let mods = lock.mods.iter().filter(|m| m.group == Group::User);
+            let locked = mods.map(|m| (&m.key, &m.version_id));
             let content = lock.resource_packs.iter().chain(&lock.shader_packs);
             for (key, id) in locked.chain(content.map(|c| (&c.key, &c.version_id))) {
                 let listed = known.mod_versions(key).iter().any(|v| Some(&v.id) == id.as_ref());
@@ -155,14 +159,127 @@ impl Known {
         Ok(known)
     }
 
+    /// The versions of those in `queue`, and in rounds what they require.
+    fn fetch_mods(
+        &mut self,
+        sources: &dyn Sources,
+        store: &Store,
+        spec: &Spec,
+        mut queue: Vec<(ModKey, Option<Loader>)>,
+        cancel: &Cancel,
+    ) -> Result<(), UpdateError> {
+        let in_spec = |key: &ModKey| {
+            spec.mods
+                .iter()
+                .chain(&spec.resource_packs)
+                .chain(&spec.shader_packs)
+                .find(|m| m.key == *key)
+        };
+        // In rounds: what is named, then what that requires, and so on.
+        while !queue.is_empty() {
+            if cancel.is_cancelled() {
+                return Err(UpdateError::Cancelled);
+            }
+            let mut asks: Vec<(ModKey, Option<Loader>)> = Vec::new();
+            for (key, filter) in queue.drain(..) {
+                if self.mods.contains_key(&key) || asks.iter().any(|(k, _)| *k == key) {
+                    continue;
+                }
+                match &key {
+                    ModKey::Modrinth(_) => asks.push((key, filter)),
+                    ModKey::Local(hash) => {
+                        let versions = match in_spec(&key) {
+                            Some(m) => vec![local(store, hash, m.file_name.clone())?],
+                            // It's gone, or the pack's, and nothing can depend on it.
+                            None => Vec::new(),
+                        };
+                        self.mods.insert(key, versions);
+                    }
+                    ModKey::CurseForge(_) if in_spec(&key).is_some() => {
+                        return Err(UpdateError::NotYet("CurseForge"));
+                    }
+                    ModKey::CurseForge(_) => {
+                        self.mods.insert(key, Vec::new());
+                    }
+                }
+            }
+            let found = versions_of(sources, &asks, cancel)?;
+            for ((key, filter), found) in asks.into_iter().zip(found) {
+                let mut versions = Vec::new();
+                for remote in found.into_iter().filter(|r| r.key == key) {
+                    versions.push(self.add(store, remote, filter.is_some()));
+                }
+                // A dependency of one that may be chosen.
+                let wanted = versions.iter().filter(|v| {
+                    filter.is_some() && v.game_versions.iter().any(|g| self.relevant.contains(g))
+                });
+                queue.extend(wanted.flat_map(|v| &v.requires).map(|r| (r.clone(), filter)));
+                self.mods.insert(key, versions);
+            }
+        }
+        Ok(())
+    }
+
+    /// The file of a pack version.
+    pub fn pack_file(&self, id: &VersionId) -> Option<FileHash> {
+        self.pack_files.get(id).copied()
+    }
+
+    /// What else is known about a pack version, once it's read.
+    pub fn notes(&self, id: &VersionId) -> Option<&Notes> {
+        self.notes.get(id)
+    }
+
+    /// Reads a pack version's file, which is in the store, and looks up its jars.
+    /// What they require that the pack doesn't have is fetched as well.
+    pub fn read_pack(
+        &mut self,
+        sources: &dyn Sources,
+        store: &Store,
+        spec: &Spec,
+        key: &ModKey,
+        id: &VersionId,
+        cancel: &Cancel,
+    ) -> Result<(), UpdateError> {
+        let hash = self.pack_file(id).ok_or(UpdateError::AskedAgain)?;
+        let path = store.path(&hash);
+        let file =
+            File::open(&path).map_err(|source| sunset_store::Error::File { path, source })?;
+        let pack = sunset_pack::read_mrpack(file, store).map_err(|source| UpdateError::Pack {
+            pack: key.clone(),
+            version: id.clone(),
+            source: Box::new(source),
+        })?;
+        let jars: Vec<FileHash> = pack.mods.iter().map(|m| m.hash).collect();
+        let found = sources.versions_by_hash(&jars)?;
+        let read = pack::read(store, pack, found);
+        for fetch in read.fetch {
+            self.files.entry(fetch.hash).or_insert(fetch);
+        }
+        let has = |k: &ModKey| read.contents.mods.iter().any(|m| m.key == *k);
+        let requires = read.contents.mods.iter().flat_map(|m| &m.version.requires);
+        let queue = requires.filter(|r| !has(r)).map(|r| (r.clone(), self.loader)).collect();
+        let versions = self.packs.get_mut(key).into_iter().flatten();
+        let version = versions.into_iter().find(|v| v.id == *id).ok_or(UpdateError::AskedAgain)?;
+        version.contents = Some(read.contents);
+        self.notes.insert(id.clone(), read.notes);
+        self.fetch_mods(sources, store, spec, queue, cancel)
+    }
+
     /// Where to get a file, if it can be downloaded.
-    pub fn file(&self, hash: &FileHash) -> Option<&RemoteFile> {
+    pub fn file(&self, hash: &FileHash) -> Option<&Fetch> {
         self.files.get(hash)
     }
 
-    /// The file of a version.
+    /// The file of a version, the platform's or one a pack has.
     pub fn version_file(&self, key: &ModKey, id: &VersionId) -> Option<FileHash> {
-        self.mod_versions(key).iter().find(|v| v.id == *id)?.file
+        let packs = self.pack_mods().filter(|m| m.key == *key).map(|m| &m.version);
+        self.mod_versions(key).iter().chain(packs).find(|v| v.id == *id)?.file
+    }
+
+    fn pack_mods(&self) -> impl Iterator<Item = &sunset_types::PackMod> {
+        let read = self.packs.values().flatten().filter_map(|v| v.contents.as_ref());
+        read.flat_map(|c| &c.mods)
     }
 
     /// What the jar with this hash says, now that it's in the store.
@@ -173,8 +290,13 @@ impl Known {
             Err(sunset_store::Error::Jar { .. }) => Jar::NoMetadata,
             Err(e) => return Err(e.into()),
         };
-        let all = self.mods.values_mut().flatten();
+        let packs = self.packs.values_mut().flatten().filter_map(|v| v.contents.as_mut());
+        let pack_mods = packs.flat_map(|c| &mut c.mods).map(|m| &mut m.version);
+        let all = self.mods.values_mut().flatten().chain(pack_mods);
         for version in all.filter(|v| v.file.as_ref() == Some(hash)) {
+            if let (Some(meta), true) = (jar.meta(), version.number.is_empty()) {
+                version.number.clone_from(&meta.version);
+            }
             version.jar = jar.clone();
         }
         Ok(())
@@ -185,17 +307,22 @@ impl Known {
     fn add(&mut self, store: &Store, remote: Remote, is_mod: bool) -> ModVersion {
         let mut version = remote.version;
         if let (true, Some(hash)) = (is_mod, version.file) {
-            version.jar = match store.jar(&hash) {
-                Ok(jar) => jar,
-                Err(sunset_store::Error::Jar { .. }) => Jar::NoMetadata,
-                // Not downloaded, or damaged: downloaded again when needed.
-                Err(_) => Jar::Unread,
-            };
-            self.files.insert(hash, remote.file);
-        } else if let Some(hash) = version.file {
-            self.files.insert(hash, remote.file);
+            version.jar = stored_jar(store, &hash);
+        }
+        if let Some(hash) = version.file {
+            self.files.insert(hash, remote.file.into());
         }
         version
+    }
+}
+
+/// What a jar in the store says. `Unread` if it isn't there, or is damaged: it's
+/// downloaded again when needed.
+pub(crate) fn stored_jar(store: &Store, hash: &FileHash) -> Jar {
+    match store.jar(hash) {
+        Ok(jar) => jar,
+        Err(sunset_store::Error::Jar { .. }) => Jar::NoMetadata,
+        Err(_) => Jar::Unread,
     }
 }
 

@@ -194,7 +194,7 @@ source = "modrinth"              # modrinth | curseforge
 project = "abc123"
 policy = { pack = "3.x", channel = "release" }   # see "Version ranges"
 droppable = "auto"               # auto | yes | no
-disabled = ["sodium-extra"]      # the user's overlay: mod ids or keys
+disabled = ["sodium-extra"]      # the user's overlay: mod ids, keys or file paths
 # version = "Xy12…"              # with policy "exact"; absent = what's installed
 
 [[mod]]
@@ -361,6 +361,14 @@ are known by their hash, and the user's own are their own only version. So are
 the jars of a pack that no platform knows: they are mods of the pack like any
 other, keyed `local:sha512:…`. It gets
 them through a `Sources` trait, so the update is tested without a network.
+
+A pack's versions are listed, but none is read until resolving asks for it.
+Then its file is downloaded and read (see [Reading packs](#reading-packs)), and
+its jars are looked up on Modrinth by hash, all in one request: those it knows
+are its versions, whatever the pack calls the file. The pack's mods aren't asked
+about one by one, as a pack can have hundreds; only what they require and the
+pack doesn't have is fetched, as for the user's mods. A pack version's file is
+read again on each update, as nothing is kept of it but the files in the store.
 
 ### `resolve()`
 
@@ -612,8 +620,13 @@ store as they're read. A `.mrpack` is read like this:
   one has no number either, the loader picked is taken to be new enough, and
   the update warns that it may not be.
 - **Optional files** are asked about when there's a terminal, all at once in a
-  list; those turned off go into `[pack] disabled`, and a later version only asks
-  about new ones. Without a terminal they're installed, unless a flag says not to.
+  list; those turned off go into `[pack] disabled`, a mod by its key and another
+  file by its path, and a later version only asks about new ones: those neither
+  turned off nor in the lock. Without a terminal they're installed, unless a flag
+  says not to. The question comes once resolving has settled on a pack version,
+  so only that version's files are asked about; what is turned off then resolves
+  again. Unanswered, nothing changes.
+- **Left out** of `mods/` is reported when a pack version is installed.
 
 ### Backups
 

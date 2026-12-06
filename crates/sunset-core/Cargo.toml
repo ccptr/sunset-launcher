@@ -19,6 +19,7 @@ sunset-loader.workspace = true
 sunset-modrinth.workspace = true
 sunset-mojang.workspace = true
 sunset-net.workspace = true
+sunset-pack.workspace = true
 sunset-resolve.workspace = true
 sunset-store.workspace = true
 sunset-types.workspace = true

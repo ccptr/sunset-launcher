@@ -116,6 +116,16 @@ fn changed(changed: &Changed) -> String {
         let n = count(changed.backups.len(), "world was", "worlds were");
         let _ = writeln!(text, "  {n} backed up first.");
     }
+    if !changed.turned_off.is_empty() {
+        let _ = writeln!(text, "  Turned off in the pack: {}.", changed.turned_off.join(", "));
+    }
+    if !changed.left_out.is_empty() {
+        let _ = writeln!(
+            text,
+            "  Left out of the pack's mods/, as the loader wouldn't read them: {}.",
+            changed.left_out.join(", ")
+        );
+    }
     for kept in &changed.kept {
         let _ = writeln!(text, "  Your edits to {} were kept.", kept.path.display());
         if let Some(new) = &kept.pack_new {

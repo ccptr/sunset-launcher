@@ -110,6 +110,7 @@ fn a_world_that_cant_be_backed_up_stops_the_bump_unless_skipped() {
     let answering = |go_on: Option<bool>| {
         move |q: &Question| match q {
             Question::BackUp(ask) => ask.answer(Vec::new()),
+            Question::Optional(_) => unreachable!("there is no pack"),
             Question::Update(_) => unreachable!("updates don't launch"),
             Question::NotBackedUp(ask) => {
                 if let Some(go_on) = go_on {

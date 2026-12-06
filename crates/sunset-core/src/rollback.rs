@@ -56,5 +56,7 @@ pub(crate) fn rollback(
         passed_over: Vec::new(),
         warnings: Vec::new(),
     };
-    Ok(RolledBack::Done(Box::new(Changed { change, backups, kept: all, pruned })))
+    let (turned_off, left_out) = (Vec::new(), Vec::new());
+    let changed = Changed { change, turned_off, left_out, backups, kept: all, pruned };
+    Ok(RolledBack::Done(Box::new(changed)))
 }

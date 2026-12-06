@@ -927,6 +927,7 @@ dependencies = [
  "sunset-modrinth",
  "sunset-mojang",
  "sunset-net",
+ "sunset-pack",
  "sunset-resolve",
  "sunset-store",
  "sunset-types",

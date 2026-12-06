@@ -158,6 +158,16 @@ fn ask(screen: &mut Screen, question: Question, answers: &Answers) {
                 screen.say("--even-without-backups changes it anyway.");
             }
         }
+        // All of them, until there is a list to choose from.
+        Question::Optional(ask) => {
+            let names: Vec<&str> = ask.about().iter().map(|o| o.name.as_str()).collect();
+            screen.say(&format!(
+                "The pack's optional {} installed: {}.",
+                if names.len() == 1 { "file is" } else { "files are" },
+                names.join(", ")
+            ));
+            ask.answer(Vec::new());
+        }
         Question::Update(ask) => {
             screen.say(&format!("There is an update:\n{}", print::change(ask.about())));
             if let Some(when) = answers.update {

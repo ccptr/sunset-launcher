@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use sunset_instance::{Backup, Claim, Import, Kept, NotBackedUp};
 use sunset_net::{BatchError, Download, Event as NetEvent};
-use sunset_resolve::{Blocker, Change, Plan, resolve};
+use sunset_resolve::{Blocker, Change, NeededKind, Plan, resolve};
 use sunset_store::Health;
-use sunset_types::{FileHash, Lock, Status};
+use sunset_types::{FileHash, Group, Lock, ModKey, PackStatus, Spec, Status, VersionId};
 
 use crate::catalog::Known;
 use crate::jobs::{EventKind, JobCtx, Step};
-use crate::{Launcher, Question};
+use crate::{Launcher, OptionalFile, Question};
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -29,6 +29,8 @@ pub enum UpdateError {
     Download { file: String, error: BatchError },
     #[error("{0} can't be updated yet")]
     NotYet(&'static str),
+    #[error("version {version} of the pack {pack} can't be read: {source}")]
+    Pack { pack: ModKey, version: VersionId, source: Box<sunset_pack::Error> },
     #[error("the update was cancelled")]
     Cancelled,
     /// A bug in resolving.
@@ -67,6 +69,11 @@ pub enum Outcome {
 #[derive(Debug)]
 pub struct Changed {
     pub change: Change,
+    /// What the user turned off of the pack's optional files.
+    pub turned_off: Vec<String>,
+    /// What the pack's new version has in `mods/` that isn't a jar there, which
+    /// the loader wouldn't read.
+    pub left_out: Vec<String>,
     /// Made before the game version changed.
     pub backups: Vec<Backup>,
     /// The pack's files that were edited, and kept.
@@ -92,7 +99,7 @@ pub(crate) fn update(
 /// How far an update gets without changing the instance.
 pub(crate) enum Planned {
     Done(Updated),
-    Pending(Pending),
+    Pending(Box<Pending>),
 }
 
 /// A change that has been worked out, but not made.
@@ -101,6 +108,9 @@ pub(crate) struct Pending {
     recovered: Vec<Kept>,
     known: Known,
     pub change: Box<Change>,
+    /// Added to `[pack] disabled` with the change.
+    turned_off: Vec<String>,
+    left_out: Vec<String>,
 }
 
 /// Takes in the user's jars, and works out what changes.
@@ -113,21 +123,26 @@ pub(crate) fn plan(
     let recovered = claim.recovered().to_vec();
     ctx.send(EventKind::Step(Step::Importing));
     let imported = claim.import(store)?;
-    let spec = claim.spec()?;
+    let mut spec = claim.spec()?;
     let lock = claim.lock()?;
     if lock.as_ref().is_some_and(|lock| lock.game.held) {
         return Ok(Planned::Done(Updated { imported, recovered, outcome: Outcome::Held }));
     }
 
     ctx.send(EventKind::Step(Step::Fetching));
-    let mut known = Known::fetch(launcher.sources(), store, &spec, lock.as_ref(), ctx.cancel())?;
+    let sources = launcher.sources();
+    let mut known = Known::fetch(sources, store, &spec, lock.as_ref(), ctx.cancel())?;
 
     ctx.send(EventKind::Step(Step::Resolving));
     let mut given = HashSet::new();
+    let mut asked = false;
+    let mut turned_off = Vec::new();
     let change = loop {
         let files = match resolve(&spec, lock.as_ref(), &known) {
             Plan::NeedsFiles(files) => files,
             Plan::UpToDate { passed_over } => {
+                // What the lock has already: only the answer is new.
+                turn_off(claim, &turned_off)?;
                 let outcome = Outcome::UpToDate { passed_over };
                 return Ok(Planned::Done(Updated { imported, recovered, outcome }));
             }
@@ -135,23 +150,81 @@ pub(crate) fn plan(
                 let outcome = Outcome::Blocked(why);
                 return Ok(Planned::Done(Updated { imported, recovered, outcome }));
             }
-            Plan::Change(change) => break change,
+            Plan::Change(change) if asked => break change,
+            Plan::Change(change) => {
+                // Once, about the pack version it comes to.
+                asked = true;
+                let new = new_optional(&known, &spec, lock.as_ref(), &change.lock);
+                if new.is_empty() {
+                    break change;
+                }
+                let Some(off) = answer(ctx, ctx.ask(new, Question::Optional))? else {
+                    let outcome = Outcome::Unanswered;
+                    return Ok(Planned::Done(Updated { imported, recovered, outcome }));
+                };
+                if off.is_empty() {
+                    break change;
+                }
+                if let Some(pack) = &mut spec.pack {
+                    pack.disabled.extend(off.iter().cloned());
+                }
+                turned_off = off;
+                continue;
+            }
         };
         if files.iter().any(|f| f.manual) {
             return Err(UpdateError::NotYet("files that have to be downloaded by hand"));
         }
-        let hashes: Vec<FileHash> =
-            files.iter().filter_map(|f| known.version_file(&f.key, &f.version)).collect();
-        if hashes.is_empty() || !hashes.iter().all(|hash| given.insert(*hash)) {
+        let file = |f: &sunset_resolve::NeededFile| match f.kind {
+            NeededKind::Pack => known.pack_file(&f.version),
+            _ => known.version_file(&f.key, &f.version),
+        };
+        let found: Vec<_> = files.iter().filter_map(|f| Some((f, file(f)?))).collect();
+        if found.is_empty() || !found.iter().all(|(_, hash)| given.insert(*hash)) {
             return Err(UpdateError::AskedAgain);
         }
+        let hashes: Vec<FileHash> = found.iter().map(|(_, hash)| *hash).collect();
         download(launcher, &known, &hashes, ctx)?;
         ctx.send(EventKind::Step(Step::Resolving));
-        for hash in &hashes {
-            known.read(store, hash)?;
+        for (f, hash) in found {
+            match f.kind {
+                NeededKind::Pack => {
+                    known.read_pack(sources, store, &spec, &f.key, &f.version, ctx.cancel())?;
+                }
+                _ => known.read(store, &hash)?,
+            }
         }
     };
-    Ok(Planned::Pending(Pending { imported, recovered, known, change }))
+    let left_out = match (&change.lock.pack, lock.as_ref().and_then(|l| l.pack.as_ref())) {
+        (Some(new), old) if old.is_none_or(|old| old.version_id != new.version_id) => {
+            known.notes(&new.version_id).map_or_else(Vec::new, |n| n.left_out.clone())
+        }
+        _ => Vec::new(),
+    };
+    let pending = Pending { imported, recovered, known, change, turned_off, left_out };
+    Ok(Planned::Pending(Box::new(pending)))
+}
+
+/// The optional files of the pack version `new` comes to that weren't asked
+/// about before: those neither turned off nor in the old lock.
+fn new_optional(known: &Known, spec: &Spec, old: Option<&Lock>, new: &Lock) -> Vec<OptionalFile> {
+    let (Some(pack), Some(locked)) = (&spec.pack, &new.pack) else { return Vec::new() };
+    if locked.status != PackStatus::Active {
+        return Vec::new();
+    }
+    let Some(notes) = known.notes(&locked.version_id) else { return Vec::new() };
+    let old = old.filter(|old| old.pack.as_ref().is_some_and(|p| p.key == pack.key));
+    let had = |id: &str| {
+        old.is_some_and(|old| {
+            let mods = old.mods.iter().filter(|m| m.group == Group::Pack);
+            let files = old.pack.iter().flat_map(|p| &p.files);
+            mods.map(|m| m.key.to_string())
+                .chain(files.map(|f| f.path.to_string()))
+                .any(|x| x == id)
+        })
+    };
+    let new = notes.optional.iter().filter(|o| !pack.disabled.contains(&o.id) && !had(&o.id));
+    new.cloned().collect()
 }
 
 impl Pending {
@@ -169,7 +242,7 @@ impl Pending {
         claim: &Claim,
         ctx: &JobCtx,
     ) -> Result<Updated, UpdateError> {
-        let Self { imported, recovered, change, .. } = self;
+        let Self { imported, recovered, change, turned_off, left_out, .. } = self;
         let mut backups = Vec::new();
         if change.diff.game.is_some() {
             match back_up(claim, ctx)? {
@@ -182,20 +255,39 @@ impl Pending {
             return Err(UpdateError::Cancelled);
         }
         ctx.send(EventKind::Step(Step::Committing));
+        turn_off(claim, &turned_off)?;
         let store = launcher.store();
         let kept = claim.commit(store, change.lock.clone())?;
         let pruned = prune(launcher, claim, &backups)?;
-        let changed = Changed { change: *change, backups, kept, pruned };
+        let change = *change;
+        let changed = Changed { change, turned_off, left_out, backups, kept, pruned };
         Ok(Updated { imported, recovered, outcome: Outcome::Changed(Box::new(changed)) })
     }
 }
 
-/// The files of what is active. The pack's files would come here too.
+/// Adds what the user turned off to `[pack] disabled`.
+fn turn_off(claim: &Claim, off: &[String]) -> Result<(), UpdateError> {
+    if off.is_empty() {
+        return Ok(());
+    }
+    claim.edit(|spec| {
+        if let Some(pack) = &mut spec.pack {
+            let new: Vec<String> =
+                off.iter().filter(|d| !pack.disabled.contains(d)).cloned().collect();
+            pack.disabled.extend(new);
+        }
+    })?;
+    Ok(())
+}
+
+/// The files of what is active, the pack's included.
 fn files(lock: &Lock) -> Vec<FileHash> {
     let mods = lock.mods.iter().filter(|m| m.status == Status::Active).map(|m| m.file);
     let content = lock.resource_packs.iter().chain(&lock.shader_packs);
     let content = content.filter(|c| c.status == Status::Active).map(|c| c.file);
-    mods.chain(content).flatten().collect()
+    let pack = lock.pack.iter().filter(|p| p.status == PackStatus::Active);
+    let pack = pack.flat_map(|p| &p.files).map(|f| Some(f.hash));
+    mods.chain(content).chain(pack).flatten().collect()
 }
 
 /// Gets into the store those that aren't there, or are damaged. Those that can't
@@ -214,7 +306,7 @@ fn download(
         if store.check(hash)? != Health::Good && downloads.iter().all(|d| d.to != store.path(hash))
         {
             downloads.push(file.download(store.path(hash)));
-            names.push(file.name.to_string());
+            names.push(file.name.clone());
         }
     }
     if downloads.is_empty() {

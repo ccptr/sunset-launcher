@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use sunset_loader::{Fabric, FabricVersions, LoaderError, Profile};
 use sunset_modrinth::{Filter, Modrinth, Project, RemoteFile};
 use sunset_mojang::{Entry, JavaIndex, Manifest, Mojang};
 use sunset_net::{BatchError, Cancel, Client, Download, Error, Event, download_all};
-use sunset_types::{FileName, GameVersion, GameVersionId, Loader, ModKey, ModVersion, VersionId};
+use sunset_types::{
+    FileHash, FileName, GameVersion, GameVersionId, Loader, ModKey, ModVersion, PackVersion,
+    VersionId,
+};
 
 use crate::meta::Meta;
 
@@ -43,6 +47,14 @@ pub trait Sources: Send + Sync {
     /// Those that still exist, of any project.
     fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error>;
 
+    /// A pack's versions that the launcher can install. `None` if there is no
+    /// such project, or its platform isn't asked.
+    fn pack_versions(&self, key: &ModKey) -> Result<Option<Vec<RemotePack>>, Error>;
+
+    /// The versions that files are, for those a platform knows. Each version's
+    /// file is the one asked about.
+    fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error>;
+
     /// As [`download_all`].
     fn download(
         &self,
@@ -57,6 +69,13 @@ pub trait Sources: Send + Sync {
 pub struct Remote {
     pub key: ModKey,
     pub version: ModVersion,
+    pub file: RemoteFile,
+}
+
+/// A version of a pack, still unread, and where its file is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePack {
+    pub version: PackVersion,
     pub file: RemoteFile,
 }
 
@@ -133,6 +152,19 @@ impl Sources for Online {
 
     fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error> {
         Ok(self.modrinth.versions_by_id(ids)?.into_iter().map(remote).collect())
+    }
+
+    fn pack_versions(&self, key: &ModKey) -> Result<Option<Vec<RemotePack>>, Error> {
+        let ModKey::Modrinth(id) = key else { return Ok(None) };
+        let found = self.modrinth.versions(id, &Filter::default())?;
+        let pack =
+            |v: sunset_modrinth::Version| Some(RemotePack { version: v.pack()?, file: v.file });
+        Ok(found.map(|list| list.into_iter().filter_map(pack).collect()))
+    }
+
+    fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error> {
+        let found = self.modrinth.versions_by_hash(hashes)?;
+        Ok(found.into_iter().map(|(hash, v)| (hash, remote(v))).collect())
     }
 
     fn download(

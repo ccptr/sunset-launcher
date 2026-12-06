@@ -1229,6 +1229,21 @@ fn a_packs_own_jars_are_known_by_their_hash() {
 }
 
 #[test]
+fn a_packs_files_the_user_turned_off_are_left_out() {
+    let mut c = with_pack(G);
+    let file = |path: &str, n: u8| PackFile {
+        path: path.parse().unwrap(),
+        hash: FileHash::from_bytes([n; 64]),
+    };
+    let contents = c.packs.get_mut(&key("pack")).unwrap()[0].contents.as_mut().unwrap();
+    contents.files = vec![file("config/a.toml", 1), file("resourcepacks/b.zip", 2)];
+    let mut s = with(GamePolicy::LatestRelease, PackPolicy::LATEST, &[]);
+    s.pack.as_mut().unwrap().disabled = vec!["resourcepacks/b.zip".into()];
+    let lock = install(&s, &c);
+    assert_eq!(lock.pack.unwrap().files, [file("config/a.toml", 1)]);
+}
+
+#[test]
 fn removing_or_replacing_the_pack_forgets_its_mods() {
     let mut c = with_pack(G);
     let mut s = with(GamePolicy::LatestRelease, PackPolicy::LATEST, &[]);

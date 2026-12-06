@@ -24,6 +24,20 @@ pub enum Question {
     NotBackedUp(Ask<Vec<NotBackedUp>, bool>),
     /// A launch found this update. Answer with when to make it.
     Update(Ask<Change, WhenToUpdate>),
+    /// The pack lets the player go without these, and they weren't asked about
+    /// before. Answer with the ids of those to turn off.
+    Optional(Ask<Vec<OptionalFile>, Vec<String>>),
+}
+
+/// A file of the pack's that the player can go without.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionalFile {
+    /// What turns it off in `[pack] disabled`: a mod's key, or the path of
+    /// another file.
+    pub id: String,
+    /// A mod's file name, or where another file goes.
+    pub name: String,
+    pub is_mod: bool,
 }
 
 /// A question about `T`, answered with an `A`.
