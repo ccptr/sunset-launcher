@@ -10,6 +10,7 @@ mod launch;
 mod loader;
 mod meta;
 mod pack;
+mod pack_edit;
 mod question;
 mod rollback;
 mod settings;
@@ -20,11 +21,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub use add::{AddError, Added, Content};
+pub use add::{AddError, Added, Content, Made};
 pub use dirs::Dirs;
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use loader::{LoaderSet, SetLoaderError};
+pub use pack_edit::{Chosen, PackError, Removed};
 pub use question::{Ask, OptionalFile, Question};
 pub use rollback::RolledBack;
 pub use settings::{Backups, Settings};
@@ -32,7 +34,7 @@ pub use sources::{Online, Remote, RemotePack, Sources};
 use sunset_instance::{InstanceId, Instances};
 use sunset_net::Client;
 use sunset_store::Store;
-use sunset_types::LoaderSpec;
+use sunset_types::{LoaderSpec, Spec};
 pub use update::{Changed, Outcome, UnreadablePack, UpdateError, Updated};
 
 /// How many jobs run at once.
@@ -107,9 +109,25 @@ impl Launcher {
         })
     }
 
-    /// Adds mods, resource packs and shader packs from Modrinth to an
+    /// Makes an instance from `spec`, with the Modrinth pack `pack` (a slug, id
+    /// or page) if given, as [`add`](Self::add) adds one. The first update or
+    /// launch installs it.
+    pub fn create(
+        &self,
+        spec: Spec,
+        pack: Option<String>,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Made, AddError>> {
+        let launcher = self.clone();
+        self.jobs()
+            .spawn(None, on_event, move |ctx| add::create(&launcher, spec, pack.as_deref(), ctx))
+    }
+
+    /// Adds mods, resource packs, shader packs and a pack from Modrinth to an
     /// instance's `instance.toml`, by their slugs, ids or pages. If one can't be
-    /// added, none are. The next update installs them.
+    /// added, none are. The next update installs them. An instance has one pack
+    /// at most. A pack gives a vanilla instance the loader it runs on, and makes
+    /// a game version that isn't pinned follow the pack's.
     pub fn add(
         &self,
         id: InstanceId,
@@ -136,6 +154,36 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             loader::set_loader(&launcher, &claim, loader, ctx)
+        })
+    }
+
+    /// Asks again about all of the installed pack version's optional files,
+    /// with those turned off unticked, and keeps the answer in `[pack]
+    /// disabled`. The next update installs it.
+    pub fn choose_optional(
+        &self,
+        id: InstanceId,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Chosen, PackError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            pack_edit::choose_optional(&launcher, &claim, ctx)
+        })
+    }
+
+    /// Takes an instance's pack away; the next update takes out its files. A
+    /// game version that followed the pack stays on the one installed. `None`
+    /// if it had no pack.
+    pub fn remove_pack(
+        &self,
+        id: InstanceId,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Option<Removed>, PackError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |_| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            pack_edit::remove(&claim)
         })
     }
 

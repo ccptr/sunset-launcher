@@ -3,6 +3,7 @@
 
 mod accounts;
 mod args;
+mod choose;
 mod follow;
 mod print;
 
@@ -11,14 +12,16 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use sunset_auth::Accounts;
-use sunset_core::{AddError, Content, Dirs, LaunchOptions, Launcher, Player, RolledBack};
+use sunset_core::{
+    AddError, Chosen, Content, Dirs, LaunchOptions, Launcher, PackError, Player, RolledBack,
+};
 use sunset_instance::InstanceId;
 use sunset_net::{Client, Config};
 use sunset_types::{
     BackupSpec, GamePolicy, GameSpec, JavaSpec, Loader, LoaderPolicy, LoaderSpec, Spec, UpdateSpec,
 };
 
-use crate::args::{Cli, Command, LoaderArg, LoaderChoice};
+use crate::args::{Cli, Command, LoaderArg, LoaderChoice, PackAction};
 use crate::follow::{Answers, events, follow};
 
 pub type Fail = Box<dyn Error>;
@@ -43,6 +46,7 @@ fn run(command: Command) -> Result<ExitCode, Fail> {
         Command::Update(update) => self::update(&launcher, update),
         Command::Launch(launch) => self::launch(&launcher, launch),
         Command::Loader(set) => loader(&launcher, set),
+        Command::Pack(pack) => self::pack(&launcher, pack),
         Command::Rollback(rollback) => self::rollback(&launcher, rollback),
         Command::Resume { instance } => resume(&launcher, instance),
         Command::Accounts { action } => accounts::run(&launcher, action),
@@ -80,9 +84,14 @@ fn make(launcher: &Launcher, new: args::New) -> Result<ExitCode, Fail> {
         updates: UpdateSpec::default(),
         backups: BackupSpec::default(),
     };
-    let instance = launcher.instances().create(&spec)?;
-    let id = instance.id();
-    println!("Made {id}, in {}.", instance.folder().display());
+    let (on_event, events) = events();
+    let job = launcher.create(spec, new.pack, on_event);
+    let made = follow(job, events, &Answers::default())??;
+    let id = made.id;
+    println!("Made {id}, in {}.", made.folder.display());
+    if let Some(pack) = &made.pack {
+        println!("{}", print::pack_added(pack));
+    }
     println!("`sunset launch {id}` installs and plays it.");
     Ok(ExitCode::SUCCESS)
 }
@@ -107,11 +116,14 @@ fn list(launcher: &Launcher) -> Result<ExitCode, Fail> {
 fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
     let (on_event, events) = events();
     let job = launcher.add(add.instance.clone(), add.projects, on_event);
-    let backups = args::Backups::default();
-    let answers = Answers { backups: &backups, update: None, quiet: true };
+    let answers = Answers::default();
     let added = match follow(job, events, &answers)? {
         Err(error @ AddError::NoLoader { .. }) => {
             return Err(format!("{error}, with `sunset loader {} fabric`", add.instance).into());
+        }
+        Err(error @ AddError::OtherPack { .. }) => {
+            let id = &add.instance;
+            return Err(format!("{error}: `sunset pack {id} remove` takes it away").into());
         }
         added => added?,
     };
@@ -120,10 +132,12 @@ fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
             Content::Mod => "mod",
             Content::ResourcePack => "resource pack",
             Content::ShaderPack => "shader pack",
+            Content::Pack => "modpack",
         };
-        match added.already {
-            true => println!("{} ({what}) was already there.", added.title),
-            false => println!("Added {} ({what}).", added.title),
+        match (added.already, added.content) {
+            (true, _) => println!("{} ({what}) was already there.", added.title),
+            (false, Content::Pack) => println!("{}", print::pack_added(added)),
+            (false, _) => println!("Added {} ({what}).", added.title),
         }
     }
     if added.iter().any(|added| !added.already) {
@@ -147,10 +161,57 @@ fn loader(launcher: &Launcher, set: args::SetLoader) -> Result<ExitCode, Fail> {
     };
     let (on_event, events) = events();
     let job = launcher.set_loader(id.clone(), loader, on_event);
-    let backups = args::Backups::default();
-    let answers = Answers { backups: &backups, update: None, quiet: true };
+    let answers = Answers::default();
     let set = follow(job, events, &answers)??;
     println!("{}", print::loader_set(id.as_str(), &set));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn pack(launcher: &Launcher, pack: args::Pack) -> Result<ExitCode, Fail> {
+    let id = pack.instance;
+    match pack.action.unwrap_or(PackAction::Show) {
+        PackAction::Show => {
+            let instance = launcher.instances().get(&id)?;
+            println!("{}", print::pack(id.as_str(), &instance.spec()?, instance.lock()?.as_ref()));
+        }
+        PackAction::Optional { which } => {
+            // An update installs them all then; here that would undo choices.
+            if which.is_none() && !choose::can_ask() {
+                let error = "there is no terminal to choose in: `all` or `none` says which";
+                return Err(format!("{error}, as in `sunset pack {id} optional none`").into());
+            }
+            let (on_event, events) = events();
+            let job = launcher.choose_optional(id.clone(), on_event);
+            let answers = Answers { optional: which, ..Answers::default() };
+            match follow(job, events, &answers)? {
+                Ok(Chosen::Done { changed: true, .. }) => {
+                    println!("`sunset update {id}` installs what is ticked, and removes the rest.");
+                }
+                Ok(Chosen::Done { changed: false, .. }) => println!("Nothing changed."),
+                Ok(Chosen::NoneOptional) => {
+                    println!("The installed version of the pack has no optional files.");
+                }
+                Ok(Chosen::Unanswered) => {
+                    println!("Nothing changed, as the question went unanswered.");
+                    return Ok(ExitCode::FAILURE);
+                }
+                Err(PackError::NoPack) => {
+                    return Err(
+                        format!("{id} has no modpack: `sunset add {id} <pack>` adds one").into()
+                    );
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        PackAction::Remove => {
+            let (on_event, events) = events();
+            let job = launcher.remove_pack(id.clone(), on_event);
+            match follow(job, events, &Answers::default())?? {
+                Some(removed) => println!("{}", print::pack_removed(id.as_str(), &removed)),
+                None => println!("{id} has no modpack: nothing changed."),
+            }
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -162,7 +223,8 @@ fn update(launcher: &Launcher, update: args::Update) -> Result<ExitCode, Fail> {
     if ids.is_empty() {
         println!("There are no instances to update.");
     }
-    let answers = Answers { backups: &update.backups, update: None, quiet: true };
+    let answers =
+        Answers { backups: &update.backups, optional: update.optional, ..Answers::default() };
     let mut failed = false;
     // One after another, so that their questions don't mix.
     for id in ids {
@@ -197,7 +259,12 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
     let options = LaunchOptions { update, player };
     let (on_event, events) = events();
     let job = launcher.launch(launch.instance.clone(), options, on_event);
-    let answers = Answers { backups: &launch.backups, update, quiet: launch.quiet };
+    let answers = Answers {
+        backups: &launch.backups,
+        update,
+        optional: launch.optional,
+        quiet: launch.quiet,
+    };
     let played = follow(job, events, &answers)??;
     match &played.update {
         Some(Ok(updated)) => eprintln!("{}", print::updated(launch.instance.as_str(), updated)),
@@ -224,7 +291,7 @@ fn rollback(launcher: &Launcher, rollback: args::Rollback) -> Result<ExitCode, F
     let id = rollback.instance;
     let (on_event, events) = events();
     let job = launcher.rollback(id.clone(), on_event);
-    let answers = Answers { backups: &rollback.backups, update: None, quiet: true };
+    let answers = Answers { backups: &rollback.backups, ..Answers::default() };
     let rolled_back = follow(job, events, &answers)??;
     println!("{}", print::rolled_back(id.as_str(), &rolled_back));
     Ok(match rolled_back {
@@ -236,8 +303,7 @@ fn rollback(launcher: &Launcher, rollback: args::Rollback) -> Result<ExitCode, F
 fn resume(launcher: &Launcher, id: InstanceId) -> Result<ExitCode, Fail> {
     let (on_event, events) = events();
     let job = launcher.resume(id.clone(), on_event);
-    let backups = args::Backups::default();
-    let answers = Answers { backups: &backups, update: None, quiet: true };
+    let answers = Answers::default();
     match follow(job, events, &answers)?? {
         true => println!("{id} is updated again, from its next update or launch."),
         false => println!("{id} wasn't held: nothing changed."),

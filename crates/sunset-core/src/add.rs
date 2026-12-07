@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Adding mods, resource packs and shader packs to an instance's
-//! `instance.toml`. The next update installs them.
+//! Adding mods, resource packs, shader packs and a pack to an instance's
+//! `instance.toml`, and making instances. The next update installs them.
 
-use sunset_instance::Claim;
+use std::path::PathBuf;
+
+use sunset_instance::{Claim, InstanceId};
 use sunset_modrinth::{Kind, Project};
-use sunset_types::{ModKey, ModSpec, Spec};
+use sunset_types::{
+    Droppable, GamePolicy, Loader, LoaderPolicy, LoaderSpec, ModKey, ModSpec, PackPolicy, PackSpec,
+    Spec,
+};
 
 use crate::Launcher;
 use crate::jobs::{EventKind, JobCtx, Step};
@@ -15,6 +20,7 @@ pub enum Content {
     Mod,
     ResourcePack,
     ShaderPack,
+    Pack,
 }
 
 /// A project that was added, or was there already.
@@ -25,6 +31,19 @@ pub struct Added {
     pub content: Content,
     /// It was in `instance.toml` before, and nothing changed for it.
     pub already: bool,
+    /// The loader the instance was given, as a pack needs it.
+    pub loader: Option<Loader>,
+    /// A pack's: the game version now follows the pack's, instead of the latest.
+    pub follows: bool,
+}
+
+/// An instance that was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    pub id: InstanceId,
+    pub folder: PathBuf,
+    /// Its pack, if it was given one.
+    pub pack: Option<Added>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,14 +54,30 @@ pub enum AddError {
     Net(#[from] sunset_net::Error),
     #[error("Modrinth has no project {0}")]
     NotFound(String),
-    #[error("{title} isn't a mod, resource pack or shader pack")]
+    #[error("{title} isn't a mod, resource pack, shader pack or modpack")]
     Unsupported { title: String },
+    #[error("{title} isn't a modpack")]
+    NotAPack { title: String },
     #[error("{0} can't be added yet")]
     NotYet(&'static str),
     #[error("{title} is a mod, and the instance runs vanilla: give it a loader first")]
     NoLoader { title: String },
+    #[error("{title} has no version the launcher can install")]
+    NoPackVersions { title: String },
+    #[error("an instance has one pack at most, and this one has {has} already")]
+    OtherPack { has: ModKey },
+    #[error("an instance has one pack at most: {0} and {1} can't both be added")]
+    TwoPacks(String, String),
     #[error("adding was cancelled")]
     Cancelled,
+}
+
+/// A project to add, looked up.
+struct Found {
+    project: Project,
+    content: Content,
+    /// A pack's: the loader its newest version runs on.
+    loader: Option<Loader>,
 }
 
 /// Looks every one of `wanted` up first, so that if any can't be added, nothing
@@ -56,7 +91,7 @@ pub(crate) fn add(
 ) -> Result<Vec<Added>, AddError> {
     ctx.send(EventKind::Step(Step::Fetching));
     let spec = claim.spec()?;
-    let mut found = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     for (done, query) in wanted.iter().enumerate() {
         if ctx.cancel().is_cancelled() {
             return Err(AddError::Cancelled);
@@ -64,22 +99,116 @@ pub(crate) fn add(
         let project = find(launcher, query)?;
         let content = content(&project, &spec)?;
         // The same one, asked for twice, is added once.
-        if !found.iter().any(|(p, _): &(Project, _)| p.key == project.key) {
-            found.push((project, content));
+        if !found.iter().any(|f| f.project.key == project.key) {
+            let loader = match content {
+                Content::Pack => check_pack(&spec, &found, &project, launcher)?,
+                _ => None,
+            };
+            found.push(Found { project, content, loader });
         }
         ctx.send(EventKind::Progress { done: done + 1, of: wanted.len() });
     }
     let mut added = Vec::new();
     claim.edit(|spec| {
-        for (project, content) in found {
-            let already = has(spec, &project.key);
-            if !already {
-                list(spec, content).push(ModSpec::new(project.key.clone()));
-            }
-            added.push(Added { key: project.key, title: project.title, content, already });
+        for Found { project, content, loader } in found {
+            added.push(match content {
+                Content::Pack => put_pack(spec, project, loader),
+                _ => {
+                    let already = has(spec, &project.key);
+                    if !already && let Some(list) = list(spec, content) {
+                        list.push(ModSpec::new(project.key.clone()));
+                    }
+                    let (key, title) = (project.key, project.title);
+                    Added { key, title, content, already, loader: None, follows: false }
+                }
+            });
         }
     })?;
     Ok(added)
+}
+
+/// Makes an instance from `spec`, with the pack `pack` if given, looked up
+/// first.
+pub(crate) fn create(
+    launcher: &Launcher,
+    mut spec: Spec,
+    pack: Option<&str>,
+    ctx: &JobCtx,
+) -> Result<Made, AddError> {
+    let pack = match pack {
+        Some(query) => {
+            ctx.send(EventKind::Step(Step::Fetching));
+            let project = find(launcher, query)?;
+            if project.kind != Kind::Modpack {
+                return Err(AddError::NotAPack { title: project.title });
+            }
+            let loader = pack_loader(launcher, &project)?;
+            Some(put_pack(&mut spec, project, loader))
+        }
+        None => None,
+    };
+    if ctx.cancel().is_cancelled() {
+        return Err(AddError::Cancelled);
+    }
+    let instance = launcher.instances().create(&spec)?;
+    Ok(Made { id: instance.id().clone(), folder: instance.folder().to_owned(), pack })
+}
+
+/// That `project`, a pack, can be added to an instance with `spec` along with
+/// `found`. The loader it runs on.
+fn check_pack(
+    spec: &Spec,
+    found: &[Found],
+    project: &Project,
+    launcher: &Launcher,
+) -> Result<Option<Loader>, AddError> {
+    if let Some(has) = spec.pack.as_ref().filter(|p| p.key != project.key) {
+        return Err(AddError::OtherPack { has: has.key.clone() });
+    }
+    if let Some(other) = found.iter().find(|f| f.content == Content::Pack) {
+        return Err(AddError::TwoPacks(other.project.title.clone(), project.title.clone()));
+    }
+    pack_loader(launcher, project)
+}
+
+/// The loader the pack's newest version runs on, if any.
+fn pack_loader(launcher: &Launcher, project: &Project) -> Result<Option<Loader>, AddError> {
+    let versions = launcher.sources().pack_versions(&project.key)?.unwrap_or_default();
+    let newest = versions.iter().max_by_key(|v| v.version.published);
+    let no_versions = || AddError::NoPackVersions { title: project.title.clone() };
+    let loaders = &newest.ok_or_else(no_versions)?.version.loaders;
+    match loaders.first() {
+        None => Ok(None),
+        Some(_) if loaders.contains(&Loader::Fabric) => Ok(Some(Loader::Fabric)),
+        Some(_) => Err(AddError::NotYet("a NeoForge pack")),
+    }
+}
+
+/// Gives `spec` the pack, and the loader it runs on if it has none. A game
+/// version that isn't pinned follows the pack's from then on.
+fn put_pack(spec: &mut Spec, project: Project, loader: Option<Loader>) -> Added {
+    let (key, title) = (project.key, project.title);
+    if spec.pack.as_ref().is_some_and(|p| p.key == key) {
+        let content = Content::Pack;
+        return Added { key, title, content, already: true, loader: None, follows: false };
+    }
+    spec.pack = Some(PackSpec {
+        key: key.clone(),
+        policy: PackPolicy::LATEST,
+        version: None,
+        droppable: Droppable::Auto,
+        disabled: Vec::new(),
+    });
+    let follows =
+        matches!(spec.game.policy, GamePolicy::LatestRelease | GamePolicy::LatestSnapshot);
+    if follows {
+        spec.game.policy = GamePolicy::FollowPack;
+    }
+    let loader = loader.filter(|_| spec.loader.is_none());
+    if let Some(kind) = loader {
+        spec.loader = Some(LoaderSpec { kind, policy: LoaderPolicy::Latest, version: None });
+    }
+    Added { key, title, content: Content::Pack, already: false, loader, follows }
 }
 
 fn find(launcher: &Launcher, query: &str) -> Result<Project, AddError> {
@@ -122,7 +251,7 @@ fn content(project: &Project, spec: &Spec) -> Result<Content, AddError> {
         Kind::Mod => Ok(Content::Mod),
         Kind::ResourcePack => Ok(Content::ResourcePack),
         Kind::ShaderPack => Ok(Content::ShaderPack),
-        Kind::Modpack => Err(AddError::NotYet("a modpack")),
+        Kind::Modpack => Ok(Content::Pack),
         Kind::Other => Err(AddError::Unsupported { title: title() }),
     }
 }
@@ -133,11 +262,13 @@ fn has(spec: &Spec, key: &ModKey) -> bool {
     pack || lists.iter().any(|list| list.iter().any(|m| m.key == *key))
 }
 
-fn list(spec: &mut Spec, content: Content) -> &mut Vec<ModSpec> {
+/// The list it goes on. A pack doesn't go on one.
+fn list(spec: &mut Spec, content: Content) -> Option<&mut Vec<ModSpec>> {
     match content {
-        Content::Mod => &mut spec.mods,
-        Content::ResourcePack => &mut spec.resource_packs,
-        Content::ShaderPack => &mut spec.shader_packs,
+        Content::Mod => Some(&mut spec.mods),
+        Content::ResourcePack => Some(&mut spec.resource_packs),
+        Content::ShaderPack => Some(&mut spec.shader_packs),
+        Content::Pack => None,
     }
 }
 

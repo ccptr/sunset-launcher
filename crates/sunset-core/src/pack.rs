@@ -75,7 +75,7 @@ impl Read {
             self.fetch.push(Fetch { urls, name: name.clone(), size: entry.size, hash: entry.hash });
         }
         if entry.optional {
-            self.notes.optional.push(OptionalFile { id, name, is_mod });
+            self.notes.optional.push(OptionalFile { id, name, is_mod, on: true });
         }
     }
 }

@@ -71,7 +71,8 @@ fn if_one_cant_be_added_none_are() {
     platforms(&t);
     let error = t.add(&["sodium", "nothing"]).unwrap_err();
     assert!(matches!(&error, AddError::NotFound(q) if q == "nothing"), "{error:?}");
-    assert!(matches!(t.add(&["sodium", "fabulously"]), Err(AddError::NotYet(_))));
+    // It has no versions.
+    assert!(matches!(t.add(&["sodium", "fabulously"]), Err(AddError::NoPackVersions { .. })));
     assert!(matches!(t.add(&["sodium", "plugin"]), Err(AddError::Unsupported { .. })));
     assert!(matches!(t.add(&["curseforge:394468"]), Err(AddError::NotYet(_))));
     assert!(t.spec().mods.is_empty());
@@ -94,4 +95,94 @@ fn offline_nothing_is_added() {
     t.fake.now().offline = true;
     assert!(matches!(t.add(&["sodium"]), Err(AddError::Net(_))));
     assert!(t.spec().mods.is_empty());
+}
+
+fn with_packs(t: &Test) {
+    platforms(t);
+    let mut now = t.fake.now();
+    now.project("other", Kind::Modpack);
+    now.add_pack_file("FABULOUSLY", 1, "1.21", Vec::new());
+    now.add_pack_file("OTHER", 1, "1.21", Vec::new());
+}
+
+#[test]
+fn a_pack_is_followed() {
+    let t = Test::new(&[]);
+    with_packs(&t);
+    let added = t.add(&["https://modrinth.com/modpack/fabulously"]).unwrap();
+    assert_eq!(added.len(), 1);
+    let added = &added[0];
+    assert_eq!((added.content, added.already, added.follows), (Content::Pack, false, true));
+    // It has Fabric already.
+    assert_eq!(added.loader, None);
+    let spec = t.spec();
+    assert_eq!(spec.pack.unwrap().key, key("FABULOUSLY"));
+    assert_eq!(spec.game.policy, GamePolicy::FollowPack);
+    // Again, nothing changes.
+    let again = t.add(&["fabulously"]).unwrap();
+    assert!(again[0].already);
+}
+
+#[test]
+fn a_pinned_game_version_stays() {
+    let t = Test::new(&[]);
+    with_packs(&t);
+    let claim = t.instance.claim(t.launcher.store()).unwrap();
+    claim
+        .edit(|spec| {
+            spec.game.policy = GamePolicy::Exact;
+            spec.game.version = Some("1.21".into());
+        })
+        .unwrap();
+    drop(claim);
+    let added = t.add(&["fabulously"]).unwrap();
+    assert!(!added[0].follows);
+    assert_eq!(t.spec().game.policy, GamePolicy::Exact);
+}
+
+#[test]
+fn a_pack_gives_a_vanilla_instance_its_loader() {
+    let t = Test::new(&[]);
+    with_packs(&t);
+    t.instance.claim(t.launcher.store()).unwrap().edit(|spec| spec.loader = None).unwrap();
+    let added = t.add(&["fabulously"]).unwrap();
+    assert_eq!(added[0].loader, Some(Loader::Fabric));
+    let loader = t.spec().loader.unwrap();
+    assert_eq!((loader.kind, loader.policy), (Loader::Fabric, LoaderPolicy::Latest));
+}
+
+#[test]
+fn an_instance_has_one_pack_at_most() {
+    let t = Test::new(&[]);
+    with_packs(&t);
+    let error = t.add(&["fabulously", "other"]).unwrap_err();
+    assert!(matches!(error, AddError::TwoPacks(..)), "{error:?}");
+    assert!(t.spec().pack.is_none());
+    t.add(&["fabulously"]).unwrap();
+    let error = t.add(&["sodium", "other"]).unwrap_err();
+    assert!(matches!(&error, AddError::OtherPack { has } if *has == key("FABULOUSLY")));
+    assert!(t.spec().mods.is_empty());
+}
+
+#[test]
+fn instances_are_made_with_their_pack() {
+    let t = Test::new(&[]);
+    with_packs(&t);
+    let mut spec = t.spec();
+    spec.name = "Packed".into();
+    spec.loader = None;
+    let made = t.launcher.create(spec.clone(), Some("fabulously".into()), |_| {});
+    let made = made.wait().unwrap().unwrap();
+    let pack = made.pack.unwrap();
+    assert_eq!((pack.loader, pack.follows), (Some(Loader::Fabric), true));
+    let instance = t.launcher.instances().get(&made.id).unwrap();
+    let made_spec = instance.spec().unwrap();
+    assert_eq!(made_spec.pack.unwrap().key, key("FABULOUSLY"));
+    assert_eq!(made_spec.game.policy, GamePolicy::FollowPack);
+
+    // A mod isn't a pack, and nothing is made.
+    spec.name = "Not packed".into();
+    let error = t.launcher.create(spec, Some("sodium".into()), |_| {}).wait().unwrap();
+    assert!(matches!(error, Err(AddError::NotAPack { .. })), "{error:?}");
+    assert_eq!(t.launcher.instances().list().unwrap().len(), 2);
 }

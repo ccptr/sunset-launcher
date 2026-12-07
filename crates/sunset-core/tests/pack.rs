@@ -244,3 +244,86 @@ fn a_pack_version_no_longer_listed_stays() {
     assert!(matches!(t.update().unwrap().outcome, Outcome::UpToDate { .. }));
     assert_eq!(t.lock().pack.unwrap().status, PackStatus::Active);
 }
+
+/// Chooses the pack's optional files again, turning `off` off, and gives what
+/// it asked about, with whether each was on.
+fn choose_turning_off(t: &Test, off: &[&str]) -> (Chosen, Vec<(String, bool)>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let off: Vec<String> = off.iter().map(|s| (*s).to_owned()).collect();
+    let job = t.launcher.choose_optional(t.id(), move |event| {
+        if let EventKind::Question(Question::Optional(ask)) = event.kind {
+            seen.lock().unwrap().extend(ask.about().iter().map(|o| (o.id.clone(), o.on)));
+            ask.answer(off.clone());
+        }
+    });
+    let chosen = job.wait().unwrap().unwrap();
+    let asked = asked.lock().unwrap().clone();
+    (chosen, asked)
+}
+
+#[test]
+fn optional_files_can_be_chosen_again() {
+    let x = InPack::optional("resourcepacks/x.zip", "x");
+    let y = InPack::optional("resourcepacks/y.zip", "y");
+    let t = with_pack(vec![x, y]);
+    let not_installed = t.launcher.choose_optional(t.id(), |_| {}).wait().unwrap();
+    assert!(matches!(not_installed, Err(PackError::NotInstalled)), "{not_installed:?}");
+    update_turning_off(&t, &["resourcepacks/x.zip"]);
+
+    // Asked about all of them, as they are; y is turned off too.
+    let (chosen, asked) = choose_turning_off(&t, &["resourcepacks/x.zip", "resourcepacks/y.zip"]);
+    let x = ("resourcepacks/x.zip".to_owned(), false);
+    let y = ("resourcepacks/y.zip".to_owned(), true);
+    assert_eq!(asked, [x, y]);
+    assert_eq!(chosen, Chosen::Done { on: 0, of: 2, changed: true });
+    let disabled = |t: &Test| t.instance.spec().unwrap().pack.unwrap().disabled;
+    assert_eq!(disabled(&t), ["resourcepacks/x.zip", "resourcepacks/y.zip"]);
+
+    // The same answer changes nothing; then x is turned on again.
+    let (chosen, _) = choose_turning_off(&t, &["resourcepacks/x.zip", "resourcepacks/y.zip"]);
+    assert_eq!(chosen, Chosen::Done { on: 0, of: 2, changed: false });
+    let (chosen, _) = choose_turning_off(&t, &["resourcepacks/y.zip"]);
+    assert_eq!(chosen, Chosen::Done { on: 1, of: 2, changed: true });
+    assert_eq!(disabled(&t), ["resourcepacks/y.zip"]);
+    // The next update installs it. It isn't in the lock, so it's asked about
+    // again.
+    let (outcome, asked) = update_turning_off(&t, &[]);
+    assert!(matches!(outcome, Outcome::Changed(_)), "{outcome:?}");
+    assert_eq!(asked, ["resourcepacks/x.zip"]);
+    assert!(t.instance.game().join("resourcepacks/x.zip").exists());
+
+    // Unanswered, nothing changes.
+    let unanswered = t.launcher.choose_optional(t.id(), |_| {}).wait().unwrap().unwrap();
+    assert_eq!(unanswered, Chosen::Unanswered);
+    assert_eq!(disabled(&t), ["resourcepacks/y.zip"]);
+}
+
+#[test]
+fn a_pack_without_optional_files_has_nothing_to_choose() {
+    let t = with_pack(Vec::new());
+    t.changed();
+    let (chosen, asked) = choose_turning_off(&t, &[]);
+    assert_eq!(chosen, Chosen::NoneOptional);
+    assert!(asked.is_empty());
+}
+
+#[test]
+fn removing_the_pack_keeps_the_game_version() {
+    let t = with_pack(Vec::new());
+    t.changed();
+    let removed = t.launcher.remove_pack(t.id(), |_| {}).wait().unwrap().unwrap().unwrap();
+    assert_eq!(removed.key, key("pack"));
+    assert_eq!(removed.pinned, Some(Some("26.1".into())));
+    let spec = t.instance.spec().unwrap();
+    assert!(spec.pack.is_none());
+    assert_eq!((spec.game.policy, spec.game.version), (GamePolicy::Exact, Some("26.1".into())));
+    // Its files go with the next update.
+    t.changed();
+    let lock = t.lock();
+    assert!(lock.pack.is_none());
+    assert!(pack_mods(&lock).is_empty());
+    assert!(!t.instance.game().join("config/a.toml").exists());
+    let again = t.launcher.remove_pack(t.id(), |_| {}).wait().unwrap().unwrap();
+    assert_eq!(again, None);
+}

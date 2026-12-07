@@ -24,8 +24,8 @@ pub enum Question {
     NotBackedUp(Ask<Vec<NotBackedUp>, bool>),
     /// A launch found this update. Answer with when to make it.
     Update(Ask<Change, WhenToUpdate>),
-    /// The pack lets the player go without these, and they weren't asked about
-    /// before. Answer with the ids of those to turn off.
+    /// The pack lets the player go without these: in an update, those that
+    /// weren't asked about before. Answer with the ids of those to turn off.
     Optional(Ask<Vec<OptionalFile>, Vec<String>>),
 }
 
@@ -38,6 +38,8 @@ pub struct OptionalFile {
     /// A mod's file name, or where another file goes.
     pub name: String,
     pub is_mod: bool,
+    /// It's installed now, or will be unless it's turned off.
+    pub on: bool,
 }
 
 /// A question about `T`, answered with an `A`.

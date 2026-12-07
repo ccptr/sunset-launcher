@@ -22,12 +22,15 @@ pub enum Command {
     New(New),
     /// Show the instances.
     List,
-    /// Add mods, resource packs or shader packs from Modrinth to an instance.
-    /// The next update installs them.
+    /// Add mods, resource packs, shader packs or a modpack from Modrinth to an
+    /// instance. The next update installs them.
     Add(Add),
     /// Give an instance a mod loader, change it, or take it away. The next
     /// update installs it.
     Loader(SetLoader),
+    /// Show an instance's modpack, choose its optional files again, or take it
+    /// away. `sunset add` gives an instance a modpack.
+    Pack(Pack),
     /// Check instances for updates, and make them.
     Update(Update),
     /// Play an instance, updating it first or afterwards as `at-launch` says.
@@ -57,8 +60,13 @@ pub struct New {
     #[arg(long, value_name = "VERSION")]
     pub game: Option<String>,
     /// Follow the latest snapshot, instead of the latest release.
-    #[arg(long, conflicts_with = "game")]
+    #[arg(long, conflicts_with_all = ["game", "pack"])]
     pub snapshots: bool,
+    /// Play this Modrinth modpack (its slug, id or page). The game version
+    /// follows the pack's, unless --game pins it, and the loader is the one the
+    /// pack runs on, unless --loader says.
+    #[arg(long, value_name = "PACK")]
+    pub pack: Option<String>,
     /// The loader that runs its mods. Without one, it runs vanilla.
     #[arg(long, value_enum)]
     pub loader: Option<LoaderArg>,
@@ -76,7 +84,9 @@ pub enum LoaderArg {
 pub struct Add {
     /// Its id, as `sunset list` shows it.
     pub instance: InstanceId,
-    /// Each a Modrinth project's slug or id, or its page on modrinth.com.
+    /// Each a Modrinth project's slug or id, or its page on modrinth.com. An
+    /// instance has one modpack at most; it gives a vanilla instance its loader,
+    /// and the game version follows it unless it's pinned.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
 }
@@ -102,6 +112,30 @@ pub enum LoaderChoice {
 }
 
 #[derive(Debug, Args)]
+pub struct Pack {
+    /// Its id, as `sunset list` shows it.
+    pub instance: InstanceId,
+    #[command(subcommand)]
+    pub action: Option<PackAction>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PackAction {
+    /// Show it. This is what `sunset pack <instance>` does on its own.
+    Show,
+    /// Choose again which of the installed version's optional files are
+    /// installed, in a list. The next update installs or removes them.
+    Optional {
+        /// Turn all or none of them on, without a list.
+        #[arg(value_enum)]
+        which: Option<Optional>,
+    },
+    /// Take the modpack away; the next update removes its mods and files. A
+    /// game version that followed it stays on the one installed.
+    Remove,
+}
+
+#[derive(Debug, Args)]
 pub struct Rollback {
     /// Its id, as `sunset list` shows it.
     pub instance: InstanceId,
@@ -115,6 +149,16 @@ pub struct Update {
     pub instances: Vec<InstanceId>,
     #[command(flatten)]
     pub backups: Backups,
+    /// Install all or none of a pack's optional files that weren't chosen
+    /// before, instead of choosing them in a list. Without a terminal, all are.
+    #[arg(long, value_enum, value_name = "WHICH")]
+    pub optional: Option<Optional>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Optional {
+    All,
+    None,
 }
 
 /// Every world is backed up before the game version changes, unless these say
@@ -154,6 +198,10 @@ pub struct Launch {
     pub quiet: bool,
     #[command(flatten)]
     pub backups: Backups,
+    /// Install all or none of a pack's optional files that weren't chosen
+    /// before, instead of choosing them in a list. Without a terminal, all are.
+    #[arg(long, value_enum, value_name = "WHICH")]
+    pub optional: Option<Optional>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -225,6 +273,16 @@ mod tests {
             panic!()
         };
         assert!(all);
+    }
+
+    #[test]
+    fn pack_takes_an_action_after_the_instance() {
+        let cli = Cli::try_parse_from(["sunset", "pack", "x"]).unwrap();
+        let Command::Pack(pack) = cli.command else { panic!() };
+        assert!(pack.action.is_none());
+        let cli = Cli::try_parse_from(["sunset", "pack", "x", "optional", "none"]).unwrap();
+        let Command::Pack(pack) = cli.command else { panic!() };
+        assert!(matches!(pack.action, Some(PackAction::Optional { which: Some(Optional::None) })));
     }
 
     #[test]

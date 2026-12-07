@@ -3,10 +3,13 @@
 
 use std::fmt::Write;
 
-use sunset_core::{Changed, LoaderSet, Outcome, RolledBack, Updated};
+use sunset_core::{Added, Changed, LoaderSet, Outcome, Removed, RolledBack, Updated};
 use sunset_instance::NotBackedUp;
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
-use sunset_types::{Loader, LoaderPolicy, LoaderSpec, Lock, Reason, ShadowedBy, Status};
+use sunset_types::{
+    GamePolicy, Loader, LoaderPolicy, LoaderSpec, Lock, PackStatus, Reason, ShadowedBy, Spec,
+    Status,
+};
 
 /// "1 world is", "2 worlds are".
 pub fn count(n: usize, one: &str, many: &str) -> String {
@@ -14,6 +17,57 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
         1 => format!("1 {one}"),
         n => format!("{n} {many}"),
     }
+}
+
+/// What adding a pack did.
+pub fn pack_added(added: &Added) -> String {
+    let mut text = format!("Added the modpack {}.", added.title);
+    if let Some(kind) = added.loader {
+        text.push_str(&format!(" It runs on {}, so the instance does too.", loader(kind)));
+    }
+    if added.follows {
+        text.push_str(" The game version follows the pack's.");
+    }
+    text
+}
+
+/// An instance's pack, as `instance.toml` and the lock say.
+pub fn pack(id: &str, spec: &Spec, lock: Option<&Lock>) -> String {
+    let Some(pack) = &spec.pack else {
+        return format!("{id} has no modpack. `sunset add {id} <pack>` adds one.");
+    };
+    let mut text = format!("{id}'s modpack is {}.", pack.key);
+    let locked = lock.and_then(|l| l.pack.as_ref()).filter(|l| l.key == pack.key);
+    let _ = match locked {
+        Some(locked) if locked.status == PackStatus::Active => {
+            write!(text, "\nVersion {} is installed.", locked.version_number)
+        }
+        Some(locked) => write!(
+            text,
+            "\nVersion {} is suspended: the instance runs without it for now.",
+            locked.version_number
+        ),
+        None => write!(text, "\nIt isn't installed yet."),
+    };
+    if spec.game.policy == GamePolicy::FollowPack {
+        text.push_str("\nThe game version follows the pack's.");
+    }
+    if !pack.disabled.is_empty() {
+        let _ = write!(text, "\nTurned off: {}.", pack.disabled.join(", "));
+    }
+    text
+}
+
+/// What taking a pack away did.
+pub fn pack_removed(id: &str, removed: &Removed) -> String {
+    let mut text = format!("{id} no longer has the modpack {}.", removed.key);
+    let _ = match &removed.pinned {
+        Some(Some(game)) => write!(text, " Its game version stays on {game}."),
+        Some(None) => write!(text, " Its game version follows the latest release."),
+        None => Ok(()),
+    };
+    let _ = write!(text, "\n`sunset update {id}` removes its mods and files.");
+    text
 }
 
 /// What an update did to an instance.

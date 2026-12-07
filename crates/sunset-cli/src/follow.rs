@@ -6,18 +6,30 @@ use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::sync::mpsc::{self, Receiver};
 
-use sunset_core::{Event, EventKind, JobHandle, Panicked, Question, Step, WhenToUpdate};
+use sunset_core::{
+    Event, EventKind, JobHandle, OptionalFile, Panicked, Question, Step, WhenToUpdate,
+};
 use sunset_instance::{NotBackedUp, World};
 
-use crate::args::Backups;
+use crate::args::{Backups, Optional};
+use crate::choose::{self, Choice};
 use crate::print;
 
 /// How questions are answered when the terminal isn't asked.
 pub struct Answers<'a> {
     pub backups: &'a Backups,
     pub update: Option<WhenToUpdate>,
+    pub optional: Option<Optional>,
     /// Leave out what the game prints.
     pub quiet: bool,
+}
+
+impl Default for Answers<'_> {
+    fn default() -> Self {
+        static BACKUPS: Backups =
+            Backups { skip: Vec::new(), skip_backups: false, even_without_backups: false };
+        Self { backups: &BACKUPS, update: None, optional: None, quiet: true }
+    }
 }
 
 /// Events, to be followed on this thread.
@@ -162,15 +174,10 @@ fn ask(screen: &mut Screen, question: Question, answers: &Answers) {
                 screen.say("--even-without-backups changes it anyway.");
             }
         }
-        // All of them, until there is a list to choose from.
         Question::Optional(ask) => {
-            let names: Vec<&str> = ask.about().iter().map(|o| o.name.as_str()).collect();
-            screen.say(&format!(
-                "The pack's optional {} installed: {}.",
-                if names.len() == 1 { "file is" } else { "files are" },
-                names.join(", ")
-            ));
-            ask.answer(Vec::new());
+            if let Some(off) = optional(screen, ask.about(), answers.optional) {
+                ask.answer(off);
+            }
         }
         Question::Update(ask) => {
             screen.say(&format!("There is an update:\n{}", print::change(ask.about())));
@@ -182,6 +189,67 @@ fn ask(screen: &mut Screen, question: Question, answers: &Answers) {
                 screen.say("--update before, after or skip says when to make it.");
             }
         }
+    }
+}
+
+/// The ids of the optional files to turn off, chosen by `--optional`, in a
+/// list, or all installed if there is nobody to ask. `None` if the list was
+/// stopped.
+fn optional(
+    screen: &mut Screen,
+    files: &[OptionalFile],
+    flag: Option<Optional>,
+) -> Option<Vec<String>> {
+    let all = || files.iter().map(|f| f.id.clone()).collect();
+    let names = || {
+        let names: Vec<String> = files.iter().map(path).collect();
+        names.join(", ")
+    };
+    let files_are = if files.len() == 1 { "file is" } else { "files are" };
+    match flag {
+        Some(Optional::All) => {
+            screen.say(&format!("The pack's optional {files_are} installed: {}.", names()));
+            return Some(Vec::new());
+        }
+        Some(Optional::None) => {
+            screen.say(&format!("The pack's optional {files_are} left out: {}.", names()));
+            return Some(all());
+        }
+        None => {}
+    }
+    if !choose::can_ask() {
+        screen.say(&format!(
+            "The pack's optional {files_are} installed: {}. --optional none leaves them out.",
+            names()
+        ));
+        return Some(Vec::new());
+    }
+    screen.clear();
+    let title = format!(
+        "The pack has {} that can be left out. Those ticked are installed:",
+        print::count(files.len(), "file", "files")
+    );
+    let choices = files.iter().map(|f| Choice { label: path(f), on: f.on }).collect();
+    match choose::choose(&title, choices) {
+        Ok(Some(on)) => {
+            let off: Vec<String> =
+                files.iter().zip(&on).filter(|(_, on)| !**on).map(|(f, _)| f.id.clone()).collect();
+            screen.say(&format!("{} of {} ticked.", files.len() - off.len(), files.len()));
+            Some(off)
+        }
+        Ok(None) => None,
+        Err(error) => {
+            screen.say(&format!("The list can't be shown ({error}), so nothing changes."));
+            None
+        }
+    }
+}
+
+/// Where it goes in the game folder.
+fn path(file: &OptionalFile) -> String {
+    match file.is_mod {
+        true => format!("mods/{}", file.name),
+        false => file.name.clone(),
     }
 }
 
