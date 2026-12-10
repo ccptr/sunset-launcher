@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
 use sunset_core::*;
 use sunset_instance::{Instance, InstanceId};
@@ -540,4 +541,60 @@ impl Server {
 pub fn sha1(bytes: &[u8]) -> Sha1Hash {
     use sha1::Sha1;
     Sha1Hash::from_bytes(Sha1::digest(bytes).into())
+}
+
+/// Mojang's 26.1 and 26.2, each with what a launch needs, from `server`.
+pub fn serve_games(t: &Test, server: &Server) {
+    for id in ["26.1", "26.2"] {
+        let client = server.file(&format!("/{id}/client.jar"), id.as_bytes());
+        let mut index = server.file("/index.json", b"{\"objects\": {}}");
+        index["id"] = json!("30");
+        index["totalSize"] = json!(0);
+        let mut log = server.file("/log.xml", b"<Configuration/>");
+        log["id"] = json!("client.xml");
+        let platforms =
+            ["linux", "linux-arm64", "macos", "macos-arm64", "windows", "windows-arm64"];
+        let libraries: Vec<Value> = platforms
+            .iter()
+            .map(|p| {
+                let mut artifact = server.file(&format!("/lwjgl-{p}.jar"), p.as_bytes());
+                artifact["path"] = json!(format!("org/lwjgl/lwjgl/3/lwjgl-3-natives-{p}.jar"));
+                json!({
+                    "name": format!("org.lwjgl:lwjgl:3:natives-{p}"),
+                    "downloads": { "artifact": artifact },
+                })
+            })
+            .collect();
+        let server_jar = server.file(&format!("/{id}/server.jar"), &server_jar());
+        let version = json!({
+            "id": id,
+            "type": "release",
+            "mainClass": "main.Main",
+            "javaVersion": { "component": "java-runtime-x", "majorVersion": 25 },
+            "arguments": { "game": ["--version", "${version_name}"], "jvm": [] },
+            "libraries": libraries,
+            "downloads": { "client": client, "server": server_jar },
+            "assetIndex": index,
+            "logging": {
+                "client": { "argument": "-Dlog4j.configurationFile=${path}", "file": log },
+            },
+        })
+        .to_string();
+        server.file(&format!("/{id}.json"), version.as_bytes());
+        t.fake.now().entries.push(Entry {
+            id: id.parse().unwrap(),
+            kind: VersionKind::Release,
+            url: format!("{}/{id}.json", server.base),
+            sha1: sha1(version.as_bytes()),
+            release_time: Timestamp::UNIX_EPOCH,
+        });
+    }
+}
+
+/// A server as it was before 1.18, with everything in it.
+pub fn server_jar() -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("META-INF/MANIFEST.MF", SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"Main-Class: server.Main\r\n").unwrap();
+    zip.finish().unwrap().into_inner()
 }

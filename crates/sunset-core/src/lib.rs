@@ -5,6 +5,7 @@
 mod add;
 mod catalog;
 mod dirs;
+mod export;
 mod jobs;
 mod launch;
 mod loader;
@@ -23,6 +24,7 @@ use std::sync::Arc;
 
 pub use add::{AddError, Added, Content, EULA, Made};
 pub use dirs::Dirs;
+pub use export::{ExportError, ExportOptions, Exported};
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use loader::{LoaderSet, SetLoaderError};
@@ -235,6 +237,27 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             launch::launch(&launcher, &claim, &options, ctx)
+        })
+    }
+
+    /// Makes a server in the folder `to`, which isn't there yet, that runs
+    /// without the launcher and without a network, with the instance's versions
+    /// as installed: its jars and libraries, its mods and its pack's files for a
+    /// server, and scripts that start it. A server's folder, worlds and all, is
+    /// copied; a client's mods that run only on clients are left out, and its
+    /// worlds aren't taken. Java isn't in it. Until it's finished, nothing is
+    /// at `to`.
+    pub fn export(
+        &self,
+        id: InstanceId,
+        to: PathBuf,
+        options: ExportOptions,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Exported, ExportError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            export::export(&launcher, &claim, &to, &options, ctx)
         })
     }
 

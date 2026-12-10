@@ -9,11 +9,13 @@
 //! What is downloaded stays there. The version is the latest release if it isn't
 //! given. With `SUNSET_LIVE_LOADER=fabric` it has Fabric's newest loader.
 //!
-//! The server isn't given Minecraft's EULA, so it stops where it asks for it.
+//! The server isn't given Minecraft's EULA, so it stops where it asks for it. So
+//! does the one put in a folder of its own, started by its script.
 #![cfg(debug_assertions)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -163,4 +165,44 @@ fn starts_a_server() {
     assert_eq!(loader, fabric);
     assert!(fs::read_to_string(runtime.game_dir.join("eula.txt")).unwrap().contains("eula=false"));
     println!("It stopped there: {status}");
+}
+
+#[test]
+#[ignore = "downloads a server, puts it in a folder of its own and starts it there"]
+fn starts_a_server_folder() {
+    let (runtime, folder, net) = runtime(Side::Server, "server-folder");
+    let fabric = runtime.files.profile.is_some();
+    let cancel = Cancel::new();
+    let mut quiet = |_| {};
+    let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut quiet };
+    let server = runtime.files.server_folder(&Default::default(), &mut ctx).unwrap();
+    let version = runtime.files.prepare(&mut ctx).unwrap().version;
+    let platform = &runtime.files.platform;
+    let java = runtime.java.prepare(&mut ctx, platform, &version.java_version).unwrap();
+
+    let _ = fs::remove_dir_all(&folder);
+    for (from, to) in &server.files {
+        let to = folder.join(to);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(from, to).unwrap();
+    }
+    let about = format!("Minecraft {}", version.id);
+    let mut command = if cfg!(windows) {
+        fs::write(folder.join("start.bat"), server.start_bat(&about).unwrap()).unwrap();
+        let mut command = Command::new("cmd");
+        command.arg("/c").arg(folder.join("start.bat"));
+        command
+    } else {
+        fs::write(folder.join("start.sh"), server.start_sh(&about)).unwrap();
+        let mut command = Command::new("sh");
+        command.arg(folder.join("start.sh"));
+        command
+    };
+    // From elsewhere, as the script finds its folder itself.
+    let out = command.env("JAVA", java).stdin(Stdio::null()).output().unwrap();
+    let out = String::from_utf8_lossy(&out.stdout);
+    println!("{out}");
+    assert!(out.contains("You need to agree to the EULA"), "it didn't get to the EULA");
+    assert_eq!(out.contains("with Fabric Loader"), fabric);
+    assert!(fs::read_to_string(folder.join("eula.txt")).unwrap().contains("eula=false"));
 }

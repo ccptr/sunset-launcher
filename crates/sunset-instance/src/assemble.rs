@@ -16,7 +16,7 @@ use sunset_types::{
 use crate::placed::{Placed, PlacedFile};
 use crate::{Claim, Error, check, file, pack};
 
-const MODS: &str = "mods";
+pub(crate) const MODS: &str = "mods";
 
 /// What [`Claim::import`] did.
 #[derive(Debug, Default)]
@@ -65,17 +65,17 @@ pub struct Assembled {
 }
 
 /// An active mod or pack of the lock.
-struct Wanted<'a> {
-    key: &'a ModKey,
-    hash: FileHash,
-    name: Option<&'a FileName>,
+pub(crate) struct Wanted<'a> {
+    pub key: &'a ModKey,
+    pub hash: FileHash,
+    pub name: Option<&'a FileName>,
 }
 
 /// A folder in `game/` that the launcher places files in.
-struct Folder<'a> {
-    name: &'static str,
-    extension: &'static str,
-    wanted: Vec<Wanted<'a>>,
+pub(crate) struct Folder<'a> {
+    pub name: &'static str,
+    pub extension: &'static str,
+    pub wanted: Vec<Wanted<'a>>,
 }
 
 /// What has to be done in a [`Folder`].
@@ -297,7 +297,7 @@ impl Claim {
 }
 
 /// The folders, and what the lock wants in them.
-fn folders(lock: Option<&Lock>) -> Result<[Folder<'_>; 3], Error> {
+pub(crate) fn folders(lock: Option<&Lock>) -> Result<[Folder<'_>; 3], Error> {
     let mods = lock.map_or(&[][..], |l| &l.mods);
     let mods = mods.iter().map(|m| (m.status, &m.key, m.file, &m.file_name));
     let packs = |list: fn(&Lock) -> &[LockedContent]| {
@@ -480,7 +480,7 @@ fn carry_out(store: &Store, plan: Plan, done: &mut Assembled) -> Result<(), Erro
 }
 
 /// What a file may be called, best first.
-fn file_names(wanted: &Wanted, extension: &str) -> impl Iterator<Item = String> {
+pub(crate) fn file_names(wanted: &Wanted, extension: &str) -> impl Iterator<Item = String> {
     let hex = wanted.hash.to_hex();
     let name = match wanted.name {
         Some(name) => name.to_string(),
@@ -499,7 +499,7 @@ fn file_names(wanted: &Wanted, extension: &str) -> impl Iterator<Item = String> 
     })
 }
 
-fn free(taken: &HashSet<String>, mut names: impl Iterator<Item = String>) -> String {
+pub(crate) fn free(taken: &HashSet<String>, mut names: impl Iterator<Item = String>) -> String {
     names.find(|n| !taken.contains(&n.to_lowercase())).expect("the names don't end")
 }
 

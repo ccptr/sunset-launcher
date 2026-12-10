@@ -157,7 +157,7 @@ pub(crate) fn create(
     let eula = match spec.game.side {
         Side::Client => None,
         Side::Server => match ctx.ask(EULA.to_owned(), Question::Eula) {
-            Some(true) => Some(eula()),
+            Some(true) => Some(eula("when this server was made")),
             _ if ctx.cancel().is_cancelled() => return Err(AddError::Cancelled),
             _ => return Err(AddError::Eula),
         },
@@ -171,12 +171,10 @@ pub(crate) fn create(
 }
 
 /// What the server reads to know that its EULA was accepted, as the server
-/// writes it, with when.
-fn eula() -> String {
+/// writes it, with when: `on` says on what occasion.
+pub(crate) fn eula(on: &str) -> String {
     let day = Timestamp::now().strftime("%Y-%m-%d");
-    format!(
-        "#Accepted in Sunset Launcher on {day} (UTC), when this server was made: {EULA}\neula=true\n"
-    )
+    format!("#Accepted in Sunset Launcher on {day} (UTC), {on}: {EULA}\neula=true\n")
 }
 
 /// That `project`, a pack, can be added to an instance with `spec` along with

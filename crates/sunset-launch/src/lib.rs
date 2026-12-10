@@ -11,6 +11,7 @@ mod natives;
 mod process;
 mod runtime;
 mod server;
+mod standalone;
 mod template;
 
 use std::io;
@@ -28,6 +29,7 @@ pub use log::{Line, LogEvent};
 pub use process::{Console, RunningGame};
 pub use runtime::{GameCommand, Prepared, Runtime};
 pub use server::ServerJars;
+pub use standalone::ServerFolder;
 pub use sunset_types::{Session, Token};
 
 #[derive(Debug, thiserror::Error)]
@@ -58,4 +60,8 @@ pub enum LaunchError {
     File { path: PathBuf, source: io::Error },
     #[error("{} isn't a server the launcher can start: {problem}", jar.display())]
     Server { jar: PathBuf, problem: String },
+    #[error("only a server runs from a folder of its own")]
+    NotAServer,
+    #[error("start.bat can't give Java {0:?}, as it has a quote or a line break in it")]
+    Unquotable(String),
 }

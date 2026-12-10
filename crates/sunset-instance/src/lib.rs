@@ -6,6 +6,7 @@ mod assemble;
 mod backup;
 mod claim;
 mod edit;
+mod export;
 mod file;
 mod id;
 mod instance;
@@ -23,6 +24,7 @@ use std::path::PathBuf;
 pub use assemble::{Assembled, Import, ImportedJar, SkippedJar, WhySkipped};
 pub use backup::{Backup, NotBackedUp};
 pub use claim::Claim;
+pub use export::place_lock;
 pub use id::InstanceId;
 pub use instance::{Instance, Instances};
 pub use pack::{Kept, WhyKept};
@@ -43,6 +45,8 @@ pub enum Error {
     Missing(InstanceId),
     #[error("{0} is being used by another launcher or job")]
     Busy(InstanceId),
+    #[error("it was cancelled")]
+    Cancelled,
     #[error("{0} has nothing to roll back to")]
     NothingToRollBackTo(InstanceId),
     /// What it was changed to doesn't make sense.

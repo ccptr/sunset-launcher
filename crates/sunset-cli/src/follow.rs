@@ -156,6 +156,7 @@ fn step_name(step: Step) -> &'static str {
         Step::Committing => "Installing",
         Step::Assembling => "Putting mods and packs in place",
         Step::Preparing => "Checking the game's files and Java",
+        Step::Exporting => "Putting the server's files in its folder",
     }
 }
 

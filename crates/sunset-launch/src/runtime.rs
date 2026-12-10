@@ -25,13 +25,7 @@ impl Prepared {
     /// With `None` for a server, which plays as nobody. A client is given a
     /// session.
     pub fn command(&self, session: Option<&Session>) -> GameCommand {
-        let nobody = Session {
-            name: String::new(),
-            uuid: String::new(),
-            token: Token::new(String::new()),
-            xuid: None,
-            client_id: None,
-        };
+        let nobody = nobody();
         let session = session.unwrap_or(&nobody);
         let fill = |argument: &Template| Argument {
             value: argument.fill(session),
@@ -44,6 +38,17 @@ impl Prepared {
             token: session.token.clone(),
             server: self.server,
         }
+    }
+}
+
+/// The session of a server, which plays as nobody.
+pub(crate) fn nobody() -> Session {
+    Session {
+        name: String::new(),
+        uuid: String::new(),
+        token: Token::new(String::new()),
+        xuid: None,
+        client_id: None,
     }
 }
 

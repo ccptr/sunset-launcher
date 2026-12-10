@@ -852,6 +852,41 @@ from a terminal shares it. So there, as elsewhere, Ctrl-C reaches the server as
 well as the launcher, and the server saves its world and stops even if the
 launcher is made to leave at once.
 
+### Exporting a server
+
+An export makes a server in a folder of its own, which runs on a computer without
+the launcher and without a network. It's a job on the instance, and has the
+versions the lock has, as installed: it doesn't update first.
+
+- **Layout.** The jars go where a server since 1.18 unpacks itself: the loader's
+  libraries and the server's in `libraries/`, the server in
+  `versions/<id>/server-<id>.jar` (an older one is that file whole). Next to them,
+  `mods/` and the server's other files, and `start.sh` and `start.bat`, which go to
+  the folder they're in and start the server as the launcher would, but with paths
+  in the folder: the user's memory and JVM arguments, `-cp`, the class to start,
+  `nogui`, then what the script is given. An argument `start.bat` can't pass on
+  (with a quote or a line break) stops the export.
+- **Java** isn't in it, as the folder may go to another kind of computer. The
+  scripts run `java`, or the one `JAVA` names, and say which version it needs.
+- **A server** is copied as it is, once assembled: its world, `server.properties`
+  and the rest of `game/`. Links are followed. Its world is held as for a backup,
+  so one that is open stops the export. Its logs, crash reports and `.fabric/` are
+  left out.
+- **A client** is resolved again as a server, without its lock, with its game,
+  loader, pack and mod versions pinned to the lock's: what runs only on clients is
+  left out, and what runs only on servers, which the client has no version of, gets
+  the newest that fits, as its policy allows. Its pack is read for a server, with
+  the same choice of optional files. Only the mods and the pack's files go in the
+  folder: not the client's worlds, and nothing else in its `game/`. The instance
+  doesn't change.
+- **Left out and reported:** what the instance (or its pack) has where the
+  launcher's own files go (`libraries`, `versions`, `start.sh`, `start.bat`) and
+  `eula.txt`. Whoever runs the server accepts the EULA there, unless the export is
+  told to accept it, and then it writes one that says so and when.
+- **All or nothing.** The folder can't be there already. It's made beside where it
+  goes, under a name of the launcher's, and renamed into place once finished; a
+  failure or cancelling removes it.
+
 ## Jobs and events
 
 A launch in `sunset-core` is one job, which keeps the instance from the moment

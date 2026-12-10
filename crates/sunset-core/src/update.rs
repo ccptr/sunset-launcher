@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use sunset_instance::{Backup, Claim, Import, Kept, NotBackedUp};
 use sunset_net::{BatchError, Download, Event as NetEvent};
-use sunset_resolve::{Blocker, Change, NeededKind, Plan, resolve};
+use sunset_resolve::{Blocker, Change, NeededFile, NeededKind, Plan, resolve};
 use sunset_store::Health;
 use sunset_types::{FileHash, Group, Lock, ModKey, PackStatus, Spec, Status};
 
@@ -181,49 +181,7 @@ pub(crate) fn plan(
                 continue;
             }
         };
-        if files.iter().any(|f| f.manual) {
-            return Err(UpdateError::NotYet("files that have to be downloaded by hand"));
-        }
-        let file = |f: &sunset_resolve::NeededFile| match f.kind {
-            NeededKind::Pack => known.pack_file(&f.version),
-            _ => known.version_file(&f.key, &f.version),
-        };
-        let found: Vec<_> = files.iter().filter_map(|f| Some((f, file(f)?))).collect();
-        if found.is_empty() || !found.iter().all(|(_, hash)| given.insert(*hash)) {
-            return Err(UpdateError::AskedAgain);
-        }
-        // A pack read before needn't be downloaded again.
-        let mut before: Vec<_> = found
-            .iter()
-            .map(|(f, hash)| match f.kind {
-                NeededKind::Pack => sunset_pack::read_before(store, hash, spec.game.side),
-                _ => None,
-            })
-            .collect();
-        let hashes: Vec<FileHash> = found
-            .iter()
-            .zip(&before)
-            .filter(|(_, before)| before.is_none())
-            .map(|((_, hash), _)| *hash)
-            .collect();
-        download(launcher, &known, &hashes, ctx)?;
-        ctx.send(EventKind::Step(Step::Resolving));
-        for ((f, hash), before) in found.into_iter().zip(before.iter_mut()) {
-            if f.kind != NeededKind::Pack {
-                known.read(store, &hash)?;
-                continue;
-            }
-            let side = spec.game.side;
-            let read =
-                before.take().unwrap_or_else(|| sunset_pack::read_stored(store, &hash, side));
-            let cancel = ctx.cancel();
-            let (key, id) = (&f.key, &f.version);
-            if let Some(unreadable) =
-                known.read_pack(sources, store, &spec, key, id, read, cancel)?
-            {
-                ctx.send(EventKind::UnreadablePack(unreadable));
-            }
-        }
+        give(launcher, &mut known, &spec, &files, &mut given, ctx)?;
     };
     let left_out = match (&change.lock.pack, lock.as_ref().and_then(|l| l.pack.as_ref())) {
         (Some(new), old) if old.is_none_or(|old| old.version_id != new.version_id) => {
@@ -233,6 +191,60 @@ pub(crate) fn plan(
     };
     let pending = Pending { imported, recovered, known, change, turned_off, left_out };
     Ok(Planned::Pending(Box::new(pending)))
+}
+
+/// Gets resolving the files it needs to go on: downloads them, and reads
+/// them into `known`. `given` are those it has had before.
+pub(crate) fn give(
+    launcher: &Launcher,
+    known: &mut Known,
+    spec: &Spec,
+    files: &[NeededFile],
+    given: &mut HashSet<FileHash>,
+    ctx: &JobCtx,
+) -> Result<(), UpdateError> {
+    let (store, sources) = (launcher.store(), launcher.sources());
+    if files.iter().any(|f| f.manual) {
+        return Err(UpdateError::NotYet("files that have to be downloaded by hand"));
+    }
+    let file = |f: &NeededFile| match f.kind {
+        NeededKind::Pack => known.pack_file(&f.version),
+        _ => known.version_file(&f.key, &f.version),
+    };
+    let found: Vec<_> = files.iter().filter_map(|f| Some((f, file(f)?))).collect();
+    if found.is_empty() || !found.iter().all(|(_, hash)| given.insert(*hash)) {
+        return Err(UpdateError::AskedAgain);
+    }
+    // A pack read before needn't be downloaded again.
+    let mut before: Vec<_> = found
+        .iter()
+        .map(|(f, hash)| match f.kind {
+            NeededKind::Pack => sunset_pack::read_before(store, hash, spec.game.side),
+            _ => None,
+        })
+        .collect();
+    let hashes: Vec<FileHash> = found
+        .iter()
+        .zip(&before)
+        .filter(|(_, before)| before.is_none())
+        .map(|((_, hash), _)| *hash)
+        .collect();
+    download(launcher, known, &hashes, ctx)?;
+    ctx.send(EventKind::Step(Step::Resolving));
+    for ((f, hash), before) in found.into_iter().zip(before.iter_mut()) {
+        if f.kind != NeededKind::Pack {
+            known.read(store, &hash)?;
+            continue;
+        }
+        let side = spec.game.side;
+        let read = before.take().unwrap_or_else(|| sunset_pack::read_stored(store, &hash, side));
+        let cancel = ctx.cancel();
+        let (key, id) = (&f.key, &f.version);
+        if let Some(unreadable) = known.read_pack(sources, store, spec, key, id, read, cancel)? {
+            ctx.send(EventKind::UnreadablePack(unreadable));
+        }
+    }
+    Ok(())
 }
 
 /// The optional files of the pack version `new` comes to that weren't asked
@@ -312,7 +324,7 @@ fn turn_off(claim: &Claim, off: &[String]) -> Result<(), UpdateError> {
 }
 
 /// The files of what is active, the pack's included.
-fn files(lock: &Lock) -> Vec<FileHash> {
+pub(crate) fn files(lock: &Lock) -> Vec<FileHash> {
     let mods = lock.mods.iter().filter(|m| m.status == Status::Active).map(|m| m.file);
     let content = lock.resource_packs.iter().chain(&lock.shader_packs);
     let content = content.filter(|c| c.status == Status::Active).map(|c| c.file);
@@ -323,7 +335,7 @@ fn files(lock: &Lock) -> Vec<FileHash> {
 
 /// Gets into the store those that aren't there, or are damaged. Those that can't
 /// be downloaded, such as the user's own, are left to be found missing.
-fn download(
+pub(crate) fn download(
     launcher: &Launcher,
     known: &Known,
     hashes: &[FileHash],

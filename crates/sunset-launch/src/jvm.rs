@@ -5,18 +5,18 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
 
-use sunset_mojang::select;
+use sunset_mojang::{Platform, VersionInfo, select};
 use sunset_types::JavaSpec;
 
 use crate::file::{clean, error};
 use crate::template::Template;
 use crate::{Game, GameFiles, Java, LaunchCtx, LaunchError, Prepared, Runtime};
 
-const NAME: &str = "sunset-launcher";
+pub(crate) const NAME: &str = "sunset-launcher";
 /// For versions that suggest nothing. The same as those that do.
 const DEFAULT_MEMORY: &str = "-Xmx4G";
 /// What keeps a server from opening a window.
-const SERVER_ONLY_CONSOLE: &str = "nogui";
+pub(crate) const SERVER_ONLY_CONSOLE: &str = "nogui";
 
 #[derive(Debug, Clone)]
 pub struct JavaRuntime {
@@ -74,7 +74,8 @@ impl JavaRuntime {
         let fill = |argument: &str| Template::new(argument, value);
 
         let mut arguments: Vec<Template> = Vec::new();
-        arguments.extend(self.user_jvm(game).into_iter().map(Template::text));
+        let user = user_jvm(&self.options, platform, version);
+        arguments.extend(user.into_iter().map(Template::text));
         arguments.extend(select(&version.arguments.jvm, platform, &[]).into_iter().map(fill));
         if game.server.is_some() {
             // The client's arguments give it; a server's version has none.
@@ -92,24 +93,6 @@ impl JavaRuntime {
             arguments.push(Template::text(SERVER_ONLY_CONSOLE));
         }
         Ok(arguments)
-    }
-
-    /// The arguments that are the user's to choose.
-    fn user_jvm(&self, game: &Game) -> Vec<String> {
-        let memory = self.options.memory.map(|memory| format!("-Xmx{}M", memory.0 >> 20));
-        if let Some(arguments) = &self.options.arguments {
-            return arguments.iter().cloned().chain(memory).collect();
-        }
-        let defaults = &game.version.arguments.default_user_jvm;
-        let defaults = select(defaults, &self.files.platform, &[]);
-        let sets_memory = |a: &&str| a.starts_with("-Xmx") || a.starts_with("-Xms");
-        let kept = defaults.iter().filter(|a| memory.is_none() || !sets_memory(a));
-        let mut arguments: Vec<String> = kept.map(|a| (*a).to_owned()).collect();
-        arguments.extend(memory);
-        if !arguments.iter().any(|a| a.starts_with("-Xmx")) {
-            arguments.push(DEFAULT_MEMORY.to_owned());
-        }
-        arguments
     }
 
     fn classpath(&self, game: &Game) -> Result<OsString, LaunchError> {
@@ -136,6 +119,27 @@ impl JavaRuntime {
         }
         Ok(classpath)
     }
+}
+
+/// The arguments that are the user's to choose.
+pub(crate) fn user_jvm(
+    options: &JavaSpec,
+    platform: &Platform,
+    version: &VersionInfo,
+) -> Vec<String> {
+    let memory = options.memory.map(|memory| format!("-Xmx{}M", memory.0 >> 20));
+    if let Some(arguments) = &options.arguments {
+        return arguments.iter().cloned().chain(memory).collect();
+    }
+    let defaults = select(&version.arguments.default_user_jvm, platform, &[]);
+    let sets_memory = |a: &&str| a.starts_with("-Xmx") || a.starts_with("-Xms");
+    let kept = defaults.iter().filter(|a| memory.is_none() || !sets_memory(a));
+    let mut arguments: Vec<String> = kept.map(|a| (*a).to_owned()).collect();
+    arguments.extend(memory);
+    if !arguments.iter().any(|a| a.starts_with("-Xmx")) {
+        arguments.push(DEFAULT_MEMORY.to_owned());
+    }
+    arguments
 }
 
 /// The game runs in another folder.

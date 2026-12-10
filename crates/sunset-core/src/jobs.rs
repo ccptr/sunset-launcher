@@ -94,6 +94,9 @@ pub enum Step {
     /// Checking that the game's files and Java are there. Those that aren't
     /// are downloaded, with `Downloading` and `Progress`.
     Preparing,
+    /// Putting a server's files in a folder of its own, the game's last, with
+    /// `Progress`.
+    Exporting,
 }
 
 /// Given to a job while it runs.

@@ -190,7 +190,7 @@ pub(crate) fn launch(
     claim.assemble(launcher.store())?;
     ctx.send(EventKind::Step(Step::Preparing));
     let runtime = runtime(launcher, claim, &spec, &lock)?;
-    let prepared = prepare(launcher, &runtime, ctx)?;
+    let prepared = prepare(launcher, ctx, |launch_ctx| runtime.prepare(launch_ctx))?;
 
     let log = log_path(&claim.folder().join("logs"));
     let send = ctx.sender();
@@ -276,6 +276,30 @@ fn runtime(
     spec: &Spec,
     lock: &Lock,
 ) -> Result<JavaRuntime, LaunchError> {
+    let files = game_files(launcher, spec, lock)?;
+    let options = launcher.settings().java(spec);
+    let java = match &options.path {
+        Some(path) => Java::Own(path.into()),
+        None => {
+            let folder = launcher.dirs().data.join("runtimes/java");
+            Java::Mojang { folder, index: launcher.sources().java()? }
+        }
+    };
+    Ok(JavaRuntime {
+        files,
+        java,
+        options,
+        game_dir: claim.game(),
+        natives: claim.folder().join("natives"),
+    })
+}
+
+/// What the version the lock has consists of, apart from Java.
+pub(crate) fn game_files(
+    launcher: &Launcher,
+    spec: &Spec,
+    lock: &Lock,
+) -> Result<GameFiles, LaunchError> {
     if spec.game.runtime != "java" {
         return Err(LaunchError::NotYet("a game that doesn't run on Java"));
     }
@@ -294,32 +318,22 @@ fn runtime(
             return Err(LaunchError::NotYet("NeoForge"));
         }
     };
-    let options = launcher.settings().java(spec);
-    let data = &launcher.dirs().data;
-    let java = match &options.path {
-        Some(path) => Java::Own(path.into()),
-        None => Java::Mojang { folder: data.join("runtimes/java"), index: sources.java()? },
-    };
-    Ok(JavaRuntime {
-        files: GameFiles {
-            folder: Folder::new(data.join("mojang")),
-            platform,
-            side: spec.game.side,
-            entry,
-            profile,
-        },
-        java,
-        options,
-        game_dir: claim.game(),
-        natives: claim.folder().join("natives"),
+    Ok(GameFiles {
+        folder: Folder::new(launcher.dirs().data.join("mojang")),
+        platform,
+        side: spec.game.side,
+        entry,
+        profile,
     })
 }
 
-fn prepare(
+/// Does `work`, which puts the game's files on disk, telling the job's
+/// follower what is downloaded.
+pub(crate) fn prepare<T>(
     launcher: &Launcher,
-    runtime: &JavaRuntime,
     ctx: &JobCtx,
-) -> Result<sunset_launch::Prepared, LaunchError> {
+    work: impl FnOnce(&mut LaunchCtx) -> Result<T, sunset_launch::LaunchError>,
+) -> Result<T, LaunchError> {
     let (mut done, mut of) = (0, 0);
     let mut on_event = |event| match event {
         LaunchEvent::Downloading { files, .. } => {
@@ -335,7 +349,7 @@ fn prepare(
     };
     let mut launch_ctx =
         LaunchCtx { net: launcher.net(), cancel: ctx.cancel(), on_event: &mut on_event };
-    match runtime.prepare(&mut launch_ctx) {
+    match work(&mut launch_ctx) {
         Err(_) if ctx.cancel().is_cancelled() => Err(LaunchError::Cancelled),
         prepared => Ok(prepared?),
     }

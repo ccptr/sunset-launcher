@@ -223,3 +223,48 @@ fn a_server_reads_its_console() {
     assert_eq!(lines, ["ran stop"]);
     assert!(console.send("stop").is_err(), "it has ended");
 }
+
+#[test]
+fn a_server_in_a_folder_of_its_own() {
+    let mut t = Test::new();
+    let files = GameFiles { profile: Some(fabric(&t)), ..server(&mut t, &bundle(LIBRARY)) };
+    let options = sunset_types::JavaSpec {
+        memory: Some(sunset_types::ByteSize(2 << 30)),
+        ..Default::default()
+    };
+    let folder = prepare(|ctx| files.server_folder(&options, ctx)).0.unwrap();
+    let unbundled = t.folder.unbundled(&"26.9".parse().unwrap());
+    let loader =
+        t.dir.0.join("mojang/libraries/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar");
+    let expected = [
+        (loader, "libraries/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar"),
+        (unbundled.join("versions/26.9/server-26.9.jar"), "versions/26.9/server-26.9.jar"),
+        (unbundled.join("libraries").join(LIBRARY), &format!("libraries/{LIBRARY}")),
+    ];
+    let expected: Vec<(PathBuf, String)> =
+        expected.into_iter().map(|(from, to)| (from, to.to_owned())).collect();
+    assert_eq!(folder.files, expected);
+    for (from, _) in &folder.files {
+        assert!(from.is_file(), "{}", from.display());
+    }
+    assert_eq!(folder.jvm, ["-Xmx2048M", "-XX:-UseBASE64Intrinsics"]);
+    assert_eq!(folder.main_class, "net.fabricmc.loader.impl.launch.knot.KnotServer");
+    assert_eq!(folder.game, ["nogui"]);
+    let script = folder.start_sh("Minecraft 26.9");
+    assert!(script.contains(" -cp libraries/net/fabricmc/"), "{script}");
+}
+
+#[test]
+fn an_older_server_in_a_folder_of_its_own() {
+    let mut t = Test::new();
+    let jar = zip(&[("META-INF/MANIFEST.MF", b"Main-Class: net.minecraft.server.Main\r\n")]);
+    let files = server(&mut t, &jar);
+    let folder = prepare(|ctx| files.server_folder(&Default::default(), ctx)).0.unwrap();
+    let jar = t.folder.server(&"26.9".parse().unwrap());
+    assert_eq!(folder.files, [(jar, "versions/26.9/server-26.9.jar".to_owned())]);
+    assert_eq!(folder.main_class, "net.minecraft.server.Main");
+
+    let client = t.game();
+    let error = prepare(|ctx| client.server_folder(&Default::default(), ctx)).0.unwrap_err();
+    assert!(matches!(error, LaunchError::NotAServer), "{error}");
+}
