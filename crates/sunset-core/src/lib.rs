@@ -21,7 +21,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub use add::{AddError, Added, Content, Made};
+pub use add::{AddError, Added, Content, EULA, Made};
 pub use dirs::Dirs;
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
@@ -111,7 +111,8 @@ impl Launcher {
 
     /// Makes an instance from `spec`, with the Modrinth pack `pack` (a slug, id
     /// or page) if given, as [`add`](Self::add) adds one. The first update or
-    /// launch installs it.
+    /// launch installs it. A server is made only if Minecraft's EULA is
+    /// accepted when asked ([`Question::Eula`]), and its `eula.txt` says so.
     pub fn create(
         &self,
         spec: Spec,
@@ -219,7 +220,11 @@ impl Launcher {
     /// Plays an instance, as ARCHITECTURE.md (Launching) says: signs in, updates
     /// as `at-launch` or `options` say, and starts the game. The job runs until
     /// the game has ended, keeping the instance for itself; cancelling it ends
-    /// the game. A launch-time update that fails doesn't stop the launch.
+    /// the game. A launch-time update that fails doesn't stop the launch. A
+    /// server signs in to nothing, takes commands through the [`Console`] in
+    /// [`EventKind::Running`], and is sent `stop` when the job is cancelled.
+    ///
+    /// [`Console`]: sunset_launch::Console
     pub fn launch(
         &self,
         id: InstanceId,

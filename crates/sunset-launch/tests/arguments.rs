@@ -102,7 +102,7 @@ impl Launch {
 
     fn command(&self) -> Result<GameCommand, LaunchError> {
         let (prepared, _) = prepare(|ctx| self.runtime.prepare(ctx));
-        Ok(prepared?.command(&session()))
+        Ok(prepared?.command(Some(&session())))
     }
 
     /// With `<>` for the folder it's all in, and the classpath left out.
@@ -288,7 +288,7 @@ fn the_token_is_not_shown() {
     let launch = Launch::new(recorded!("26.1"), LINUX);
     let (prepared, _) = prepare(|ctx| launch.runtime.prepare(ctx));
     let prepared = prepared.unwrap();
-    let command = prepared.command(&session());
+    let command = prepared.command(Some(&session()));
     assert!(command.arguments().any(|a| a == TOKEN));
     for shown in [format!("{command:?}"), format!("{:#?}", session()), format!("{prepared:?}")] {
         assert!(!shown.contains(TOKEN), "{shown}");

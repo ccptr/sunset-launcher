@@ -112,6 +112,7 @@ fn a_world_that_cant_be_backed_up_stops_the_bump_unless_skipped() {
             Question::BackUp(ask) => ask.answer(Vec::new()),
             Question::Optional(_) => unreachable!("there is no pack"),
             Question::Update(_) => unreachable!("updates don't launch"),
+            Question::Eula(_) => unreachable!("nothing is made"),
             Question::NotBackedUp(ask) => {
                 if let Some(go_on) = go_on {
                     ask.answer(go_on);

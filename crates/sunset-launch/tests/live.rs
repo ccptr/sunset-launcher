@@ -8,9 +8,12 @@
 //!
 //! What is downloaded stays there. The version is the latest release if it isn't
 //! given. With `SUNSET_LIVE_LOADER=fabric` it has Fabric's newest loader.
+//!
+//! The server isn't given Minecraft's EULA, so it stops where it asks for it.
 #![cfg(debug_assertions)]
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -23,12 +26,11 @@ use sunset_types::{Side, VersionKind};
 /// Enough for a slow computer without a graphics card.
 const TIME: Duration = Duration::from_secs(480);
 
-#[test]
-#[ignore = "downloads the game and starts it"]
-fn starts_the_game() {
+/// What to start, from the variables, and where it all goes.
+fn runtime(side: Side, instance: &str) -> (JavaRuntime, PathBuf, Client) {
     let variable = |name: &str| std::env::var(name).ok();
     let root = PathBuf::from(variable("SUNSET_LIVE_DIR").expect("SUNSET_LIVE_DIR isn't set"));
-    let (net, cancel) = (Client::new(Config::default()), Cancel::new());
+    let net = Client::new(Config::default());
     let mojang = Mojang::new(net.clone());
     let manifest = mojang.manifest().unwrap();
     let entry = match variable("SUNSET_LIVE_VERSION") {
@@ -41,26 +43,28 @@ fn starts_the_game() {
         let fabric = Fabric::new(net.clone());
         let versions = fabric.versions().unwrap();
         let newest = versions.for_game(&entry.game_id()).first().expect("no loader").clone();
-        fabric
-            .profile(&entry.game_id(), &newest.version, Side::Client)
-            .unwrap()
-            .expect("no profile")
+        fabric.profile(&entry.game_id(), &newest.version, side).unwrap().expect("no profile")
     });
-    let fabric = profile.is_some();
-    let game_dir = root.join("instance/game");
+    let instance = root.join(instance);
     let runtime = JavaRuntime {
         files: GameFiles {
             folder: Folder::new(root.join("mojang")),
             platform: Platform::current().unwrap(),
-            side: Side::Client,
-            entry: entry.clone(),
+            side,
+            entry,
             profile,
         },
         java: Java::Mojang { folder: root.join("runtimes/java"), index: mojang.java().unwrap() },
         options: Default::default(),
-        game_dir,
-        natives: root.join("instance/natives"),
+        game_dir: instance.join("game"),
+        natives: instance.join("natives"),
     };
+    (runtime, instance, net)
+}
+
+/// Downloads what isn't there, and checks it again.
+fn prepare(runtime: &JavaRuntime, net: &Client) -> Prepared {
+    let cancel = Cancel::new();
     let mut on_event = |event| match event {
         LaunchEvent::Downloading { step, files, bytes } => {
             println!("{step:?}: {files} files, {} MiB", bytes >> 20);
@@ -68,20 +72,32 @@ fn starts_the_game() {
         LaunchEvent::Download(sunset_net::Event::Retrying { error, .. }) => println!("{error}"),
         LaunchEvent::Download(_) => {}
     };
-    let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut on_event };
+    let mut ctx = LaunchCtx { net, cancel: &cancel, on_event: &mut on_event };
     let prepared = runtime.prepare(&mut ctx).unwrap();
 
     // Once everything is there, checking it doesn't take long.
     let start = Instant::now();
     let mut none = |event| panic!("{event:?}, though everything is there");
-    let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut none };
+    let mut ctx = LaunchCtx { net, cancel: &cancel, on_event: &mut none };
     assert_eq!(runtime.prepare(&mut ctx).unwrap(), prepared);
-    println!("Checked {} in {:?}", entry.id, start.elapsed());
+    println!("Checked {} in {:?}", runtime.files.entry.id, start.elapsed());
+    prepared
+}
 
+fn log(instance: &Path) -> PathBuf {
     let time = UNIX_EPOCH.elapsed().unwrap().as_secs();
-    let log = root.join(format!("instance/logs/{time}.log"));
+    instance.join(format!("logs/{time}.log"))
+}
+
+#[test]
+#[ignore = "downloads the game and starts it"]
+fn starts_the_game() {
+    let (runtime, instance, net) = runtime(Side::Client, "instance");
+    let fabric = runtime.files.profile.is_some();
+    let prepared = prepare(&runtime, &net);
+    let log = log(&instance);
     let (tx, rx) = mpsc::channel();
-    let command = prepared.command(&Session::placeholder());
+    let command = prepared.command(Some(&Session::placeholder()));
     let on_line = move |line: &Line| {
         println!("{}", line.text());
         let _ = tx.send(line.clone());
@@ -108,4 +124,43 @@ fn starts_the_game() {
     assert_eq!(ended, None, "it ended by itself");
     assert!(user && drawn, "user: {user}, drawn: {drawn}");
     assert_eq!(loader, fabric);
+}
+
+#[test]
+#[ignore = "downloads a server and starts it"]
+fn starts_a_server() {
+    let (runtime, instance, net) = runtime(Side::Server, "server");
+    let fabric = runtime.files.profile.is_some();
+    let prepared = prepare(&runtime, &net);
+    // Only the server writes it, and it says the EULA wasn't accepted.
+    let _ = fs::remove_file(runtime.game_dir.join("eula.txt"));
+    let (tx, rx) = mpsc::channel();
+    let on_line = move |line: &Line| {
+        println!("{}", line.text());
+        let _ = tx.send(line.text());
+    };
+    let mut server = prepared.command(None).spawn(&log(&instance), on_line).unwrap();
+    assert!(server.console().is_some());
+    let end = Instant::now() + TIME;
+    let (mut loader, mut eula) = (false, false);
+    while !eula {
+        match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(line) => {
+                loader |= line.contains("with Fabric Loader");
+                eula = line.contains("You need to agree to the EULA");
+            }
+            Err(_) => break,
+        }
+    }
+    let status = match eula {
+        true => server.wait().unwrap(),
+        false => {
+            let _ = server.kill();
+            server.wait().unwrap()
+        }
+    };
+    assert!(eula, "it didn't get to the EULA");
+    assert_eq!(loader, fabric);
+    assert!(fs::read_to_string(runtime.game_dir.join("eula.txt")).unwrap().contains("eula=false"));
+    println!("It stopped there: {status}");
 }

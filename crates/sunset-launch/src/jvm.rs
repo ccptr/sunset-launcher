@@ -15,6 +15,8 @@ use crate::{Game, GameFiles, Java, LaunchCtx, LaunchError, Prepared, Runtime};
 const NAME: &str = "sunset-launcher";
 /// For versions that suggest nothing. The same as those that do.
 const DEFAULT_MEMORY: &str = "-Xmx4G";
+/// What keeps a server from opening a window.
+const SERVER_ONLY_CONSOLE: &str = "nogui";
 
 #[derive(Debug, Clone)]
 pub struct JavaRuntime {
@@ -36,13 +38,16 @@ impl Runtime for JavaRuntime {
         let game = self.files.prepare(ctx)?;
         let wanted = &game.version.java_version;
         let java = self.java.prepare(ctx, &self.files.platform, wanted)?;
-        for folder in [&self.game_dir, &self.natives] {
+        let server = game.server.is_some();
+        let natives = (!server).then_some(&self.natives);
+        for folder in [&self.game_dir].into_iter().chain(natives) {
             fs::create_dir_all(folder).map_err(error(folder))?;
         }
         Ok(Prepared {
             program: full(&java)?,
             arguments: self.arguments(&game)?,
             game_dir: full(&self.game_dir)?,
+            server,
         })
     }
 }
@@ -52,6 +57,7 @@ impl JavaRuntime {
         let GameFiles { folder, platform, .. } = &self.files;
         let version = &game.version;
         let os = OsString::from;
+        let classpath = self.classpath(game)?;
         let values: [(&str, OsString); 9] = [
             ("version_name", os(version.id.as_str())),
             ("version_type", os(&version.kind)),
@@ -61,7 +67,7 @@ impl JavaRuntime {
             ("natives_directory", full(game.natives.as_ref().unwrap_or(&self.natives))?.into()),
             ("launcher_name", os(NAME)),
             ("launcher_version", os(env!("CARGO_PKG_VERSION"))),
-            ("classpath", self.classpath(game)?),
+            ("classpath", classpath.clone()),
         ];
         let value =
             |name: &str| values.iter().find(|(n, _)| *n == name).map(|(_, v)| v.as_os_str());
@@ -70,6 +76,10 @@ impl JavaRuntime {
         let mut arguments: Vec<Template> = Vec::new();
         arguments.extend(self.user_jvm(game).into_iter().map(Template::text));
         arguments.extend(select(&version.arguments.jvm, platform, &[]).into_iter().map(fill));
+        if game.server.is_some() {
+            // The client's arguments give it; a server's version has none.
+            arguments.extend([Template::text("-cp"), Template::text(classpath)]);
+        }
         if let Some(log) = version.log_config() {
             let path = full(&folder.log_config(&log.file.id))?;
             let value = |name: &str| (name == "path").then_some(path.as_os_str());
@@ -77,6 +87,10 @@ impl JavaRuntime {
         }
         arguments.push(Template::text(&version.main_class));
         arguments.extend(select(&version.arguments.game, platform, &[]).into_iter().map(fill));
+        if game.server.is_some() {
+            // Its console is the launcher's, so it has no window of its own.
+            arguments.push(Template::text(SERVER_ONLY_CONSOLE));
+        }
         Ok(arguments)
     }
 
@@ -104,8 +118,13 @@ impl JavaRuntime {
         let separator = if cfg!(windows) { ";" } else { ":" };
         let libraries = game.version.libraries(platform).classpath;
         let jars = libraries.iter().map(|library| library.place(folder));
+        // A server's version has only the loader's libraries.
+        let own = match &game.server {
+            Some(server) => server.classpath.clone(),
+            None => vec![folder.client(&game.version.id)],
+        };
         let mut classpath = OsString::new();
-        for jar in jars.chain([folder.client(&game.version.id)]) {
+        for jar in jars.chain(own) {
             let jar = full(&jar)?;
             if contains(jar.as_os_str(), separator) {
                 return Err(LaunchError::Separator { path: jar });

@@ -25,7 +25,7 @@ pub use files::{Game, GameFiles};
 pub use java::Java;
 pub use jvm::JavaRuntime;
 pub use log::{Line, LogEvent};
-pub use process::RunningGame;
+pub use process::{Console, RunningGame};
 pub use runtime::{GameCommand, Prepared, Runtime};
 pub use server::ServerJars;
 pub use sunset_types::{Session, Token};

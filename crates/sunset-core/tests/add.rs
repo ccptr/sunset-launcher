@@ -186,3 +186,39 @@ fn instances_are_made_with_their_pack() {
     assert!(matches!(error, Err(AddError::NotAPack { .. })), "{error:?}");
     assert_eq!(t.launcher.instances().list().unwrap().len(), 2);
 }
+
+#[test]
+fn a_server_is_made_once_its_eula_is_accepted() {
+    let t = Test::new(&[]);
+    let mut spec = t.spec();
+    spec.name = "Server".into();
+    spec.game.side = Side::Server;
+    let make = |answer: Option<bool>| {
+        let on_event = move |event: Event| {
+            if let EventKind::Question(Question::Eula(ask)) = event.kind {
+                assert_eq!(ask.about(), EULA);
+                if let Some(answer) = answer {
+                    ask.answer(answer);
+                }
+            }
+        };
+        t.launcher.create(spec.clone(), None, on_event).wait().unwrap()
+    };
+    for answer in [Some(false), None] {
+        let error = make(answer);
+        assert!(matches!(error, Err(AddError::Eula)), "{answer:?}: {error:?}");
+        assert_eq!(t.launcher.instances().list().unwrap().len(), 1, "nothing is made");
+    }
+    let made = make(Some(true)).unwrap();
+    let eula = std::fs::read_to_string(made.folder.join("game/eula.txt")).unwrap();
+    assert!(eula.ends_with("\neula=true\n") && eula.contains(EULA), "{eula}");
+
+    // A client isn't asked.
+    let mut spec = t.spec();
+    spec.name = "Client".into();
+    let made = t.launcher.create(spec, None, |event: Event| {
+        assert!(!matches!(event.kind, EventKind::Question(_)), "{event:?}");
+    });
+    let made = made.wait().unwrap().unwrap();
+    assert!(!made.folder.join("game/eula.txt").exists());
+}

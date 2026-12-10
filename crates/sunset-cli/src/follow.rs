@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Following a job: showing its steps and progress on stderr, what the game
 //! prints on stdout, and answering its questions from flags or the terminal.
+//! What is typed while a server runs goes to its console.
 
 use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::sync::mpsc::{self, Receiver};
+use std::thread;
 
 use sunset_core::{
     Event, EventKind, JobHandle, OptionalFile, Panicked, Question, Step, WhenToUpdate,
 };
 use sunset_instance::{NotBackedUp, World};
+use sunset_launch::Console;
 
 use crate::args::{Backups, Optional};
 use crate::choose::{self, Choice};
@@ -20,6 +23,8 @@ pub struct Answers<'a> {
     pub backups: &'a Backups,
     pub update: Option<WhenToUpdate>,
     pub optional: Option<Optional>,
+    /// Minecraft's EULA, for a server that is made.
+    pub accept_eula: bool,
     /// Leave out what the game prints.
     pub quiet: bool,
 }
@@ -28,7 +33,7 @@ impl Default for Answers<'_> {
     fn default() -> Self {
         static BACKUPS: Backups =
             Backups { skip: Vec::new(), skip_backups: false, even_without_backups: false };
-        Self { backups: &BACKUPS, update: None, optional: None, quiet: true }
+        Self { backups: &BACKUPS, update: None, optional: None, accept_eula: false, quiet: true }
     }
 }
 
@@ -61,8 +66,15 @@ pub fn follow<T>(
             EventKind::Expired { name } => screen.say(&format!(
                 "{name}'s sign-in has expired. Open Prism Launcher to renew it; this waits until then."
             )),
-            EventKind::Running { log, .. } => {
+            EventKind::Running { log, console: None, .. } => {
                 screen.say(&format!("Minecraft is running. Its log: {}", log.display()));
+            }
+            EventKind::Running { log, console: Some(console), .. } => {
+                screen.say(&format!(
+                    "The server is running: what is typed here goes to its console, and `stop` stops it. Its log: {}",
+                    log.display()
+                ));
+                screen.input = Some(pass_input(console));
             }
             EventKind::Line(line) if !answers.quiet => screen.line(&line.text()),
             EventKind::Line(_) => {}
@@ -85,11 +97,15 @@ struct Screen {
     said: Vec<Step>,
     /// A progress line is showing.
     showing: bool,
+    /// What is typed, once a server has taken it over: lines typed after it
+    /// ended.
+    input: Option<Receiver<String>>,
 }
 
 impl Screen {
     fn new() -> Self {
-        Self { terminal: io::stderr().is_terminal(), step: None, said: Vec::new(), showing: false }
+        let terminal = io::stderr().is_terminal();
+        Self { terminal, step: None, said: Vec::new(), showing: false, input: None }
     }
 
     fn clear(&mut self) {
@@ -169,7 +185,7 @@ fn ask(screen: &mut Screen, question: Question, answers: &Answers) {
                 screen.say("The game version changes anyway, as --even-without-backups says.");
                 ask.answer(true);
             } else if let Some(yes) = prompt(screen, "Change the game version anyway? [y/N] ") {
-                ask.answer(yes.eq_ignore_ascii_case("y") || yes.eq_ignore_ascii_case("yes"));
+                ask.answer(is_yes(&yes));
             } else {
                 screen.say("--even-without-backups changes it anyway.");
             }
@@ -177,6 +193,24 @@ fn ask(screen: &mut Screen, question: Question, answers: &Answers) {
         Question::Optional(ask) => {
             if let Some(off) = optional(screen, ask.about(), answers.optional) {
                 ask.answer(off);
+            }
+        }
+        Question::Eula(ask) => {
+            if answers.accept_eula {
+                screen.say(&format!(
+                    "Minecraft's EULA ({}) is accepted, as --accept-eula says.",
+                    ask.about()
+                ));
+                ask.answer(true);
+            } else {
+                screen.say(&format!(
+                    "A server runs only once Minecraft's EULA is accepted. It's at {}",
+                    ask.about()
+                ));
+                match prompt(screen, "Do you accept it? [y/N] ") {
+                    Some(yes) => ask.answer(is_yes(&yes)),
+                    None => screen.say("--accept-eula accepts it."),
+                }
             }
         }
         Question::Update(ask) => {
@@ -283,6 +317,10 @@ fn prompt_when(screen: &mut Screen) -> Option<WhenToUpdate> {
     }
 }
 
+fn is_yes(answer: &str) -> bool {
+    answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes")
+}
+
 /// `None` if there is nobody to ask.
 fn prompt(screen: &mut Screen, question: &str) -> Option<String> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
@@ -291,11 +329,31 @@ fn prompt(screen: &mut Screen, question: &str) -> Option<String> {
     screen.clear();
     eprint!("{question}");
     let _ = io::stderr().flush();
+    // A server took what is typed, and gives back what comes after it.
+    if let Some(input) = &screen.input {
+        return input.recv().ok().map(|answer| answer.trim().to_owned());
+    }
     let mut answer = String::new();
     match io::stdin().lock().read_line(&mut answer) {
         Ok(0) | Err(_) => None,
         Ok(_) => Some(answer.trim().to_owned()),
     }
+}
+
+/// Sends what is typed to the server's console, on a thread of its own, until
+/// there is no more. Lines typed once the server has ended come out of what
+/// this returns, for questions after it.
+fn pass_input(console: Console) -> Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in io::stdin().lines() {
+            let Ok(line) = line else { break };
+            if console.send(&line).is_err() && tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
 }
 
 #[cfg(test)]

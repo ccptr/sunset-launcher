@@ -27,6 +27,9 @@ pub enum Question {
     /// The pack lets the player go without these: in an update, those that
     /// weren't asked about before. Answer with the ids of those to turn off.
     Optional(Ask<Vec<OptionalFile>, Vec<String>>),
+    /// A server is made, and runs only once Minecraft's EULA, at this address,
+    /// is accepted. Answer `true` to accept it; otherwise no server is made.
+    Eula(Ask<String, bool>),
 }
 
 /// A file of the pack's that the player can go without.

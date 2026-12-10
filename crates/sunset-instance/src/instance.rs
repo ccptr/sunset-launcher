@@ -55,19 +55,34 @@ impl Instances {
 
     /// A new instance, with an id made from its name.
     pub fn create(&self, spec: &Spec) -> Result<Instance, Error> {
+        self.create_with(spec, &[])
+    }
+
+    /// A new instance, with these files in its game directory: their names, and
+    /// what is in them.
+    pub fn create_with(&self, spec: &Spec, files: &[(&str, &str)]) -> Result<Instance, Error> {
         let text = edit::render(spec)?;
         // Made elsewhere first, so that there is never half an instance.
         let part = file::part_path(&self.folder);
-        let made = self.make(&part, spec, &text);
+        let made = self.make(&part, spec, &text, files);
         if made.is_err() {
             let _ = fs::remove_dir_all(&part);
         }
         made
     }
 
-    fn make(&self, part: &Path, spec: &Spec, text: &str) -> Result<Instance, Error> {
+    fn make(
+        &self,
+        part: &Path,
+        spec: &Spec,
+        text: &str,
+        files: &[(&str, &str)],
+    ) -> Result<Instance, Error> {
         let game = part.join("game");
         fs::create_dir_all(&game).map_err(file::error(&game))?;
+        for (name, contents) in files {
+            file::write(&game.join(name), contents)?;
+        }
         file::write(&part.join("instance.toml"), text)?;
         for id in InstanceId::candidates(&spec.name) {
             let to = self.folder.join(id.as_str());

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Playing an instance: signing in, updating as `at-launch` says, assembling
 //! `mods/`, preparing the game's files and Java, and running it until it ends
-//! (ARCHITECTURE.md, Launching).
+//! (ARCHITECTURE.md, Launching). A server is run the same way, in the
+//! foreground, without signing in.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use sunset_auth::{Accounts, AuthError, Services};
@@ -27,6 +28,9 @@ const PRISM_EVERY: Duration = Duration::from_secs(2);
 /// How often a running game is looked at, for whether it has ended or the job
 /// is cancelled.
 const LOOK: Duration = Duration::from_millis(100);
+/// How long a server that was sent `stop` has to save its world, before it's
+/// ended anyway. The same as systemd gives a service.
+const STOPPING: Duration = Duration::from_secs(90);
 
 /// When a launch makes the update it finds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,8 +73,8 @@ pub struct Played {
     /// doesn't keep the game from starting as the instance was.
     pub update: Option<Result<Updated, UpdateError>>,
     /// Whether Mojang accepted the session. If not, it couldn't be reached, and
-    /// servers can't be joined.
-    pub online: bool,
+    /// servers can't be joined. `None` for a server, which signs in to nothing.
+    pub online: Option<bool>,
     /// What the game printed.
     pub log: PathBuf,
     pub status: ExitStatus,
@@ -84,6 +88,8 @@ pub enum LaunchError {
     Auth(#[from] AuthError),
     #[error("there is no account to play with: add one first")]
     NoAccount,
+    #[error("a server plays with no account")]
+    ServerAccount,
     #[error(
         "the instance isn't installed yet{}",
         .0.as_ref().map(|e| format!(", and can't be now: {e}")).unwrap_or_default()
@@ -121,7 +127,14 @@ pub(crate) fn launch(
     let spec = claim.spec()?;
     // First, since the sign-in may have to be renewed, which is better found out
     // before a long update.
-    let (session, online) = sign_in(launcher, &spec, &options.player, ctx)?;
+    let (session, online) = match (spec.game.side, &options.player) {
+        (Side::Server, Player::Account(_)) => return Err(LaunchError::ServerAccount),
+        (Side::Server, _) => (None, None),
+        (Side::Client, player) => {
+            let (session, online) = sign_in(launcher, &spec, player, ctx)?;
+            (Some(session), Some(online))
+        }
+    };
 
     let installed = claim.lock()?.is_some();
     let mut update = None;
@@ -182,19 +195,31 @@ pub(crate) fn launch(
     let log = log_path(&claim.folder().join("logs"));
     let send = ctx.sender();
     let on_line = move |line: &Line| send(EventKind::Line(line.clone()));
-    let mut game = prepared.command(&session).spawn(&log, on_line)?;
-    ctx.send(EventKind::Running { pid: game.id(), log: log.clone() });
+    let mut game = prepared.command(session.as_ref()).spawn(&log, on_line)?;
+    let console = game.console();
+    ctx.send(EventKind::Running { pid: game.id(), log: log.clone(), console: console.clone() });
     let downloaded = after.as_ref().map(|pending| pending.download(launcher, ctx));
 
+    // Since when a server has been stopping.
+    let mut stopping: Option<Instant> = None;
     let mut killed = false;
     loop {
         if game.try_wait().map_err(LaunchError::Wait)?.is_some() {
             break;
         }
         if ctx.cancel().is_cancelled() && !killed {
-            // It may have ended in between.
-            let _ = game.kill();
-            killed = true;
+            match (stopping, &console) {
+                // It saves its world first.
+                (None, Some(console)) if console.send("stop").is_ok() => {
+                    stopping = Some(Instant::now());
+                }
+                (Some(since), _) if since.elapsed() < STOPPING => {}
+                _ => {
+                    // It may have ended in between.
+                    let _ = game.kill();
+                    killed = true;
+                }
+            }
         }
         thread::sleep(LOOK);
     }
@@ -253,9 +278,6 @@ fn runtime(
 ) -> Result<JavaRuntime, LaunchError> {
     if spec.game.runtime != "java" {
         return Err(LaunchError::NotYet("a game that doesn't run on Java"));
-    }
-    if spec.game.side == Side::Server {
-        return Err(LaunchError::NotYet("starting a server"));
     }
     let platform = Platform::current().ok_or(LaunchError::Platform)?;
     let sources = launcher.sources();

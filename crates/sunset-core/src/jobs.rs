@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 
 use sunset_instance::InstanceId;
-use sunset_launch::Line;
+use sunset_launch::{Console, Line};
 use sunset_net::Cancel;
 
 use crate::question::{self, Ask, Question};
@@ -58,11 +58,14 @@ pub enum EventKind {
     Expired {
         name: String,
     },
-    /// The game has started. Cancelling the job now ends it.
+    /// The game has started. Cancelling the job now ends it: a server is sent
+    /// `stop`, and is ended if it hasn't stopped 90 seconds later.
     Running {
         pid: u32,
         /// What it prints is written there.
         log: PathBuf,
+        /// A server's, which takes its commands, as if they were typed.
+        console: Option<Console>,
     },
     /// What the game printed, without the access token.
     Line(Line),

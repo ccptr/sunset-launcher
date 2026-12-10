@@ -18,10 +18,21 @@ pub struct Prepared {
     pub(crate) program: PathBuf,
     pub(crate) arguments: Vec<Template>,
     pub(crate) game_dir: PathBuf,
+    pub(crate) server: bool,
 }
 
 impl Prepared {
-    pub fn command(&self, session: &Session) -> GameCommand {
+    /// With `None` for a server, which plays as nobody. A client is given a
+    /// session.
+    pub fn command(&self, session: Option<&Session>) -> GameCommand {
+        let nobody = Session {
+            name: String::new(),
+            uuid: String::new(),
+            token: Token::new(String::new()),
+            xuid: None,
+            client_id: None,
+        };
+        let session = session.unwrap_or(&nobody);
         let fill = |argument: &Template| Argument {
             value: argument.fill(session),
             secret: argument.has_token(),
@@ -31,6 +42,7 @@ impl Prepared {
             arguments: self.arguments.iter().map(fill).collect(),
             game_dir: self.game_dir.clone(),
             token: session.token.clone(),
+            server: self.server,
         }
     }
 }
@@ -42,6 +54,8 @@ pub struct GameCommand {
     arguments: Vec<Argument>,
     pub(crate) game_dir: PathBuf,
     pub(crate) token: Token,
+    /// A server reads commands from its console.
+    pub(crate) server: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]

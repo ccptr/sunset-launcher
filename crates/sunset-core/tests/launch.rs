@@ -6,6 +6,7 @@
 mod common;
 
 use std::fs;
+use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, mpsc};
 
@@ -16,6 +17,7 @@ use sunset_core::*;
 use sunset_launch::Line;
 use sunset_mojang::Entry;
 use sunset_types::*;
+use zip::write::{SimpleFileOptions, ZipWriter};
 
 /// Mojang's 26.1 and 26.2, each with what a launch needs, from `server`.
 fn serve_games(t: &Test, server: &Server) {
@@ -39,6 +41,7 @@ fn serve_games(t: &Test, server: &Server) {
                 })
             })
             .collect();
+        let server_jar = server.file(&format!("/{id}/server.jar"), &server_jar());
         let version = json!({
             "id": id,
             "type": "release",
@@ -46,7 +49,7 @@ fn serve_games(t: &Test, server: &Server) {
             "javaVersion": { "component": "java-runtime-x", "majorVersion": 25 },
             "arguments": { "game": ["--version", "${version_name}"], "jvm": [] },
             "libraries": libraries,
-            "downloads": { "client": client },
+            "downloads": { "client": client, "server": server_jar },
             "assetIndex": index,
             "logging": {
                 "client": { "argument": "-Dlog4j.configurationFile=${path}", "file": log },
@@ -62,6 +65,14 @@ fn serve_games(t: &Test, server: &Server) {
             release_time: Timestamp::UNIX_EPOCH,
         });
     }
+}
+
+/// A server as it was before 1.18, with everything in it.
+fn server_jar() -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("META-INF/MANIFEST.MF", SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"Main-Class: server.Main\r\n").unwrap();
+    zip.finish().unwrap().into_inner()
 }
 
 /// Makes the instance's Java this script.
@@ -145,7 +156,7 @@ fn a_new_instance_is_installed_then_played() {
         panic!("{:?}", played.update);
     };
     assert_eq!(exited(&played), Some(3));
-    assert!(!played.online);
+    assert_eq!(played.online, Some(false));
     assert_eq!(version_played(&events), "26.1");
     assert!(t.instance.game().join("mods/zoom-1.jar").is_file());
     let log = fs::read_to_string(&played.log).unwrap();
@@ -303,4 +314,62 @@ fn logs_get_names_of_their_own() {
         .map(|entry| entry.unwrap().path())
         .collect();
     assert_eq!(logs.len(), 2);
+}
+
+/// `t`'s instance, made a server.
+fn make_server(t: &Test) {
+    let claim = t.instance.claim(t.launcher.store()).unwrap();
+    claim.edit(|spec| spec.game.side = Side::Server).unwrap();
+}
+
+#[test]
+fn a_server_plays_as_nobody() {
+    let (t, _server) = playable();
+    make_server(&t);
+    let launch = |player: Player| {
+        let options = LaunchOptions { update: None, player };
+        t.launcher.launch(t.id(), options, |_| {}).wait().unwrap()
+    };
+    let result = launch(Player::Account("someone".into()));
+    assert!(matches!(result, Err(LaunchError::ServerAccount)), "{result:?}");
+
+    // There is no account, and it plays anyway.
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let options = LaunchOptions { update: None, player: Player::Chosen };
+    let job = t.launcher.launch(t.id(), options, move |event| {
+        let _ = tx.lock().unwrap().send(event.kind);
+    });
+    let played = job.wait().unwrap().unwrap();
+    let events: Vec<EventKind> = rx.try_iter().collect();
+    assert_eq!((exited(&played), played.online), (Some(3), None));
+    let lines = lines(&events);
+    let line = lines.iter().find(|l| l.contains("-cp")).expect("no arguments printed");
+    assert!(line.ends_with(" fabric.Main nogui"), "{line}");
+    let console = events.iter().find_map(|e| match e {
+        EventKind::Running { console, .. } => Some(console.is_some()),
+        _ => None,
+    });
+    assert_eq!(console, Some(true));
+    assert!(!t.instance.folder().join("natives").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn cancelling_stops_a_server() {
+    let (t, _server) = playable();
+    make_server(&t);
+    t.changed();
+    java(&t, "#!/bin/sh\necho started\nread command\necho \"ran $command\"\n");
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let options = LaunchOptions { update: Some(WhenToUpdate::Skip), player: Player::Chosen };
+    let job = t.launcher.launch(t.id(), options, move |event| {
+        let _ = tx.lock().unwrap().send(event.kind);
+    });
+    while !matches!(rx.recv().unwrap(), EventKind::Line(_)) {}
+    job.cancel();
+    let played = job.wait().unwrap().unwrap();
+    assert_eq!(exited(&played), Some(0), "it stopped by itself");
+    assert_eq!(lines(&rx.try_iter().collect::<Vec<_>>()), ["ran stop"]);
 }

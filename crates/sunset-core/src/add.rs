@@ -4,15 +4,16 @@
 
 use std::path::PathBuf;
 
+use jiff::Timestamp;
 use sunset_instance::{Claim, InstanceId};
 use sunset_modrinth::{Kind, Project};
 use sunset_types::{
     Droppable, GamePolicy, Loader, LoaderPolicy, LoaderSpec, ModKey, ModSpec, PackPolicy, PackSpec,
-    Spec,
+    Side, Spec,
 };
 
-use crate::Launcher;
 use crate::jobs::{EventKind, JobCtx, Step};
+use crate::{Launcher, Question};
 
 /// What can be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +69,8 @@ pub enum AddError {
     OtherPack { has: ModKey },
     #[error("an instance has one pack at most: {0} and {1} can't both be added")]
     TwoPacks(String, String),
+    #[error("a server runs only once Minecraft's EULA is accepted, so none was made")]
+    Eula,
     #[error("adding was cancelled")]
     Cancelled,
 }
@@ -127,8 +130,12 @@ pub(crate) fn add(
     Ok(added)
 }
 
+/// Minecraft's EULA, which a server's player accepts.
+pub const EULA: &str = "https://aka.ms/MinecraftEULA";
+
 /// Makes an instance from `spec`, with the pack `pack` if given, looked up
-/// first.
+/// first. A server is made only once its EULA is accepted, and has an
+/// `eula.txt` that says so.
 pub(crate) fn create(
     launcher: &Launcher,
     mut spec: Spec,
@@ -147,11 +154,29 @@ pub(crate) fn create(
         }
         None => None,
     };
+    let eula = match spec.game.side {
+        Side::Client => None,
+        Side::Server => match ctx.ask(EULA.to_owned(), Question::Eula) {
+            Some(true) => Some(eula()),
+            _ if ctx.cancel().is_cancelled() => return Err(AddError::Cancelled),
+            _ => return Err(AddError::Eula),
+        },
+    };
     if ctx.cancel().is_cancelled() {
         return Err(AddError::Cancelled);
     }
-    let instance = launcher.instances().create(&spec)?;
+    let files: Vec<(&str, &str)> = eula.iter().map(|text| ("eula.txt", text.as_str())).collect();
+    let instance = launcher.instances().create_with(&spec, &files)?;
     Ok(Made { id: instance.id().clone(), folder: instance.folder().to_owned(), pack })
+}
+
+/// What the server reads to know that its EULA was accepted, as the server
+/// writes it, with when.
+fn eula() -> String {
+    let day = Timestamp::now().strftime("%Y-%m-%d");
+    format!(
+        "#Accepted in Sunset Launcher on {day} (UTC), when this server was made: {EULA}\neula=true\n"
+    )
 }
 
 /// That `project`, a pack, can be added to an instance with `spec` along with

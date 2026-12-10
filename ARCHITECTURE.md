@@ -184,7 +184,8 @@ name = "Vanilla+"
 [game]
 runtime = "java"                 # later: a Rust rewrite's id (see Rust rewrites)
 # side = "server"                # client (absent) | server: a dedicated server, which
-                                 # has no account, resource packs or shader packs
+                                 # has no account, resource packs or shader packs, and
+                                 # is made only once Minecraft's EULA is accepted
 policy = "latest-release"        # latest-release | latest-snapshot | exact | follow-pack
 version = "26.1.2"               # only read when policy = "exact"
 april-fools = false
@@ -634,7 +635,7 @@ store as they're read. A `.mrpack` is read like this:
   Files the index marks unsupported on the side are left out, and optional ones
   are optional there. What is read for each side is kept apart in `meta/`.
 - **`eula.txt`** at the top is left out of a server and reported, as only
-  whoever runs the server accepts Mojang's EULA.
+  whoever runs the server accepts Mojang's EULA (see Jobs and events).
 - **`mods/`.** A `.jar` directly in it is one of the pack's mods. Anything else
   there (a readme, a folder) is left out and reported: the loader wouldn't read
   it, and `mods/` is assembled by the launcher.
@@ -841,7 +842,14 @@ inside it, listed with the class to start. They are unpacked once per version in
 size, so that a loader can start the server itself and nothing lands among the
 server's files. An older server jar has everything in it, and its manifest names
 the class. Fabric's server profile has the same libraries as the client's, and
-starts `KnotServer`.
+starts `KnotServer`, which finds the server on the classpath: the loader's
+libraries, then the server's jars, given with `-cp` as the client's arguments
+aren't there to give it. A server is always started with `nogui`. It plays as
+nobody: there is no session, so no token to hide. It reads its commands from
+its standard input, which is a `Console` that sends a line at a time; the game's
+is empty. On Windows the game has no console of its own, but a server started
+from a terminal shares it, so that Ctrl-C reaches the server there too, which
+then saves its world and stops.
 
 ## Jobs and events
 
@@ -859,6 +867,20 @@ it starts until the game has ended:
 4. Each launch's log is `logs/<UTC time>.log`. Lines also go to the front end as
    events, and so does the game's ending, before an update made after it.
 5. Cancelling the job while the game runs ends the game.
+
+A **server** is launched in the same job, in the foreground. It signs in to
+nothing (an account is refused), and its `Running` event carries its console,
+for the front end to send it commands: the CLI sends it what is typed. Cancelling
+the job sends it `stop`, so that it saves its world, and it's ended only if it
+hasn't stopped 90 seconds later, as systemd does with a service. Running it in
+the background comes after v0.1.
+
+A server is **made** only once Minecraft's EULA is accepted: making one asks
+(`Question::Eula`), and unanswered or declined, nothing is made. Its `game/`
+then starts with an `eula.txt` that says so and when, written with
+`instance.toml`, so that there is never one without the other. After that the
+file is the server's: one the user changes or deletes is left so, and the server
+says what it needs.
 
 `sunset-core` runs work as **jobs** on a small thread pool: checks, updates,
 installs, launches, imports, adding to `instance.toml`, rollbacks. Each job sends `Event`s

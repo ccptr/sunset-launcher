@@ -53,7 +53,7 @@ fn command(t: &mut Test, script: &str) -> GameCommand {
         game_dir: t.dir.0.join("game"),
         natives: t.dir.0.join("natives"),
     };
-    prepare(|ctx| runtime.prepare(ctx)).0.unwrap().command(&session())
+    prepare(|ctx| runtime.prepare(ctx)).0.unwrap().command(Some(&session()))
 }
 
 /// What it printed, as it's in the log, and whether it succeeded.
@@ -110,6 +110,7 @@ fn it_can_be_killed() {
     let mut t = Test::new();
     let command = command(&mut t, "exec sleep 30");
     let mut game = command.spawn(&t.dir.0.join("log"), |_| {}).unwrap();
+    assert!(game.console().is_none(), "only a server has one");
     assert!(game.try_wait().unwrap().is_none());
     game.kill().unwrap();
     assert!(!game.wait().unwrap().success());

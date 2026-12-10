@@ -271,6 +271,7 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
         update,
         optional: launch.optional,
         quiet: launch.quiet,
+        ..Answers::default()
     };
     let played = follow(job, events, &answers)??;
     match &played.update {
@@ -279,11 +280,13 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
         None => {}
     }
     match (played.online, signed_in) {
-        (true, _) => {}
-        (false, true) => {
+        (Some(true) | None, _) => {}
+        (Some(false), true) => {
             eprintln!("Mojang couldn't be reached, so this was offline: servers can't be joined.")
         }
-        (false, false) => eprintln!("The placeholder played offline: servers can't be joined."),
+        (Some(false), false) => {
+            eprintln!("The placeholder played offline: servers can't be joined.")
+        }
     }
     Ok(match played.status.success() {
         true => ExitCode::SUCCESS,
