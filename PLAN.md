@@ -65,6 +65,10 @@ with exactly that instance's versions.
   network: jars, libraries, the pack's server files and start scripts. It has an
   accepted `eula.txt` only when `--accept-eula` is passed to the export; otherwise
   whoever runs it accepts the EULA there.
+- **Running an export** with the launcher, as well as with its scripts: once
+  `sunset export` is added, `sunset launch` should also run an exported folder
+  natively, in the foreground with its console, like a server instance. Not
+  designed yet.
 
 ## Core idea: "track latest, drop what doesn't fit"
 
