@@ -17,7 +17,7 @@ use sha1::{Digest, Sha1};
 use sunset_launch::*;
 use sunset_mojang::{Arch, Entry, Folder, Os, Platform};
 use sunset_net::{Cancel, Client, Config, Event};
-use sunset_types::{Sha1Hash, VersionKind};
+use sunset_types::{Sha1Hash, Side, VersionKind};
 
 pub const LINUX: Platform = Platform { os: Os::Linux, arch: Arch::X86_64, version: None };
 
@@ -160,7 +160,13 @@ impl Test {
             sha1: sha1(json.as_bytes()),
             release_time: Timestamp::UNIX_EPOCH,
         };
-        GameFiles { folder: self.folder.clone(), platform: LINUX, entry, profile: None }
+        GameFiles {
+            folder: self.folder.clone(),
+            platform: LINUX,
+            side: Side::Client,
+            entry,
+            profile: None,
+        }
     }
 }
 

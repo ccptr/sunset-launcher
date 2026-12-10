@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
@@ -46,4 +48,28 @@ pub fn clean(folder: &Path) {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// Whole, or not at all.
+pub fn write(contents: impl Read, size: u64, to: &Path) -> io::Result<()> {
+    let folder = to.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(folder)?;
+    let part = part_path(folder);
+    let written = try_write(contents, size, &part).and_then(|()| fs::rename(&part, to));
+    if written.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    written
+}
+
+fn try_write(contents: impl Read, size: u64, part: &Path) -> io::Result<()> {
+    let mut file = File::create_new(part)?;
+    // One byte more than there should be, so that its end is reached, which is
+    // where its checksum is compared.
+    let written = io::copy(&mut contents.take(size + 1), &mut file)?;
+    if written != size {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "it isn't as long as it says"));
+    }
+    // On disk before it gets its name, so a name never stands for half a file.
+    file.sync_all()
 }

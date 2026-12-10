@@ -51,6 +51,8 @@ pub enum ChangeKind {
     Restored,
     Shadowed(ShadowedBy),
     Disabled,
+    /// It doesn't run on the instance's side, so it isn't installed.
+    OtherSide,
 }
 
 impl Diff {
@@ -145,7 +147,10 @@ fn changes<'a, T: Item>(old: &'a [T], new: &'a [T]) -> Vec<(&'a T, ChangeKind)> 
                 m.shadowed_by().cloned().map(ChangeKind::Shadowed)
             }
             Status::Disabled if was_status != Some(Status::Disabled) => Some(ChangeKind::Disabled),
-            Status::Suspended | Status::Shadowed | Status::Disabled => None,
+            Status::OtherSide if was_status != Some(Status::OtherSide) => {
+                Some(ChangeKind::OtherSide)
+            }
+            Status::Suspended | Status::Shadowed | Status::Disabled | Status::OtherSide => None,
         };
         changes.extend(kind.map(|kind| (m, kind)));
     }

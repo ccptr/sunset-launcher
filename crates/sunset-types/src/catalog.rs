@@ -29,6 +29,15 @@ pub enum Support {
     Unknown,
 }
 
+/// What an instance runs: the game a player plays, or a dedicated server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    #[default]
+    Client,
+    Server,
+}
+
 /// Where a mod runs, according to its platform. CurseForge's `Client` tag
 /// without `Server` is client required, server unsupported.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -37,12 +46,33 @@ pub struct Sides {
     pub server: Support,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+impl Sides {
+    pub fn on(self, side: Side) -> Support {
+        match side {
+            Side::Client => self.client,
+            Side::Server => self.server,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Environment {
+    #[default]
     Any,
     Client,
     Server,
+}
+
+impl Environment {
+    /// Whether the loader loads it on that side.
+    pub fn runs_on(self, side: Side) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Client => side == Side::Client,
+            Self::Server => side == Side::Server,
+        }
+    }
 }
 
 /// A mod id a jar provides, with its version.
@@ -50,6 +80,13 @@ pub enum Environment {
 pub struct Provided {
     pub id: String,
     pub version: String,
+    /// Where it is loaded: a bundled jar can be for one side only.
+    #[serde(default, skip_serializing_if = "is_any")]
+    pub environment: Environment,
+}
+
+fn is_any(e: &Environment) -> bool {
+    *e == Environment::Any
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,14 +110,16 @@ pub struct JarMeta {
 }
 
 impl JarMeta {
-    /// Every mod id the jar has, with its version. Its own comes first.
-    pub fn provided(&self) -> impl Iterator<Item = (&str, &str)> {
+    /// Every mod id the jar has on a side, with its version. Its own comes
+    /// first.
+    pub fn provided(&self, side: Side) -> impl Iterator<Item = (&str, &str)> {
+        let provides = self.provides.iter().filter(move |p| p.environment.runs_on(side));
         std::iter::once((self.id.as_str(), self.version.as_str()))
-            .chain(self.provides.iter().map(|p| (p.id.as_str(), p.version.as_str())))
+            .chain(provides.map(|p| (p.id.as_str(), p.version.as_str())))
     }
 
-    pub fn satisfies(&self, dep: &JarDep) -> bool {
-        self.provided().any(|(id, version)| id == dep.id && dep.versions.matches(version))
+    pub fn satisfies(&self, dep: &JarDep, side: Side) -> bool {
+        self.provided(side).any(|(id, version)| id == dep.id && dep.versions.matches(version))
     }
 }
 

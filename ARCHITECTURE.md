@@ -71,7 +71,8 @@ work between the store and instances.
   meta/jars/ab/cdef…             cached jar metadata
   meta/packs/ab/cdef…            what each pack file was read into, or why it can't be
   mojang/                        shared by every instance, in Mojang's layout
-  mojang/versions/<id>/          version JSON, client jar, extracted natives
+  mojang/versions/<id>/          version JSON, client jar, server jar, extracted natives
+  mojang/versions/<id>/server/   what a server jar since 1.18 has inside it, unpacked
   mojang/libraries/
   mojang/assets/                 objects, indexes and log configurations
   runtimes/java/<component>/<sha1>/  Mojang-provided JREs, each build apart
@@ -181,6 +182,8 @@ name = "Vanilla+"
 
 [game]
 runtime = "java"                 # later: a Rust rewrite's id (see Rust rewrites)
+# side = "server"                # client (absent) | server: a dedicated server, which
+                                 # has no account, resource packs or shader packs
 policy = "latest-release"        # latest-release | latest-snapshot | exact | follow-pack
 version = "26.1.2"               # only read when policy = "exact"
 april-fools = false
@@ -266,7 +269,7 @@ version-id = "…"
 file = "sha512:…"
 file-name = "sodium-fabric-0.8.14+mc26.1.2.jar"
 droppable = true                 # the decision, after the guess and overrides
-status = "active"                # active | suspended | shadowed | disabled
+status = "active"                # active | suspended | shadowed | disabled | other-side
 # reason = { no-version-for = "26.2" }      # when suspended
 # reason = { needs = "modrinth:P7dR8mSH" }  # suspended because a dependency is
 # reason = { needs-mod = "sodium" }         # the same, for a mod id its jar needs
@@ -409,6 +412,13 @@ Steps, in order:
    suspended with `no-version-for`. Pack mods
    take the pack version's files as given. Resource and shader packs resolve the
    same way, without a loader or dependencies, and are always droppable.
+   **Sides.** A version that doesn't run on the instance's side is `other-side`
+   and isn't installed: a client leaves out what is for servers only, and a
+   server what is for clients only. Its jar's `environment` or its platform's
+   support for the side says so; either is enough. Nothing is added for its
+   dependencies, and a mod that needs it is suspended with `needs`. A jar bundled
+   in another counts only on the side it's for, so on a server a client-only jar
+   in Fabric API provides nothing.
 5. **Duplicates.** A user mod the active pack also has is `shadowed`, even if
    the user disabled the pack's copy. So is the second of two user mods that
    turn out to have the same mod id.
@@ -808,6 +818,17 @@ The **Java runtime** (`sunset-launch`):
    A log that can't be written doesn't stop the game. When the game has ended, what
    it printed last is waited for, but no longer than 2 seconds: a browser it opened
    may keep its outputs open. Leaving the launcher doesn't end the game.
+
+For a **server** (`side = "server"`), the version JSON keeps its id, Java and
+downloads; its libraries, arguments and log configuration are the client's, and are
+left out. There are no assets or natives, so a server runs where Mojang makes no
+natives. Since 1.18 the server jar is a bundle: the server and its libraries are
+inside it, listed with the class to start. They are unpacked once per version into
+`mojang/versions/<id>/server/`, leaving alone those that are there with the right
+size, so that a loader can start the server itself and nothing lands among the
+server's files. An older server jar has everything in it, and its manifest names
+the class. Fabric's server profile has the same libraries as the client's, and
+starts `KnotServer`.
 
 ## Jobs and events
 

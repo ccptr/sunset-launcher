@@ -60,12 +60,20 @@ fn read<R: Read + Seek>(
         left.jars = left.jars.checked_sub(1).ok_or(JarError::TooMany)?;
         let Some(bytes) = entry(&mut zip, &name, left.bytes)? else { continue };
         left.bytes -= bytes.len() as u64;
-        // The launcher only starts clients, so a server mod won't be there.
-        let inner = read(Cursor::new(bytes), left, depth + 1)?;
-        if let Some(inner) = inner.filter(|m| m.environment != Environment::Server) {
-            meta.provides.push(Provided { id: inner.id, version: inner.version });
-            meta.provides.extend(inner.provides);
-        }
+        // Each side loads only what is for it, so where each runs is kept.
+        let Some(inner) = read(Cursor::new(bytes), left, depth + 1)? else { continue };
+        let side = inner.environment;
+        meta.provides.push(Provided { id: inner.id, version: inner.version, environment: side });
+        meta.provides.extend(inner.provides.into_iter().filter_map(|p| {
+            let environment = match (side, p.environment) {
+                (Environment::Any, deeper) => deeper,
+                (outer, Environment::Any) => outer,
+                // Bundled in a jar for the other side: never loaded.
+                (outer, deeper) if outer != deeper => return None,
+                (outer, _) => outer,
+            };
+            Some(Provided { environment, ..p })
+        }));
     }
     Ok(Some(meta))
 }

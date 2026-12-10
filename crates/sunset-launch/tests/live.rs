@@ -18,7 +18,7 @@ use sunset_launch::*;
 use sunset_loader::Fabric;
 use sunset_mojang::{Folder, Mojang, Platform};
 use sunset_net::{Cancel, Client, Config};
-use sunset_types::VersionKind;
+use sunset_types::{Side, VersionKind};
 
 /// Enough for a slow computer without a graphics card.
 const TIME: Duration = Duration::from_secs(480);
@@ -41,7 +41,10 @@ fn starts_the_game() {
         let fabric = Fabric::new(net.clone());
         let versions = fabric.versions().unwrap();
         let newest = versions.for_game(&entry.game_id()).first().expect("no loader").clone();
-        fabric.profile(&entry.game_id(), &newest.version).unwrap().expect("no profile")
+        fabric
+            .profile(&entry.game_id(), &newest.version, Side::Client)
+            .unwrap()
+            .expect("no profile")
     });
     let fabric = profile.is_some();
     let game_dir = root.join("instance/game");
@@ -49,6 +52,7 @@ fn starts_the_game() {
         files: GameFiles {
             folder: Folder::new(root.join("mojang")),
             platform: Platform::current().unwrap(),
+            side: Side::Client,
             entry: entry.clone(),
             profile,
         },

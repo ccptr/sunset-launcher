@@ -97,6 +97,9 @@ pub enum Status {
     Suspended,
     Shadowed,
     Disabled,
+    /// It doesn't run on the instance's side, client or server, so it isn't
+    /// installed.
+    OtherSide,
 }
 
 /// Why something is suspended.

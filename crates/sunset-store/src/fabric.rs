@@ -44,7 +44,11 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<FabricMod, String> {
     let list = |key: &str| root.get(key).and_then(Value::as_array).into_iter().flatten();
     let provides = list("provides")
         .filter_map(Value::as_str)
-        .map(|id| Provided { id: id.to_owned(), version: version.clone() })
+        .map(|id| Provided {
+            id: id.to_owned(),
+            version: version.clone(),
+            environment: Environment::Any,
+        })
         .collect();
     let jars =
         list("jars").filter_map(|jar| jar.get("file")?.as_str()).map(str::to_owned).collect();
@@ -117,7 +121,9 @@ mod tests {
             "depends":{"sodium":["0.6.x","0.7.x"],"minecraft":">=1.21"},
             "breaks":{"optifabric":"*"},"recommends":{"x":5}}"#);
         assert_eq!((m.meta.id.as_str(), m.meta.environment), ("iris", Environment::Client));
-        assert_eq!(m.meta.provides, [Provided { id: "oculus".into(), version: "1.8".into() }]);
+        let oculus =
+            Provided { id: "oculus".into(), version: "1.8".into(), environment: Environment::Any };
+        assert_eq!(m.meta.provides, [oculus]);
         assert_eq!(m.jars, ["META-INF/jars/a.jar"]);
         let sodium = m.meta.depends.iter().find(|d| d.id == "sodium").unwrap();
         assert!(sodium.versions.matches("0.7.2") && !sodium.versions.matches("0.8"));

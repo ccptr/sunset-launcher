@@ -7,7 +7,7 @@ use sunset_modrinth::{Filter, Modrinth, Project, RemoteFile};
 use sunset_mojang::{Entry, JavaIndex, Manifest, Mojang};
 use sunset_net::{BatchError, Cancel, Client, Download, Error, Event, download_all};
 use sunset_types::{
-    FileHash, FileName, GameVersion, GameVersionId, Loader, ModKey, ModVersion, PackVersion,
+    FileHash, FileName, GameVersion, GameVersionId, Loader, ModKey, ModVersion, PackVersion, Side,
     VersionId,
 };
 
@@ -27,12 +27,13 @@ pub trait Sources: Send + Sync {
     /// The Java runtimes Mojang provides.
     fn java(&self) -> Result<JavaIndex, Error>;
 
-    /// What a Fabric loader changes about a game version. `None` if there is no
-    /// such version of either.
+    /// What a Fabric loader changes about a game version, on one side. `None`
+    /// if there is no such version of either.
     fn fabric_profile(
         &self,
         game: &GameVersionId,
         loader: &str,
+        side: Side,
     ) -> Result<Option<Profile>, LoaderError>;
 
     fn fabric(&self) -> Result<FabricVersions, Error>;
@@ -131,13 +132,17 @@ impl Sources for Online {
         &self,
         game: &GameVersionId,
         loader: &str,
+        side: Side,
     ) -> Result<Option<Profile>, LoaderError> {
         // Nothing else is put in a path.
         if [game.as_str(), loader].iter().any(|s| s.parse::<FileName>().is_err()) {
             return Ok(None);
         }
-        let name = format!("fabric/{game}/{loader}.json");
-        self.meta.lasting(&name, || self.fabric.profile(game, loader))
+        let name = match side {
+            Side::Client => format!("fabric/{game}/{loader}.json"),
+            Side::Server => format!("fabric/{game}/{loader}-server.json"),
+        };
+        self.meta.lasting(&name, || self.fabric.profile(game, loader, side))
     }
 
     fn fabric(&self) -> Result<FabricVersions, Error> {

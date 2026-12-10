@@ -18,7 +18,8 @@ use sunset_core::{
 use sunset_instance::InstanceId;
 use sunset_net::{Client, Config};
 use sunset_types::{
-    BackupSpec, GamePolicy, GameSpec, JavaSpec, Loader, LoaderPolicy, LoaderSpec, Spec, UpdateSpec,
+    BackupSpec, GamePolicy, GameSpec, JavaSpec, Loader, LoaderPolicy, LoaderSpec, Side, Spec,
+    UpdateSpec,
 };
 
 use crate::args::{Cli, Command, LoaderArg, LoaderChoice, PackAction};
@@ -74,7 +75,13 @@ fn make(launcher: &Launcher, new: args::New) -> Result<ExitCode, Fail> {
     let spec = Spec {
         name: new.name,
         account,
-        game: GameSpec { runtime: "java".into(), policy, version, april_fools: false },
+        game: GameSpec {
+            runtime: "java".into(),
+            side: Side::Client,
+            policy,
+            version,
+            april_fools: false,
+        },
         loader,
         pack: None,
         mods: Vec::new(),

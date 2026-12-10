@@ -96,7 +96,12 @@ impl Sources for Fake {
         Ok(serde_json::from_str("{}").unwrap())
     }
 
-    fn fabric_profile(&self, _: &GameVersionId, _: &str) -> Result<Option<Profile>, LoaderError> {
+    fn fabric_profile(
+        &self,
+        _: &GameVersionId,
+        _: &str,
+        _: Side,
+    ) -> Result<Option<Profile>, LoaderError> {
         Ok(Some(Profile {
             main_class: "fabric.Main".into(),
             game_arguments: Vec::new(),
@@ -365,6 +370,7 @@ impl Test {
             account: None,
             game: GameSpec {
                 runtime: "java".into(),
+                side: Side::Client,
                 policy: GamePolicy::LatestRelease,
                 version: None,
                 april_fools: false,

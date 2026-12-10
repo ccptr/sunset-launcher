@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ByteSize, Droppable, FileHash, FileName, GamePolicy, GameVersionId, Loader, LoaderPolicy,
-    ModKey, PackPolicy, Source, VersionId, VersionPolicy,
+    ModKey, PackPolicy, Side, Source, VersionId, VersionPolicy,
 };
 
 /// The format version of `instance.toml` and `instance.lock`.
@@ -33,6 +33,8 @@ pub struct Spec {
 pub struct GameSpec {
     #[serde(default = "java")]
     pub runtime: String,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub side: Side,
     pub policy: GamePolicy,
     /// Only read when the policy is `exact`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,6 +173,10 @@ pub enum SpecError {
     NoProject,
     #[error("{0} is listed twice")]
     Twice(ModKey),
+    #[error("a server doesn't sign in, so it has no account")]
+    ServerAccount,
+    #[error("a server has no resource or shader packs")]
+    ServerContent,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -217,6 +223,14 @@ impl TryFrom<RawSpec> for Spec {
             && loader.version.is_none()
         {
             return Err(SpecError::NoLoaderVersion);
+        }
+        if raw.game.side == Side::Server {
+            if raw.account.is_some() {
+                return Err(SpecError::ServerAccount);
+            }
+            if !raw.resource_packs.is_empty() || !raw.shader_packs.is_empty() {
+                return Err(SpecError::ServerContent);
+            }
         }
         raw.java.check()?;
         for list in [&raw.mods, &raw.resource_packs, &raw.shader_packs] {

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use sunset_mojang::Coordinate;
 use sunset_net::{Checksum, Client, Error, encode};
-use sunset_types::{FileHash, FileName, GameVersionId, LoaderVersion, Sha1Hash};
+use sunset_types::{FileHash, FileName, GameVersionId, LoaderVersion, Sha1Hash, Side};
 
 use crate::{LoaderError, Profile, ProfileLibrary};
 
@@ -98,20 +98,26 @@ impl Fabric {
         Ok(FabricVersions { loaders, games: games.into_iter().map(|g| g.version).collect() })
     }
 
-    /// What a loader version changes about a game version. `None` if there is no
-    /// such version of one of them. Checksums the profile doesn't have are
-    /// fetched from beside the files.
+    /// What a loader version changes about a game version, on one side. `None`
+    /// if there is no such version of one of them. Checksums the profile doesn't
+    /// have are fetched from beside the files.
     pub fn profile(
         &self,
         game: &GameVersionId,
         loader: &str,
+        side: Side,
     ) -> Result<Option<Profile>, LoaderError> {
         // Nothing else is put in a URL's path.
         if [game.as_str(), loader].iter().any(|s| s.parse::<FileName>().is_err()) {
             return Ok(None);
         }
         let (name, version) = (encode(game.as_str()), encode(loader));
-        let url = format!("{}/versions/loader/{name}/{version}/profile/json", self.base);
+        // The same libraries, and another class to start.
+        let kind = match side {
+            Side::Client => "profile",
+            Side::Server => "server",
+        };
+        let url = format!("{}/versions/loader/{name}/{version}/{kind}/json", self.base);
         let raw: RawProfile = match self.net.get(&url) {
             // What it answers for a version it doesn't have.
             Err(Error::Status { code: 400 | 404, .. }) => return Ok(None),

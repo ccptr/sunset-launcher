@@ -149,7 +149,8 @@ fn check(w: &World, lock: &Lock) -> Result<(), TestCaseError> {
             prop_assert!(met, "{} is active without {}", m.key, dep.id);
         }
         for dep in &v.jar.meta().unwrap().breaks {
-            let broken = active.iter().any(|(_, o)| o.jar.meta().unwrap().satisfies(dep));
+            let broken =
+                active.iter().any(|(_, o)| o.jar.meta().unwrap().satisfies(dep, Side::Client));
             prop_assert!(!broken, "{} is active with {}", m.key, dep.id);
         }
         prop_assert!(m.group == Group::Pack || v.game_versions.contains(&lock.game.version));
@@ -265,8 +266,8 @@ proptest! {
         let works = |n: usize| {
             let jars = jars(n);
             jars.iter().all(|jar| {
-                jar.depends.iter().all(|d| jars.iter().any(|o| o.satisfies(d)))
-                    && jar.breaks.iter().all(|d| !jars.iter().any(|o| o.satisfies(d)))
+                jar.depends.iter().all(|d| jars.iter().any(|o| o.satisfies(d, Side::Client)))
+                    && jar.breaks.iter().all(|d| !jars.iter().any(|o| o.satisfies(d, Side::Client)))
             })
         };
         let possible = (0..81).any(works);

@@ -13,6 +13,7 @@ use sunset_loader::*;
 use sunset_mojang::{Arch, Folder, Os, Platform, VersionInfo, select};
 use sunset_net::{Cancel, Checksum, Client, Config, Error, download_all};
 use sunset_types::GameVersionId;
+use sunset_types::Side;
 
 const LINUX: Platform = Platform { os: Os::Linux, arch: Arch::X86_64, version: None };
 const FABRIC_MAVEN: &str = "https://maven.fabricmc.net";
@@ -103,7 +104,7 @@ fn server_26_1() -> Server {
 }
 
 fn profile_26_1(server: &Server) -> Profile {
-    server.fabric().profile(&id("26.1"), "0.20.1").unwrap().unwrap()
+    server.fabric().profile(&id("26.1"), "0.20.1", Side::Client).unwrap().unwrap()
 }
 
 fn names(profile: &Profile) -> Vec<String> {
@@ -167,13 +168,29 @@ fn a_profile() {
 }
 
 #[test]
+fn a_server_profile() {
+    let server = Server::new();
+    let path = "/versions/loader/26.1/0.20.1/server/json";
+    server.answer(path, 200, fixture!("server-26.1"));
+    server.answer(&format!("{}.sha512", jar("0.20.1")), 200, &"a".repeat(128));
+    let profile = server.fabric().profile(&id("26.1"), "0.20.1", Side::Server).unwrap().unwrap();
+    assert_eq!(profile.main_class, "net.fabricmc.loader.impl.launch.knot.KnotServer");
+    assert_eq!(
+        profile.jvm_arguments,
+        ["-XX:+UnlockDiagnosticVMOptions", "-XX:-UseBASE64Intrinsics"]
+    );
+    assert_eq!(names(&profile), names(&profile_26_1(&server_26_1())), "the same libraries");
+    assert_eq!(server.paths()[0], path);
+}
+
+#[test]
 fn versions_before_26_1_have_intermediary() {
     let server = Server::new();
     server.answer("/versions/loader/1.14/0.20.1/profile/json", 200, fixture!("profile-1.14"));
     let intermediary = "/net/fabricmc/intermediary/1.14/intermediary-1.14.jar.sha512";
     server.answer(intermediary, 200, &"b".repeat(128));
     server.answer(&format!("{}.sha512", jar("0.20.1")), 200, &"a".repeat(128));
-    let profile = server.fabric().profile(&id("1.14"), "0.20.1").unwrap().unwrap();
+    let profile = server.fabric().profile(&id("1.14"), "0.20.1", Side::Client).unwrap().unwrap();
     let found = profile.libraries.iter().find(|l| l.name.artifact == "intermediary").unwrap();
     assert_eq!(found.checksum, sha512('b'));
 }
@@ -184,7 +201,7 @@ fn old_files_only_have_a_sha1() {
     let path = "/versions/loader/1.14/0.4.8%2Bbuild.155/profile/json";
     server.answer(path, 200, fixture!("profile-1.14-old"));
     let fabric = server.fabric();
-    let fetch = || fabric.profile(&id("1.14"), "0.4.8+build.155");
+    let fetch = || fabric.profile(&id("1.14"), "0.4.8+build.155", Side::Client);
     // Without any checksum there is no profile.
     let error = fetch().unwrap_err();
     assert!(matches!(&error, LoaderError::Net(e) if e.is_not_found()), "{error}");
@@ -206,7 +223,7 @@ fn only_a_missing_checksum_is_looked_for_elsewhere() {
     let server = server_26_1();
     let jar = jar("0.20.1");
     server.answer(&format!("{jar}.sha1"), 200, &"c".repeat(40));
-    let fetch = || server.fabric().profile(&id("26.1"), "0.20.1").unwrap_err();
+    let fetch = || server.fabric().profile(&id("26.1"), "0.20.1", Side::Client).unwrap_err();
     server.answer(&format!("{jar}.sha512"), 403, "");
     assert!(matches!(fetch(), LoaderError::Net(Error::Status { code: 403, .. })));
     for body in ["", "<html>", &"a".repeat(127)] {
@@ -226,22 +243,22 @@ fn versions_fabric_does_not_have() {
     let path = "/versions/loader/1.13.2/0.20.1/profile/json";
     server.answer(path, 400, "no mappings version found for 1.13.2");
     let fabric = server.fabric();
-    assert_eq!(fabric.profile(&id("1.13.2"), "0.20.1").unwrap(), None);
+    assert_eq!(fabric.profile(&id("1.13.2"), "0.20.1", Side::Client).unwrap(), None);
     assert_eq!(server.paths().len(), 1);
     // These would be other addresses.
     for (game, loader) in [("26.1", ".."), ("..", "0.20.1"), ("a/b", "0.20.1"), ("26.1", "")] {
-        assert_eq!(fabric.profile(&id(game), loader).unwrap(), None);
+        assert_eq!(fabric.profile(&id(game), loader, Side::Client).unwrap(), None);
     }
     assert_eq!(server.paths().len(), 1);
     server.answer(path, 501, "");
-    assert!(fabric.profile(&id("1.13.2"), "0.20.1").is_err());
+    assert!(fabric.profile(&id("1.13.2"), "0.20.1", Side::Client).is_err());
 }
 
 #[test]
 fn a_profile_must_be_for_the_game_version() {
     let server = server_26_1();
     server.answer(PROFILE_26_1, 200, fixture!("profile-1.14"));
-    let error = server.fabric().profile(&id("26.1"), "0.20.1").unwrap_err();
+    let error = server.fabric().profile(&id("26.1"), "0.20.1", Side::Client).unwrap_err();
     assert!(matches!(&error, LoaderError::OtherGame { got, .. } if got == "1.14"), "{error}");
 }
 
@@ -252,7 +269,7 @@ fn profiles_can_not_write_elsewhere() {
         let mut json: Value = serde_json::from_str(fixture!("profile-26.1")).unwrap();
         json["libraries"][0]["name"] = json!(name);
         server.answer(PROFILE_26_1, 200, &json.to_string());
-        let error = server.fabric().profile(&id("26.1"), "0.20.1").unwrap_err();
+        let error = server.fabric().profile(&id("26.1"), "0.20.1", Side::Client).unwrap_err();
         assert!(matches!(error, LoaderError::Net(Error::Json { .. })), "{name}");
     }
 }
@@ -267,7 +284,11 @@ fn names_with_spaces_and_libraries_without_an_address() {
     libraries[1].as_object_mut().unwrap().remove("url");
     let path = "/versions/loader/1.14%20Pre-Release%201/0.20.1/profile/json";
     server.answer(path, 200, &json.to_string());
-    let profile = server.fabric().profile(&id("1.14 Pre-Release 1"), "0.20.1").unwrap().unwrap();
+    let profile = server
+        .fabric()
+        .profile(&id("1.14 Pre-Release 1"), "0.20.1", Side::Client)
+        .unwrap()
+        .unwrap();
     let file = "1.14%20Pre-Release%201/intermediary-1.14%20Pre-Release%201.jar";
     let expected = format!("{}/net/fabricmc/intermediary/{file}", server.base);
     assert_eq!(profile.libraries[0].url, expected);
@@ -368,8 +389,8 @@ fn live() {
     let versions = fabric.versions().unwrap();
     let newest = versions.for_game(&id("26.1")).iter().find(|l| l.stable).unwrap();
     assert!(versions.for_game(&id("1.13.2")).is_empty());
-    assert_eq!(fabric.profile(&id("1.13.2"), &newest.version).unwrap(), None);
-    assert_eq!(fabric.profile(&id("1.14"), "9.9.9").unwrap(), None);
+    assert_eq!(fabric.profile(&id("1.13.2"), &newest.version, Side::Client).unwrap(), None);
+    assert_eq!(fabric.profile(&id("1.14"), "9.9.9", Side::Client).unwrap(), None);
     let place = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("sunset-loader-{}", std::process::id()));
     let folder = Folder::new(&place);
@@ -379,7 +400,7 @@ fn live() {
         ("1.18.2", "0.14.6"),
         ("1.14", "0.4.8+build.155"),
     ] {
-        let profile = fabric.profile(&id(game), loader).unwrap().unwrap();
+        let profile = fabric.profile(&id(game), loader, Side::Client).unwrap().unwrap();
         let mut version = version_26_1();
         version.libraries.clear();
         profile.apply(&mut version);

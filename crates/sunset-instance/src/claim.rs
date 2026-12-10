@@ -158,7 +158,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use sunset_types::{GamePolicy, GameSpec, LockedGame};
+    use sunset_types::{GamePolicy, GameSpec, LockedGame, Side};
 
     use super::*;
     use crate::Instances;
@@ -178,7 +178,13 @@ mod tests {
         let spec = Spec {
             name: "Test".into(),
             account: None,
-            game: GameSpec { runtime: "java".into(), policy, version: None, april_fools: false },
+            game: GameSpec {
+                runtime: "java".into(),
+                side: Side::Client,
+                policy,
+                version: None,
+                april_fools: false,
+            },
             loader: None,
             pack: None,
             mods: Vec::new(),

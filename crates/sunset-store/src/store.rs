@@ -13,7 +13,7 @@ use sunset_types::{FileHash, Jar, JarMeta};
 use crate::{Error, read_jar};
 
 /// Raised when jars are read differently, so that they are read again.
-const JAR_FORMAT: u32 = 1;
+const JAR_FORMAT: u32 = 2;
 
 /// What [`Store::check`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

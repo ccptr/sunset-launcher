@@ -29,6 +29,8 @@ pub enum VersionError {
     Json(#[from] serde_json::Error),
     #[error("Minecraft {0} is too old for the launcher, which starts 1.14 and newer")]
     TooOld(String),
+    #[error("Mojang has no server for Minecraft {0}")]
+    NoServer(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -42,6 +44,9 @@ pub struct JavaVersion {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Downloads {
     pub client: RemoteFile,
+    /// The dedicated server. Every release has one; an odd April Fools
+    /// version may not.
+    pub server: Option<RemoteFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -154,6 +159,31 @@ impl VersionInfo {
 
     pub fn log_config(&self) -> Option<&LogConfig> {
         self.logging.as_ref()?.client.as_ref()
+    }
+
+    /// Leaves out what only the client has: its libraries, arguments and log
+    /// configuration. The server's libraries are in its jar, and so is the
+    /// class to start, which is left empty here.
+    pub fn into_server(&mut self) {
+        self.libraries.clear();
+        self.arguments = Arguments::default();
+        self.logging = None;
+        self.main_class.clear();
+    }
+
+    /// The server and the libraries a loader added.
+    pub fn server_jars(
+        &self,
+        platform: &Platform,
+        folder: &Folder,
+    ) -> Result<Vec<Download>, VersionError> {
+        let server = self.downloads.server.as_ref();
+        let server = server.ok_or_else(|| VersionError::NoServer(self.id.to_string()))?;
+        let libraries = self.libraries(platform).classpath;
+        Ok([server.download(folder.server(&self.id))]
+            .into_iter()
+            .chain(libraries.into_iter().map(|jar| jar.download(folder)))
+            .collect())
     }
 
     /// The client and its libraries.

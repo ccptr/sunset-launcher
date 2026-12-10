@@ -19,6 +19,7 @@ Minecraft version, major modpack version, and so on.
 | Version channels | Releases and snapshots | Releases and snapshots | — |
 | Platforms | Every platform Minecraft: Java Edition officially supports | Same | Android, maybe |
 | Accounts | Microsoft, once Mojang approves the app; Prism Launcher's accounts | Same | — |
+| Dedicated servers | Run in the foreground; exported as a folder | Same | Run in the background, with stop and a console to attach to |
 | Imports | — | — | Prism Launcher instances |
 | Game runtimes | Java Edition | Java Edition | Rust rewrites of Minecraft (planned; designed for from the start, see ARCHITECTURE.md) |
 
@@ -40,6 +41,30 @@ PojavLauncher and its forks do: a JRE built for Android, a patched LWJGL, and
 OpenGL translated onto the device's GLES or Vulkan driver. It also needs
 `ossteam-ui` to run on Android, which it doesn't yet. That puts Android after
 1.0 at the earliest.
+
+### Dedicated servers
+
+A server is an instance of its own, with `side = "server"`: it isn't tied to a
+client instance, and the two resolve and update apart. It runs the same packs and
+follows the same policies, including tracking the latest version, with its worlds
+backed up first. Exporting a client instance as a server folder gives a server
+with exactly that instance's versions.
+
+- **Mods.** What runs only on clients is left out of a server, and what runs only
+  on servers is left out of a client. Such a mod stays listed, as for the other
+  side, and isn't suspended.
+- **Commands.** The same as for clients: `sunset new --server` makes one, and
+  `launch`, `add`, `update` and the rest work on it. Account options are refused.
+- **EULA.** Mojang's EULA is asked about once, when the server is made, or accepted
+  with `--accept-eula` where there is no terminal.
+- **`server.properties`** is the user's. The launcher reads `level-name`, to know
+  which world to back up, and nothing else.
+- **Running** is in the foreground, with the server's console in the terminal.
+  Running it in the background comes later.
+- **Export** writes a folder that runs on a host without the launcher and without a
+  network: jars, libraries, the pack's server files and start scripts. It has an
+  accepted `eula.txt` only when `--accept-eula` is passed to the export; otherwise
+  whoever runs it accepts the EULA there.
 
 ## Core idea: "track latest, drop what doesn't fit"
 

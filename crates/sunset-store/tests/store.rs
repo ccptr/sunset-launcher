@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha512};
 use sunset_store::*;
-use sunset_types::{FileHash, Jar, JarMeta};
+use sunset_types::{FileHash, Jar, JarMeta, Side};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 struct Dir(PathBuf);
@@ -333,10 +333,18 @@ fn a_damaged_jar_is_not_read() {
 fn bundled_jars_count_as_provided() {
     let inner = bundling("middle", &fabric("inner", r#","provides":["alias"]"#));
     let m = meta(&bundling("outer", &inner));
-    let ids: Vec<&str> = m.provided().map(|(id, _)| id).collect();
+    let ids: Vec<&str> = m.provided(Side::Client).map(|(id, _)| id).collect();
     assert_eq!(ids, ["outer", "middle", "inner", "alias"]);
     let m = meta(&bundling("outer", &fabric("server", r#","environment":"server""#)));
-    assert!(m.provides.is_empty(), "never loaded on a client");
+    assert_eq!(m.provided(Side::Client).count(), 1, "never loaded on a client");
+    assert_eq!(m.provided(Side::Server).count(), 2);
+    // What a jar for one side bundles is for that side too.
+    let json = json("client", r#","environment":"client","jars":[{"file":"a.jar"}]"#);
+    let client = zip(&[("fabric.mod.json", json.as_bytes()), ("a.jar", &fabric("inner", ""))]);
+    let m = meta(&bundling("outer", &client));
+    let on = |side| m.provided(side).map(|(id, _)| id).collect::<Vec<_>>();
+    assert_eq!(on(Side::Client), ["outer", "client", "inner"]);
+    assert_eq!(on(Side::Server), ["outer"]);
     let m = meta(&bundling("outer", &zip(&[("a.txt", b"a")])));
     assert!(m.provides.is_empty(), "a plain library");
     let m = meta(&fabric("outer", r#","jars":[{"file":"gone.jar"},{"file":"../../x"}]"#));

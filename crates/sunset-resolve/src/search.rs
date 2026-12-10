@@ -219,16 +219,16 @@ fn could_fit(conflict: &Conflict, with: &Entry, v: &ModVersion) -> bool {
     let (dep, range) = (conflict.dep, conflict.kind == Kind::Range);
     match &v.jar {
         Jar::Read(jar) => {
-            let has_id = jar.provided().any(|(id, _)| id == dep.id);
+            let has_id = jar.provided(with.side).any(|(id, _)| id == dep.id);
             match range {
-                true => jar.satisfies(dep),
-                false => !has_id || !jar.satisfies(dep),
+                true => jar.satisfies(dep, with.side),
+                false => !has_id || !jar.satisfies(dep, with.side),
             }
         }
         Jar::NoMetadata => !range,
         Jar::Unread => {
             let older = with.version.is_some_and(|now| v.published < now.published);
-            let now = with.jar().and_then(|j| j.provided().find(|(id, _)| *id == dep.id));
+            let now = with.jar().and_then(|j| j.provided(with.side).find(|(id, _)| *id == dep.id));
             match (older, now) {
                 (true, Some((_, now))) if range => dep.versions.older_could_match(now),
                 (true, Some((_, now))) => !dep.versions.older_all_match(now),

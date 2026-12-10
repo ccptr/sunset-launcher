@@ -31,6 +31,8 @@ pub(crate) enum State {
     /// By the entry with this index.
     Shadowed(usize),
     Disabled,
+    /// The version it would run is for the other side.
+    OtherSide,
 }
 
 pub(crate) type Id = (Group, ModKey);
@@ -53,6 +55,8 @@ pub(crate) struct Entry<'a> {
     droppable: Droppable,
     mod_id: Option<String>,
     state: State,
+    /// The instance's.
+    pub side: Side,
 }
 
 impl<'a> Entry<'a> {
@@ -70,12 +74,19 @@ impl<'a> Entry<'a> {
 
     pub fn has_id(&self, id: &str) -> bool {
         self.mod_id.as_deref() == Some(id)
-            || self.jar().is_some_and(|jar| jar.provided().any(|(own, _)| own == id))
+            || self.jar().is_some_and(|jar| jar.provided(self.side).any(|(own, _)| own == id))
     }
 
     pub fn provides(&self, dep: &JarDep) -> bool {
-        self.jar().is_some_and(|jar| jar.satisfies(dep))
+        self.jar().is_some_and(|jar| jar.satisfies(dep, self.side))
     }
+}
+
+/// Whether a version runs on a side, by its jar and its platform. Either one
+/// saying it doesn't is enough.
+pub(crate) fn runs_on(v: &ModVersion, side: Side) -> bool {
+    v.jar.meta().is_none_or(|jar| jar.environment.runs_on(side))
+        && v.sides.on(side) != Support::Unsupported
 }
 
 /// Ids in `depends` that aren't mods. `pick` has checked the first two.
@@ -87,6 +98,7 @@ fn is_builtin(id: &str) -> bool {
 pub(crate) struct Attempt<'a> {
     catalog: &'a dyn Catalog,
     game: &'a GameVersion,
+    side: Side,
     loader: Option<(Loader, &'a LoaderVersion)>,
     /// The instance has no loader, as the user chose.
     vanilla: bool,
@@ -116,6 +128,7 @@ pub(crate) fn attempt<'a>(
     let mut this = Attempt {
         catalog,
         game,
+        side: spec.game.side,
         loader,
         vanilla: spec.loader.is_none(),
         lock,
@@ -279,7 +292,12 @@ impl<'a> Attempt<'a> {
                 locked,
                 droppable: Droppable::Auto,
                 mod_id,
-                state: if off { State::Disabled } else { State::Active },
+                state: match off {
+                    true => State::Disabled,
+                    false if !runs_on(&m.version, self.side) => State::OtherSide,
+                    false => State::Active,
+                },
+                side: self.side,
             });
         }
     }
@@ -297,6 +315,7 @@ impl<'a> Attempt<'a> {
             droppable: m.droppable,
             mod_id: None,
             state: if m.enabled { State::Active } else { State::Disabled },
+            side: self.side,
         });
     }
 
@@ -311,13 +330,20 @@ impl<'a> Attempt<'a> {
         let rank = self.ranks.get(&e.key).copied().unwrap_or(0);
         e.version = self.candidates(e).get(rank).copied();
         e.mod_id = self.known_mod_id(&e.key, e.version);
-        if e.state == State::Active && e.version.is_none() {
-            let game = self.game.id.clone();
-            e.state = State::Suspended(match self.loader {
-                None if self.vanilla => Reason::NoLoader,
-                None => Reason::NoLoaderFor(game),
-                Some(_) => Reason::NoVersionFor(game),
-            });
+        if e.state != State::Active {
+            return;
+        }
+        match e.version {
+            Some(v) if !runs_on(v, self.side) => e.state = State::OtherSide,
+            Some(_) => {}
+            None => {
+                let game = self.game.id.clone();
+                e.state = State::Suspended(match self.loader {
+                    None if self.vanilla => Reason::NoLoader,
+                    None => Reason::NoLoaderFor(game),
+                    Some(_) => Reason::NoVersionFor(game),
+                });
+            }
         }
     }
 
@@ -362,7 +388,7 @@ impl<'a> Attempt<'a> {
         let lost = |e: &&Entry| match &e.state {
             State::Suspended(_) => true,
             State::Shadowed(by) => matches!(self.entries[*by].state, State::Suspended(_)),
-            State::Active | State::Disabled => false,
+            State::Active | State::Disabled | State::OtherSide => false,
         };
         let added = self.entries.iter().filter(|e| e.origin != Origin::Dependency);
         added.filter(lost).map(Entry::id).collect()
@@ -373,7 +399,7 @@ impl<'a> Attempt<'a> {
     fn known_ids(&self, key: &ModKey) -> BTreeSet<&str> {
         let jars = self.all_versions(key).filter_map(|v| v.jar.meta());
         let locked = self.lock.map_or(&[][..], |l| &l.mods).iter().filter(|m| m.key == *key);
-        jars.flat_map(|jar| jar.provided().map(|(id, _)| id))
+        jars.flat_map(|jar| jar.provided(self.side).map(|(id, _)| id))
             .chain(locked.filter_map(|m| m.mod_id.as_deref()))
             .collect()
     }
@@ -435,6 +461,7 @@ impl<'a> Attempt<'a> {
                     droppable: Droppable::Auto,
                     mod_id: None,
                     state: State::Active,
+                    side: self.side,
                 };
                 self.choose(&mut entry);
                 self.entries.push(entry);
@@ -482,7 +509,7 @@ impl<'a> Attempt<'a> {
         let stands_in = |e: &Entry| match e.state {
             State::Active => true,
             State::Shadowed(by) => self.entries[by].active(),
-            State::Suspended(_) | State::Disabled => false,
+            State::Suspended(_) | State::Disabled | State::OtherSide => false,
         };
         if self.entries.iter().any(|e| e.key == *key && stands_in(e)) {
             return true;
@@ -582,7 +609,9 @@ impl<'a> Attempt<'a> {
             let inherits = |i: usize| {
                 let e = &self.entries[i];
                 let mut dependents = (0..self.entries.len())
-                    .filter(|&j| self.entries[j].state != State::Disabled)
+                    .filter(|&j| {
+                        !matches!(self.entries[j].state, State::Disabled | State::OtherSide)
+                    })
                     .filter(|&j| j != i && self.depends_on(&self.entries[j], e))
                     .peekable();
                 e.origin == Origin::Dependency
@@ -608,7 +637,7 @@ impl<'a> Attempt<'a> {
                 State::Suspended(reason) => Some(reason.clone()),
                 _ => None,
             },
-            State::Active | State::Disabled => None,
+            State::Active | State::Disabled | State::OtherSide => None,
         };
         self.entries
             .iter()
@@ -673,6 +702,7 @@ impl<'a> Attempt<'a> {
         let (status, reason, shadowed_by) = match &e.state {
             State::Active => (Status::Active, None, None),
             State::Disabled => (Status::Disabled, None, None),
+            State::OtherSide => (Status::OtherSide, None, None),
             State::Suspended(reason) => (Status::Suspended, Some(reason.clone()), None),
             State::Shadowed(by) => {
                 let by = &self.entries[*by];

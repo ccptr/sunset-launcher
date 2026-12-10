@@ -403,7 +403,11 @@ fn bundled_jars_satisfy_dependencies() {
     let mut c = catalog(G);
     add(&mut c, "fabric-api", &[G], &[]);
     let Jar::Read(meta) = &mut c.mods.get_mut(&key("fabric-api")).unwrap()[0].jar else { panic!() };
-    meta.provides.push(Provided { id: "fabric-rendering-v1".into(), version: "5.0.0".into() });
+    meta.provides.push(Provided {
+        id: "fabric-rendering-v1".into(),
+        version: "5.0.0".into(),
+        environment: Environment::Any,
+    });
     add(&mut c, "m", &[G], &["fabric-api"]);
     c.mods.get_mut(&key("m")).unwrap()[0].jar =
         jar("m", "1.0", &[("fabric-rendering-v1", ">=4"), ("java", ">=25")]);
@@ -810,7 +814,11 @@ fn a_mod_that_bundles_what_it_breaks_runs() {
     add(&mut c, "m", &[G], &[]);
     set_breaks(&mut c, "m", 0, &[("lib", "*")]);
     let Jar::Read(meta) = &mut c.mods.get_mut(&key("m")).unwrap()[0].jar else { panic!() };
-    meta.provides.push(Provided { id: "lib".into(), version: "1.0".into() });
+    meta.provides.push(Provided {
+        id: "lib".into(),
+        version: "1.0".into(),
+        environment: Environment::Any,
+    });
     assert_active(&install(&release(&["m"]), &c), "m", "m-1");
 }
 
@@ -822,7 +830,11 @@ fn one_copy_that_fits_is_enough() {
     add(&mut c, "m", &[G], &[]);
     for (id, version) in [("old", "1.0"), ("new", "2.0")] {
         let Jar::Read(meta) = &mut c.mods.get_mut(&key(id)).unwrap()[0].jar else { panic!() };
-        meta.provides.push(Provided { id: "lib".into(), version: version.into() });
+        meta.provides.push(Provided {
+            id: "lib".into(),
+            version: version.into(),
+            environment: Environment::Any,
+        });
     }
     set_breaks(&mut c, "m", 0, &[("lib", "<2")]);
     let lock = install(&release(&["old", "new", "m"]), &c);
@@ -1378,4 +1390,94 @@ fn a_runtime_without_loader_or_mods_resolves() {
     let s = Spec { loader: None, ..release(&[]) };
     let lock = install(&s, &catalog(G));
     assert!(lock.loader.is_none() && lock.mods.is_empty());
+}
+
+// --- Servers ---
+
+fn server(mods: &[&str]) -> Spec {
+    let mut s = release(mods);
+    s.game.side = Side::Server;
+    s
+}
+
+const SERVER: Sides = Sides { client: Support::Unsupported, server: Support::Required };
+
+#[test]
+fn a_server_leaves_client_only_mods_out() {
+    let mut c = catalog(G);
+    add(&mut c, "sodium", &[G], &[]);
+    add(&mut c, "iris", &[G], &["sodium"]);
+    add_with(&mut c, "lithium", &[G], &[], BOTH);
+    let lock = install(&server(&["iris", "lithium"]), &c);
+    assert_eq!(get(&lock, "iris").status, Status::OtherSide);
+    assert!(lock.mods.iter().all(|m| m.key != key("sodium")), "nothing runs that needs it");
+    assert_active(&lock, "lithium", "lithium-1");
+}
+
+#[test]
+fn a_client_leaves_server_only_mods_out() {
+    let mut c = catalog(G);
+    add_with(&mut c, "backups", &[G], &[], SERVER);
+    assert_eq!(get(&install(&release(&["backups"]), &c), "backups").status, Status::OtherSide);
+    assert_active(&install(&server(&["backups"]), &c), "backups", "backups-1");
+}
+
+#[test]
+fn the_jar_alone_can_say_it_is_for_the_other_side() {
+    let mut c = catalog(G);
+    add_with(&mut c, "zoom", &[G], &[], BOTH);
+    let Jar::Read(meta) = &mut c.mods.get_mut(&key("zoom")).unwrap()[0].jar else { panic!() };
+    meta.environment = Environment::Client;
+    assert_eq!(get(&install(&server(&["zoom"]), &c), "zoom").status, Status::OtherSide);
+    assert_active(&install(&release(&["zoom"]), &c), "zoom", "zoom-1");
+}
+
+#[test]
+fn a_server_mod_that_needs_a_client_only_one_is_blocked() {
+    let mut c = catalog(G);
+    add(&mut c, "lib", &[G], &[]);
+    add_with(&mut c, "m", &[G], &["lib"], BOTH);
+    let why = Why::Mod { key: key("m"), reason: Reason::Needs(key("lib")) };
+    assert_eq!(blocked(&server(&["m"]), None, &c)[0].why, why);
+    assert_active(&install(&release(&["m"]), &c), "m", "m-1");
+}
+
+#[test]
+fn a_jar_bundled_for_the_client_provides_nothing_on_a_server() {
+    let mut c = catalog(G);
+    add_with(&mut c, "api", &[G], &[], BOTH);
+    let Jar::Read(meta) = &mut c.mods.get_mut(&key("api")).unwrap()[0].jar else { panic!() };
+    let environment = Environment::Client;
+    meta.provides.push(Provided { id: "api-client".into(), version: "1.0".into(), environment });
+    add_with(&mut c, "m", &[G], &["api"], BOTH);
+    c.mods.get_mut(&key("m")).unwrap()[0].jar = jar("m", "1.0", &[("api-client", "*")]);
+    assert_active(&install(&release(&["m"]), &c), "m", "m-1");
+    let why = Why::Mod { key: key("m"), reason: Reason::NeedsMod("api-client".into()) };
+    assert_eq!(blocked(&server(&["m"]), None, &c)[0].why, why);
+}
+
+#[test]
+fn a_packs_client_only_mods_stay_out_of_a_server() {
+    let mut c = with_pack(G);
+    let lithium = ModVersion { jar: jar("lithium", "1.0", &[]), ..version("l1", 1, G, BOTH) };
+    let p = &mut c.packs.get_mut(&key("pack")).unwrap()[0];
+    let contents = p.contents.as_mut().unwrap();
+    contents.mods.push(PackMod { key: key("lithium"), version: lithium });
+    let mut s = follow(PackPolicy::LATEST);
+    s.game.side = Side::Server;
+    let lock = install(&s, &c);
+    assert_eq!(lock.pack.as_ref().unwrap().status, PackStatus::Active);
+    assert_eq!(get(&lock, "sodium").status, Status::OtherSide);
+    assert_eq!(get(&lock, "iris").status, Status::OtherSide);
+    assert_active(&lock, "lithium", "l1");
+}
+
+#[test]
+fn moving_to_the_other_side_is_a_change() {
+    let mut c = catalog(G);
+    add(&mut c, "sodium", &[G], &[]);
+    let lock = install(&release(&["sodium"]), &c);
+    let change = change(&server(&["sodium"]), Some(&lock), &c);
+    let kinds: Vec<&ChangeKind> = change.diff.mods.iter().map(|m| &m.kind).collect();
+    assert_eq!(kinds, [&ChangeKind::OtherSide]);
 }

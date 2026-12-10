@@ -10,6 +10,7 @@ mod log;
 mod natives;
 mod process;
 mod runtime;
+mod server;
 mod template;
 
 use std::io;
@@ -26,6 +27,7 @@ pub use jvm::JavaRuntime;
 pub use log::{Line, LogEvent};
 pub use process::RunningGame;
 pub use runtime::{GameCommand, Prepared, Runtime};
+pub use server::ServerJars;
 pub use sunset_types::{Session, Token};
 
 #[derive(Debug, thiserror::Error)]
@@ -54,4 +56,6 @@ pub enum LaunchError {
     Separator { path: PathBuf },
     #[error("{}: {source}", path.display())]
     File { path: PathBuf, source: io::Error },
+    #[error("{} isn't a server the launcher can start: {problem}", jar.display())]
+    Server { jar: PathBuf, problem: String },
 }

@@ -132,7 +132,13 @@ pub fn spec(policy: GamePolicy, mods: &[&str]) -> Spec {
     Spec {
         name: "Test".into(),
         account: None,
-        game: GameSpec { runtime: "java".into(), policy, version: None, april_fools: false },
+        game: GameSpec {
+            runtime: "java".into(),
+            side: Side::Client,
+            policy,
+            version: None,
+            april_fools: false,
+        },
         loader: Some(LoaderSpec {
             kind: Loader::Fabric,
             policy: LoaderPolicy::Latest,

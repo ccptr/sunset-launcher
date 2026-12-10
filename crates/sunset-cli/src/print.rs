@@ -281,6 +281,7 @@ fn what(kind: &ChangeKind) -> String {
             format!("left out: {other} is the same mod")
         }
         ChangeKind::Disabled => "turned off".to_owned(),
+        ChangeKind::OtherSide => "not for this side, so not installed".to_owned(),
     }
 }
 

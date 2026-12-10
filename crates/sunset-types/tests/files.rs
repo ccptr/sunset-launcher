@@ -66,6 +66,7 @@ size-budget = "20 GiB"
 fn spec_reads_and_round_trips() {
     let spec: Spec = toml::from_str(&spec_toml()).unwrap();
     assert_eq!(spec.game.policy, GamePolicy::LatestRelease);
+    assert_eq!(spec.game.side, Side::Client, "a client unless it says");
     let pack = spec.pack.as_ref().unwrap();
     assert_eq!(pack.key, ModKey::Modrinth("abc123".into()));
     assert_eq!(pack.enabled, ["shaderpacks/x.zip"]);
@@ -79,11 +80,22 @@ fn spec_reads_and_round_trips() {
 
     let written = toml::to_string(&spec).unwrap();
     assert_eq!(toml::from_str::<Spec>(&written).unwrap(), spec, "{written}");
+    assert!(!written.contains("side"), "{written}");
+
+    let server = Spec {
+        game: GameSpec { side: Side::Server, ..spec.game.clone() },
+        resource_packs: Vec::new(),
+        ..spec
+    };
+    let written = toml::to_string(&server).unwrap();
+    assert!(written.contains("side = \"server\""), "{written}");
+    assert_eq!(toml::from_str::<Spec>(&written).unwrap(), server);
 }
 
 #[test]
 fn spec_mistakes_are_explained() {
     let game = "[game]\npolicy = \"latest-release\"\n";
+    let server = "[game]\nside = \"server\"\npolicy = \"latest-release\"\n";
     let cases = [
         ("format = 2\nname = \"a\"\n".to_owned() + game, "newer than this launcher"),
         ("format = 1\nname = \"a\"\n[game]\npolicy = \"exact\"".into(), "needs game.version"),
@@ -108,6 +120,13 @@ fn spec_mistakes_are_explained() {
         ),
         (format!("format = 1\nname = \"a\"\n{game}[java]\nmemory = \"4 MiB\""), "at least 512 MiB"),
         (format!("format = 1\nname = \"a\"\n{game}verson = \"1\""), "unknown field"),
+        (format!("format = 1\nname = \"a\"\naccount = \"x\"\n{server}"), "no account"),
+        (
+            format!(
+                "format = 1\nname = \"a\"\n{server}[[shader-pack]]\nsource = \"modrinth\"\nproject = \"x\""
+            ),
+            "no resource or shader packs",
+        ),
     ];
     for (text, expected) in cases {
         let err = toml::from_str::<Spec>(&text).unwrap_err().to_string();

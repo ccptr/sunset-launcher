@@ -16,7 +16,7 @@ use sunset_launch::{GameFiles, Java, JavaRuntime, LaunchCtx, LaunchEvent, Line, 
 use sunset_loader::LoaderError;
 use sunset_mojang::{Folder, Platform};
 use sunset_net::Event as NetEvent;
-use sunset_types::{AtLaunch, GameVersionId, Loader, Lock, LockedLoader, Spec};
+use sunset_types::{AtLaunch, GameVersionId, Loader, Lock, LockedLoader, Side, Spec};
 
 use crate::jobs::{EventKind, JobCtx, Step};
 use crate::update::{self, Outcome, Planned, UpdateError, Updated};
@@ -254,6 +254,9 @@ fn runtime(
     if spec.game.runtime != "java" {
         return Err(LaunchError::NotYet("a game that doesn't run on Java"));
     }
+    if spec.game.side == Side::Server {
+        return Err(LaunchError::NotYet("starting a server"));
+    }
     let platform = Platform::current().ok_or(LaunchError::Platform)?;
     let sources = launcher.sources();
     let game = &lock.game.version;
@@ -261,7 +264,7 @@ fn runtime(
     let profile = match &lock.loader {
         None => None,
         Some(LockedLoader { kind: Loader::Fabric, version }) => {
-            let profile = sources.fabric_profile(game, version)?;
+            let profile = sources.fabric_profile(game, version, spec.game.side)?;
             let none = || LaunchError::NoProfile { game: game.clone(), loader: version.clone() };
             Some(profile.ok_or_else(none)?)
         }
@@ -276,7 +279,13 @@ fn runtime(
         None => Java::Mojang { folder: data.join("runtimes/java"), index: sources.java()? },
     };
     Ok(JavaRuntime {
-        files: GameFiles { folder: Folder::new(data.join("mojang")), platform, entry, profile },
+        files: GameFiles {
+            folder: Folder::new(data.join("mojang")),
+            platform,
+            side: spec.game.side,
+            entry,
+            profile,
+        },
         java,
         options,
         game_dir: claim.game(),

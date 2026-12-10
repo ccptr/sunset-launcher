@@ -27,6 +27,17 @@ impl Folder {
         self.versions(id, "jar")
     }
 
+    /// A version's dedicated server, as Mojang serves it.
+    pub fn server(&self, id: &FileName) -> PathBuf {
+        self.0.join("versions").join(id.as_str()).join(format!("{id}-server.jar"))
+    }
+
+    /// Where what a server jar has inside it is unpacked to, as `versions/` and
+    /// `libraries/`. Servers since 1.18 come that way.
+    pub fn unbundled(&self, id: &FileName) -> PathBuf {
+        self.0.join("versions").join(id.as_str()).join("server")
+    }
+
     fn versions(&self, id: &FileName, extension: &str) -> PathBuf {
         self.0.join("versions").join(id.as_str()).join(format!("{id}.{extension}"))
     }
