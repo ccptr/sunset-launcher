@@ -877,8 +877,11 @@ versions the lock has, as installed: it doesn't update first.
   left out, and what runs only on servers, which the client has no version of, gets
   the newest that fits, as its policy allows. Its pack is read for a server, with
   the same choice of optional files. Only the mods and the pack's files go in the
-  folder: not the client's worlds, and nothing else in its `game/`. The instance
-  doesn't change.
+  folder: not the client's worlds, and nothing else in its `game/`, unless the
+  export is told to take its `config/` too. That comes with what the player changed
+  there, but without the files its pack has otherwise for a server, or only for
+  clients, which are left out and reported, so the pack's server files stay. The
+  instance doesn't change.
 - **Left out and reported:** what the instance (or its pack) has where the
   launcher's own files go (`libraries`, `versions`, `start.sh`, `start.bat`) and
   `eula.txt`. Whoever runs the server accepts the EULA there, unless the export is

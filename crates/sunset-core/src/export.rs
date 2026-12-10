@@ -4,7 +4,6 @@
 //! Exporting a server).
 
 use std::collections::HashSet;
-use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -32,6 +31,8 @@ const OURS: [&str; 5] = ["libraries", "versions", "start.sh", "start.bat", "eula
 /// What a server writes for itself, which isn't copied: what it printed, and
 /// what Fabric works out when it starts.
 const ITS_OWN: [&str; 3] = ["logs", "crash-reports", ".fabric"];
+/// Where mods keep their settings.
+const CONFIG: &str = "config";
 
 /// What front ends can choose for one export.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,6 +40,10 @@ pub struct ExportOptions {
     /// Accept Minecraft's EULA for whoever runs the server, in an `eula.txt`.
     /// Without one, the server asks for it when it's first started.
     pub accept_eula: bool,
+    /// For a client, its `config/` as well, with what the player changed
+    /// there, but without what its pack has otherwise for a server, or only for
+    /// clients: the pack's server files stay. A server's is always copied.
+    pub config: bool,
 }
 
 /// A server folder that was made.
@@ -51,7 +56,9 @@ pub struct Exported {
     /// The oldest Java that runs it.
     pub java: u32,
     /// The instance's files that aren't in the folder, by their paths: the
-    /// launcher's own are in their place, or they're `eula.txt`.
+    /// launcher's own are in their place, or they're `eula.txt`, or in a
+    /// client's `config/`, its pack has them otherwise for a server, or only
+    /// for clients.
     pub left_out: Vec<String>,
 }
 
@@ -107,11 +114,11 @@ pub(crate) fn export(
         return Err(ExportError::Exists(to.to_owned()));
     }
     let spec = claim.spec()?;
-    let lock = claim.lock()?.ok_or(ExportError::NotInstalled)?;
+    let installed = claim.lock()?.ok_or(ExportError::NotInstalled)?;
     let side = spec.game.side;
     let (spec, lock) = match side {
-        Side::Server => (spec, lock),
-        Side::Client => for_server(launcher, &spec, &lock, ctx)?,
+        Side::Server => (spec, installed.clone()),
+        Side::Client => for_server(launcher, &spec, &installed, ctx)?,
     };
 
     ctx.send(EventKind::Step(Step::Preparing));
@@ -127,19 +134,31 @@ pub(crate) fn export(
     fs::create_dir_all(parent).map_err(file_error(parent))?;
     let part = Part::new(parent);
     let go_on = || !ctx.cancel().is_cancelled();
-    let leave_out =
-        |name: &OsStr| OURS.iter().chain(&ITS_OWN).any(|n| name.eq_ignore_ascii_case(n));
+    // By the name at the top of its path.
+    let top_is = |names: &[&str], path: &str| {
+        let top = path.split('/').next().unwrap_or(path);
+        names.iter().any(|n| top.eq_ignore_ascii_case(n))
+    };
+    let leave_out = |path: &str| top_is(&OURS, path) || top_is(&ITS_OWN, path);
     let left_out = match side {
         Side::Server => {
             claim.assemble(launcher.store())?;
             let left_out = claim.copy_game(&part.0, leave_out, go_on)?;
-            let reported =
-                left_out.iter().filter(|n| !ITS_OWN.iter().any(|o| n.eq_ignore_ascii_case(o)));
-            reported.map(|n| n.to_string_lossy().into_owned()).collect()
+            left_out.into_iter().filter(|path| !top_is(&ITS_OWN, path)).collect()
         }
         Side::Client => {
             fs::create_dir(&part.0).map_err(file_error(&part.0))?;
-            place_lock(launcher.store(), &lock, &part.0, leave_out, go_on)?
+            let mut left_out = place_lock(launcher.store(), &lock, &part.0, leave_out, go_on)?;
+            if options.config {
+                // Each side's file at a path, if its pack has one there.
+                let pack = |lock: &Lock, path: &str| {
+                    let files = lock.pack.iter().flat_map(|p| &p.files);
+                    files.into_iter().find(|f| f.path.as_str() == path).map(|f| f.hash)
+                };
+                let otherwise = |path: &str| pack(&installed, path) != pack(&lock, path);
+                left_out.extend(claim.copy_folder(CONFIG, &part.0, otherwise, go_on)?);
+            }
+            left_out
         }
     };
 

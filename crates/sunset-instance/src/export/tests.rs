@@ -6,8 +6,8 @@ use sunset_types::{FileHash, Group, LockedGame, LockedMod, LockedPack, ModKey, P
 use super::*;
 use crate::worlds::tests::Test;
 
-fn left_out(name: &OsStr) -> bool {
-    ["logs", "start.sh"].iter().any(|n| name == *n)
+fn left_out(path: &str) -> bool {
+    ["logs", "start.sh"].contains(&path)
 }
 
 fn files(folder: &Path) -> Vec<(String, Option<String>)> {
@@ -158,4 +158,34 @@ fn a_lock_is_placed() {
     let error = place_lock(&store, &bad, &t.outside("bad"), left_out, || true).unwrap_err();
     assert!(matches!(&error, Error::BadFiles(bad) if bad.len() == 1), "{error}");
     assert!(!t.outside("bad").exists(), "nothing is placed");
+}
+
+#[test]
+fn a_folder_is_copied_over_what_is_there() {
+    let t = Test::new("folder");
+    let game = t.instance.game();
+    for (path, text) in
+        [("config/a.toml", "edited"), ("config/sub/b.toml", "b"), ("config/c.toml", "c")]
+    {
+        let path = game.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let to = t.outside("out");
+    fs::create_dir_all(to.join("config")).unwrap();
+    fs::write(to.join("config/a.toml"), "the pack's").unwrap();
+    fs::write(to.join("config/d.toml"), "d").unwrap();
+    let leave_out = |path: &str| path == "config/sub/b.toml";
+    let left = t.claim().copy_folder("config", &to, leave_out, || true).unwrap();
+    assert_eq!(left, ["config/sub/b.toml"]);
+    let expected = [
+        folder("config"),
+        file("config/a.toml", "edited"),
+        file("config/c.toml", "c"),
+        file("config/d.toml", "d"),
+        folder("config/sub"),
+    ];
+    assert_eq!(files(&to), expected);
+    let none = t.claim().copy_folder("nothing", &to, leave_out, || true).unwrap();
+    assert!(none.is_empty() && !to.join("nothing").exists());
 }

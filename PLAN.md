@@ -64,7 +64,8 @@ with exactly that instance's versions.
 - **Export** writes a folder that runs on a host without the launcher and without a
   network: jars, libraries, the pack's server files and start scripts. It has an
   accepted `eula.txt` only when `--accept-eula` is passed to the export; otherwise
-  whoever runs it accepts the EULA there.
+  whoever runs it accepts the EULA there. `--config` takes a client's `config/`
+  along.
 - **Running an export** with the launcher, as well as with its scripts: once
   `sunset export` is added, `sunset launch` should also run an exported folder
   natively, in the foreground with its console, like a server instance. Not

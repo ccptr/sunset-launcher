@@ -12,7 +12,10 @@ use sunset_core::*;
 use sunset_types::*;
 
 fn export(t: &Test, to: &Path, accept_eula: bool) -> Result<Exported, ExportError> {
-    let options = ExportOptions { accept_eula };
+    export_with(t, to, ExportOptions { accept_eula, config: false })
+}
+
+fn export_with(t: &Test, to: &Path, options: ExportOptions) -> Result<Exported, ExportError> {
     t.launcher.export(t.id(), to.to_owned(), options, |_| {}).wait().unwrap()
 }
 
@@ -171,6 +174,45 @@ fn a_clients_pack_is_exported_with_its_server_files() {
     assert_eq!(read(&to.join("config/a.toml")), "server");
     assert_eq!(exported.left_out, ["start.sh"]);
     assert!(read(&to.join("start.sh")).starts_with("#!/bin/sh\n"), "the launcher's");
+}
+
+#[test]
+fn a_clients_config_goes_with_it_if_asked() {
+    let t = Test::new(&[]);
+    t.follow_pack("pack");
+    let server = Server::new();
+    serve_games(&t, &server);
+    let mut now = t.fake.now();
+    now.games = vec!["26.1"];
+    let files_in_pack = vec![
+        InPack::client_only("config/hud.toml", "hud"),
+        InPack::inside("config/a.toml", "one"),
+        InPack::for_server("config/a.toml", "server"),
+        InPack::inside("config/b.toml", "b"),
+    ];
+    now.add_pack("pack", 1, "26.1", files_in_pack);
+    drop(now);
+    t.changed();
+    let config = t.instance.game().join("config");
+    fs::write(config.join("a.toml"), "edited a").unwrap();
+    fs::write(config.join("b.toml"), "edited b").unwrap();
+    fs::create_dir_all(config.join("more")).unwrap();
+    fs::write(config.join("more/mine.toml"), "mine").unwrap();
+
+    let without = t.folder.join("without");
+    export(&t, &without, false).unwrap();
+    assert_eq!(read(&without.join("config/b.toml")), "b", "the pack's");
+    assert!(!without.join("config/more").exists());
+
+    let to = t.folder.join("server");
+    let options = ExportOptions { accept_eula: false, config: true };
+    let exported = export_with(&t, &to, options).unwrap();
+    let config: Vec<String> = files(&to).into_iter().filter(|f| f.starts_with("config/")).collect();
+    assert_eq!(config, ["config/a.toml", "config/b.toml", "config/more/mine.toml"]);
+    assert_eq!(read(&to.join("config/a.toml")), "server", "the pack's for a server");
+    assert_eq!(read(&to.join("config/b.toml")), "edited b");
+    assert_eq!(read(&to.join("config/more/mine.toml")), "mine");
+    assert_eq!(exported.left_out, ["config/a.toml", "config/hud.toml"]);
 }
 
 /// `t`'s instance, made a server.
