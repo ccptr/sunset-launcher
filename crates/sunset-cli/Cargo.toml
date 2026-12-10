@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 crossterm.workspace = true
+ctrlc.workspace = true
 sunset-auth.workspace = true
 sunset-core.workspace = true
 sunset-instance.workspace = true

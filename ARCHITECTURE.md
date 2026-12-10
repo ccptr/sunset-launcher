@@ -848,8 +848,9 @@ aren't there to give it. A server is always started with `nogui`. It plays as
 nobody: there is no session, so no token to hide. It reads its commands from
 its standard input, which is a `Console` that sends a line at a time; the game's
 is empty. On Windows the game has no console of its own, but a server started
-from a terminal shares it, so that Ctrl-C reaches the server there too, which
-then saves its world and stops.
+from a terminal shares it. So there, as elsewhere, Ctrl-C reaches the server as
+well as the launcher, and the server saves its world and stops even if the
+launcher is made to leave at once.
 
 ## Jobs and events
 
@@ -893,7 +894,11 @@ callback the front end gives:
   stdout. Flags answer questions first (`--skip-backup <world>`,
   `--skip-backups`, `--even-without-backups`, `--update <when>`). What they
   don't answer is asked in the terminal; with no terminal, it goes unanswered.
-  Backups are never skipped unless a flag says so.
+  Backups are never skipped unless a flag says so. The first Ctrl-C cancels
+  the job, which stops as it would on its own, so a server saves its world and
+  what it prints until then is logged; a second one, or one while a question
+  waits in the terminal (when nothing has changed yet), leaves at once. Either
+  way it exits with 130.
 
 A question comes in an event, and the job waits for its answer, which any copy
 of the event can give. Once every copy is dropped unanswered, or the job is

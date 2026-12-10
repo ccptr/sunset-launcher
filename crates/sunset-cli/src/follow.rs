@@ -16,7 +16,7 @@ use sunset_launch::Console;
 
 use crate::args::{Backups, Optional};
 use crate::choose::{self, Choice};
-use crate::print;
+use crate::{interrupt, print};
 
 /// How questions are answered when the terminal isn't asked.
 pub struct Answers<'a> {
@@ -50,6 +50,7 @@ pub fn follow<T>(
     events: Receiver<Event>,
     answers: &Answers,
 ) -> Result<T, Panicked> {
+    let _following = interrupt::following(job.canceller());
     let mut screen = Screen::new();
     for event in events {
         match event.kind {
@@ -329,6 +330,7 @@ fn prompt(screen: &mut Screen, question: &str) -> Option<String> {
     screen.clear();
     eprint!("{question}");
     let _ = io::stderr().flush();
+    let _asking = interrupt::asking();
     // A server took what is typed, and gives back what comes after it.
     if let Some(input) = &screen.input {
         return input.recv().ok().map(|answer| answer.trim().to_owned());

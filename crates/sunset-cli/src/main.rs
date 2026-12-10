@@ -5,6 +5,7 @@ mod accounts;
 mod args;
 mod choose;
 mod follow;
+mod interrupt;
 mod print;
 
 use std::error::Error;
@@ -29,12 +30,19 @@ pub type Fail = Box<dyn Error>;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli.command) {
+    if let Err(error) = interrupt::catch() {
+        eprintln!("Ctrl-C can't be caught, so it leaves at once: {error}");
+    }
+    let code = match run(cli.command) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
+    };
+    match interrupt::pressed() {
+        true => ExitCode::from(interrupt::EXIT),
+        false => code,
     }
 }
 
@@ -235,6 +243,9 @@ fn update(launcher: &Launcher, update: args::Update) -> Result<ExitCode, Fail> {
     let mut failed = false;
     // One after another, so that their questions don't mix.
     for id in ids {
+        if interrupt::pressed() {
+            break;
+        }
         let (on_event, events) = events();
         let job = launcher.update(id.clone(), on_event);
         match follow(job, events, &answers)? {

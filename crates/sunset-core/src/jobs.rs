@@ -276,6 +276,12 @@ impl<T> JobHandle<T> {
         self.cancel.cancel();
     }
 
+    /// What asks it to stop, for whoever can't hold on to the handle, such as
+    /// something that waits for Ctrl-C.
+    pub fn canceller(&self) -> Cancel {
+        self.cancel.clone()
+    }
+
     /// Waits for the job to finish.
     pub fn wait(self) -> Result<T, Panicked> {
         // The job always sends one, unless its thread was killed.
