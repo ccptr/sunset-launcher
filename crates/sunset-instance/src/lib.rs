@@ -12,6 +12,7 @@ mod instance;
 mod nbt;
 mod pack;
 mod placed;
+mod properties;
 mod restore;
 mod worlds;
 
@@ -64,6 +65,12 @@ pub enum Error {
     NotBackedUp(Vec<NotBackedUp>),
     #[error("{} can't be restored: {why}", path.display())]
     BadBackup { path: PathBuf, why: io::Error },
+    /// Where a server's world is said to be, which isn't in the server's folder.
+    #[error(
+        "server.properties has level-name={0:?}, which isn't the name of a folder: only a world \
+         in the server's folder can be backed up"
+    )]
+    LevelName(String),
 }
 
 /// A file that has to be downloaded again, or imported if it's a local one.

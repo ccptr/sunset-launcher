@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha512};
 use sunset_pack::*;
 use sunset_store::Store;
-use sunset_types::{FileHash, Loader};
+use sunset_types::{FileHash, Loader, Side};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 struct Dir(PathBuf);
@@ -71,7 +71,13 @@ fn mrpack(index: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn read(dir: &Dir, bytes: Vec<u8>) -> Result<Pack, Error> {
-    read_mrpack(Cursor::new(bytes), &dir.store())
+    read_mrpack(Cursor::new(bytes), &dir.store(), Side::Client)
+}
+
+/// A file in the index with where it runs on each side.
+fn on_sides(path: &str, contents: &str, client: &str, server: &str) -> String {
+    file(path, contents, Some(client))
+        .replace(r#""server":"required""#, &format!(r#""server":"{server}""#))
 }
 
 fn parts<P>(e: &Entry<P>) -> (&Origin, FileHash, u64) {
@@ -156,6 +162,67 @@ fn reads_a_pack() {
         assert_eq!(fs::read(store.path(&entry_hash)).unwrap(), contents);
     }
     assert!(!store.contains(&hash(b"server")));
+}
+
+#[test]
+fn reads_a_pack_for_a_server() {
+    let dir = Dir::new("server");
+    let files = [
+        file("mods/both.jar", "both", None),
+        on_sides("mods/sodium.jar", "sodium", "required", "unsupported"),
+        on_sides("mods/server-only.jar", "server", "unsupported", "required"),
+        on_sides("mods/maybe.jar", "maybe", "required", "optional"),
+        // An env without a server says nothing about it.
+        file("config/x.json", "x", Some("unsupported")).replace(r#","server":"required""#, ""),
+    ];
+    let bytes = mrpack(
+        &index(&files, FABRIC),
+        &[
+            ("overrides/options.txt", b"common"),
+            ("overrides/config/a.json", b"a"),
+            ("client-overrides/options.txt", b"client"),
+            ("server-overrides/config/a.json", b"server a"),
+            ("server-overrides/server.properties", b"motd=hi"),
+            ("server-overrides/EULA.txt", b"eula=true"),
+            ("server-overrides/config/eula.txt", b"a mod's"),
+        ],
+    );
+    let store = dir.store();
+    let pack = read_mrpack(Cursor::new(bytes.clone()), &store, Side::Server).unwrap();
+    assert_eq!(paths(&pack.mods), ["both.jar", "server-only.jar", "maybe.jar"]);
+    assert_eq!(pack.mods.iter().map(|m| m.optional).collect::<Vec<_>>(), [false, false, true]);
+    assert_eq!(
+        paths(&pack.files),
+        ["config/x.json", "options.txt", "config/a.json", "server.properties", "config/eula.txt"]
+    );
+    let a = pack.files.iter().find(|f| f.to.as_str() == "config/a.json").unwrap();
+    assert_eq!(a.hash, hash(b"server a"));
+    // Only whoever runs it accepts the EULA.
+    assert_eq!(pack.left_out, ["EULA.txt"]);
+    assert!(!store.contains(&hash(b"client")));
+
+    let client = read(&dir, bytes).unwrap();
+    assert_eq!(paths(&client.mods), ["both.jar", "sodium.jar", "maybe.jar"]);
+    assert_eq!(paths(&client.files), ["options.txt", "config/a.json"]);
+    assert!(client.left_out.is_empty());
+}
+
+#[test]
+fn each_side_is_read_once() {
+    let dir = Dir::new("sides-once");
+    let store = dir.store();
+    let pack = mrpack(
+        &index(&[], FABRIC),
+        &[("client-overrides/a", b"client"), ("server-overrides/a", b"server")],
+    );
+    let h = stored(&store, &pack);
+    let client = read_stored(&store, &h, Side::Client).unwrap();
+    assert!(read_before(&store, &h, Side::Server).is_none());
+    let server = read_stored(&store, &h, Side::Server).unwrap();
+    assert_eq!(client.files[0].hash, hash(b"client"));
+    assert_eq!(server.files[0].hash, hash(b"server"));
+    assert_eq!(read_before(&store, &h, Side::Client).unwrap().unwrap(), client);
+    assert_eq!(read_before(&store, &h, Side::Server).unwrap().unwrap(), server);
 }
 
 #[test]
@@ -264,16 +331,16 @@ fn a_stored_pack_is_read_once() {
     let store = dir.store();
     let pack = mrpack(&index(&[], FABRIC), &[("overrides/config/a.toml", b"a")]);
     let h = stored(&store, &pack);
-    assert!(read_before(&store, &h).is_none());
-    let first = read_stored(&store, &h).unwrap();
+    assert!(read_before(&store, &h, Side::Client).is_none());
+    let first = read_stored(&store, &h, Side::Client).unwrap();
     // It isn't read again, even with the file gone.
     fs::remove_file(store.path(&h)).unwrap();
-    assert_eq!(read_before(&store, &h).unwrap().unwrap(), first);
-    assert_eq!(read_stored(&store, &h).unwrap(), first);
+    assert_eq!(read_before(&store, &h, Side::Client).unwrap().unwrap(), first);
+    assert_eq!(read_stored(&store, &h, Side::Client).unwrap(), first);
     // Unless what it had inside it is no longer in the store.
     fs::remove_file(store.path(&first.files[0].hash)).unwrap();
-    assert!(read_before(&store, &h).is_none());
-    assert!(matches!(read_stored(&store, &h), Err(Error::Store(_))));
+    assert!(read_before(&store, &h, Side::Client).is_none());
+    assert!(matches!(read_stored(&store, &h, Side::Client), Err(Error::Store(_))));
 }
 
 #[test]
@@ -281,9 +348,9 @@ fn why_a_stored_pack_cant_be_read_is_kept() {
     let dir = Dir::new("unreadable-kept");
     let store = dir.store();
     let h = stored(&store, &mrpack(&index(&[], r#""minecraft":"1.21.1","quilt-loader":"1""#), &[]));
-    let why = read_stored(&store, &h).unwrap_err().to_string();
+    let why = read_stored(&store, &h, Side::Client).unwrap_err().to_string();
     fs::remove_file(store.path(&h)).unwrap();
-    let Some(Err(Error::Before(before))) = read_before(&store, &h) else { panic!() };
+    let Some(Err(Error::Before(before))) = read_before(&store, &h, Side::Client) else { panic!() };
     assert_eq!(before, why);
 }
 
@@ -293,7 +360,7 @@ fn a_damaged_stored_pack_is_not_read() {
     let store = dir.store();
     let h = stored(&store, &mrpack(&index(&[], FABRIC), &[]));
     fs::write(store.path(&h), b"not a pack").unwrap();
-    assert!(matches!(read_stored(&store, &h), Err(Error::Store(_))));
+    assert!(matches!(read_stored(&store, &h, Side::Client), Err(Error::Store(_))));
     // Nothing is kept for it.
-    assert!(read_before(&store, &h).is_none());
+    assert!(read_before(&store, &h, Side::Client).is_none());
 }

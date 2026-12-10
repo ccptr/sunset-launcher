@@ -65,7 +65,9 @@ pub(crate) fn choose_optional(
     let remote = remote.ok_or(PackError::Gone)?;
     let store = launcher.store();
     let hash = remote.file.hash;
-    if sunset_pack::read_before(store, &hash).is_none() && store.check(&hash)? != Health::Good {
+    if sunset_pack::read_before(store, &hash, spec.game.side).is_none()
+        && store.check(&hash)? != Health::Good
+    {
         let fetch = Fetch::from(remote.file);
         ctx.send(EventKind::Step(Step::Downloading));
         let mut on_event = |_: NetEvent| {};
@@ -75,7 +77,7 @@ pub(crate) fn choose_optional(
             None => PackError::Cancelled,
         })?;
     }
-    let read = match sunset_pack::read_stored(store, &hash) {
+    let read = match sunset_pack::read_stored(store, &hash, spec.game.side) {
         Ok(read) => read,
         Err(sunset_pack::Error::Store(e)) => return Err(e.into()),
         Err(e) => return Err(PackError::Unreadable(e.to_string())),

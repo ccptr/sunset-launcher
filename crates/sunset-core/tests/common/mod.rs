@@ -249,23 +249,33 @@ impl Platforms {
 
 /// A file in a pack.
 pub enum InPack {
-    /// In its index, to be downloaded.
-    Listed { path: &'static str, bytes: Vec<u8>, optional: bool },
-    /// In its `overrides/`.
-    Inside { path: &'static str, bytes: Vec<u8> },
+    /// In its index, to be downloaded, with what it is on the client and the
+    /// server.
+    Listed { path: &'static str, bytes: Vec<u8>, client: &'static str, server: &'static str },
+    /// In `overrides/` or another such folder.
+    Inside { folder: &'static str, path: &'static str, bytes: Vec<u8> },
 }
 
 impl InPack {
     pub fn listed(path: &'static str, bytes: impl Into<Vec<u8>>) -> Self {
-        Self::Listed { path, bytes: bytes.into(), optional: false }
+        Self::Listed { path, bytes: bytes.into(), client: "required", server: "required" }
     }
 
     pub fn optional(path: &'static str, bytes: impl Into<Vec<u8>>) -> Self {
-        Self::Listed { path, bytes: bytes.into(), optional: true }
+        Self::Listed { path, bytes: bytes.into(), client: "optional", server: "required" }
+    }
+
+    pub fn client_only(path: &'static str, bytes: impl Into<Vec<u8>>) -> Self {
+        Self::Listed { path, bytes: bytes.into(), client: "required", server: "unsupported" }
     }
 
     pub fn inside(path: &'static str, bytes: impl Into<Vec<u8>>) -> Self {
-        Self::Inside { path, bytes: bytes.into() }
+        Self::Inside { folder: "overrides", path, bytes: bytes.into() }
+    }
+
+    /// In `server-overrides/`.
+    pub fn for_server(path: &'static str, bytes: impl Into<Vec<u8>>) -> Self {
+        Self::Inside { folder: "server-overrides", path, bytes: bytes.into() }
     }
 }
 
@@ -280,20 +290,19 @@ impl Platforms {
         let mut listed = Vec::new();
         for file in files {
             match file {
-                InPack::Listed { path, bytes, optional } => {
+                InPack::Listed { path, bytes, client, server } => {
                     let url = format!("https://example.com/{name}-{n}/{path}");
-                    let side = if optional { "optional" } else { "required" };
                     listed.push(serde_json::json!({
                         "path": path,
                         "hashes": { "sha512": sha512(&bytes).to_hex() },
-                        "env": { "client": side, "server": "required" },
+                        "env": { "client": client, "server": server },
                         "downloads": [url],
                         "fileSize": bytes.len(),
                     }));
                     self.files.insert(url, bytes);
                 }
-                InPack::Inside { path, bytes } => {
-                    zip.start_file(format!("overrides/{path}"), SimpleFileOptions::default())
+                InPack::Inside { folder, path, bytes } => {
+                    zip.start_file(format!("{folder}/{path}"), SimpleFileOptions::default())
                         .unwrap();
                     zip.write_all(&bytes).unwrap();
                 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Modpack files, read into what a pack version installs. Modrinth's `.mrpack`
-//! for now; CurseForge's zips will be read into the same model.
+//! Modpack files, read into what a pack version installs on a client or on a
+//! server. Modrinth's `.mrpack` for now; CurseForge's zips will be read into the
+//! same model.
 
 mod mrpack;
 
@@ -11,10 +12,10 @@ pub use mrpack::read_mrpack;
 use serde::{Deserialize, Serialize};
 use sunset_store::{Health, Store};
 pub use sunset_types::PackLoader;
-use sunset_types::{FileHash, FileName, GameVersionId, PackPath};
+use sunset_types::{FileHash, FileName, GameVersionId, PackPath, Side};
 use zip::result::ZipError;
 
-/// What one version of a pack installs.
+/// What one version of a pack installs on one side.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pack {
     pub name: String,
@@ -27,9 +28,11 @@ pub struct Pack {
     pub mods: Vec<Entry<FileName>>,
     /// Everything else, by where it goes in `game/`.
     pub files: Vec<Entry<PackPath>>,
-    /// What it has in `mods/` that isn't a jar there, such as a folder or a
-    /// readme. The loader wouldn't read it, and `mods/` is the launcher's, so
-    /// it's left out.
+    /// What it has that is left out, by its path in the pack:
+    /// - in `mods/`, what isn't a jar there, such as a folder or a readme. The
+    ///   loader wouldn't read it, and `mods/` is the launcher's.
+    /// - on a server, `eula.txt`, as only whoever runs the server accepts the
+    ///   EULA.
     pub left_out: Vec<String>,
 }
 
@@ -112,11 +115,11 @@ enum Kept<P> {
     Unreadable(String),
 }
 
-/// What a pack in the store was read into before. `None` if it wasn't, or was
-/// read differently, or the files it has inside it are no longer all in the
-/// store.
-pub fn read_before(store: &Store, hash: &FileHash) -> Option<Result<Pack, Error>> {
-    match store.derived(KIND, hash, PACK_FORMAT)? {
+/// What a pack in the store was read into before for this side. `None` if it
+/// wasn't, or was read differently, or the files it has inside it are no longer
+/// all in the store.
+pub fn read_before(store: &Store, hash: &FileHash, side: Side) -> Option<Result<Pack, Error>> {
+    match store.derived(kind(side), hash, PACK_FORMAT)? {
         Kept::Read(pack) => {
             let pack: Pack = pack;
             let mods = pack.mods.iter().map(|m| (&m.origin, &m.hash));
@@ -129,10 +132,10 @@ pub fn read_before(store: &Store, hash: &FileHash) -> Option<Result<Pack, Error>
     }
 }
 
-/// Reads a pack in the store once: what it says, or why it can't be read, is
-/// kept, so later this is [`read_before`].
-pub fn read_stored(store: &Store, hash: &FileHash) -> Result<Pack, Error> {
-    if let Some(read) = read_before(store, hash) {
+/// Reads a pack in the store once for each side: what it says, or why it can't
+/// be read, is kept, so later this is [`read_before`].
+pub fn read_stored(store: &Store, hash: &FileHash, side: Side) -> Result<Pack, Error> {
+    if let Some(read) = read_before(store, hash, side) {
         return read;
     }
     // Or a damaged one's contents would be kept under this hash.
@@ -143,19 +146,25 @@ pub fn read_stored(store: &Store, hash: &FileHash) -> Result<Pack, Error> {
     }
     let path = store.path(hash);
     let file = File::open(&path).map_err(|source| sunset_store::Error::File { path, source })?;
-    let read = read_mrpack(BufReader::new(file), store);
+    let read = read_mrpack(BufReader::new(file), store, side);
+    let kind = kind(side);
     match &read {
-        Ok(pack) => store.keep_derived(KIND, hash, PACK_FORMAT, &Kept::Read(pack)),
+        Ok(pack) => store.keep_derived(kind, hash, PACK_FORMAT, &Kept::Read(pack)),
         Err(e) if e.is_the_packs() => {
-            store.keep_derived(KIND, hash, PACK_FORMAT, &Kept::<()>::Unreadable(e.to_string()));
+            store.keep_derived(kind, hash, PACK_FORMAT, &Kept::<()>::Unreadable(e.to_string()));
         }
         Err(_) => {}
     }
     read
 }
 
-/// Where in `meta/` what packs say is kept.
-const KIND: &str = "packs";
+/// Where in `meta/` what packs say for a side is kept.
+fn kind(side: Side) -> &'static str {
+    match side {
+        Side::Client => "packs",
+        Side::Server => "server-packs",
+    }
+}
 
 /// What all the files a pack has inside it may unpack to together. Packs come
 /// from anyone, so nothing in one is trusted to be small.

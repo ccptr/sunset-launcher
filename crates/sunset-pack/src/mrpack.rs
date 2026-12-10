@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Modrinth's `.mrpack`: `modrinth.index.json`, which lists files to download,
-//! and the files in `overrides/` and `client-overrides/`. Server ones are left
-//! out, as the launcher only starts clients.
+//! and the files in `overrides/`, then `client-overrides/` or
+//! `server-overrides/`, whichever side is read.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek};
 
 use serde::Deserialize;
 use sunset_store::Store;
-use sunset_types::{FileHash, FileName, GameVersionId, Loader, PackPath, overlap};
+use sunset_types::{FileHash, FileName, GameVersionId, Loader, PackPath, Side, overlap};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
 use crate::{Entry, Error, MAX_UNPACKED, Origin, Pack, PackLoader};
 
 const INDEX: &str = "modrinth.index.json";
+/// Where a server says its EULA was accepted, in capitals.
+const EULA: &str = "EULA.TXT";
 /// Longest index that is read.
 const MAX_INDEX: u64 = 16 << 20;
+
 /// In the order they're laid down: a later one's file replaces an earlier's.
-const OVERRIDES: [&str; 2] = ["overrides/", "client-overrides/"];
+fn overrides(side: Side) -> [&'static str; 2] {
+    match side {
+        Side::Client => ["overrides/", "client-overrides/"],
+        Side::Server => ["overrides/", "server-overrides/"],
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,23 +55,37 @@ struct IndexFile {
 
 #[derive(Deserialize)]
 struct Env {
-    client: Side,
+    #[serde(default)]
+    client: Need,
+    #[serde(default)]
+    server: Need,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+impl Env {
+    fn on(&self, side: Side) -> Need {
+        match side {
+            Side::Client => self.client,
+            Side::Server => self.server,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Side {
+enum Need {
+    #[default]
     Required,
     Optional,
     Unsupported,
 }
 
-/// Reads a `.mrpack`, putting the files it has inside it into the store.
-pub fn read_mrpack(file: impl Read + Seek, store: &Store) -> Result<Pack, Error> {
-    read(file, store, MAX_UNPACKED)
+/// Reads a `.mrpack` for one side, putting the files it has inside it for that
+/// side into the store.
+pub fn read_mrpack(file: impl Read + Seek, store: &Store, side: Side) -> Result<Pack, Error> {
+    read(file, store, side, MAX_UNPACKED)
 }
 
-fn read(file: impl Read + Seek, store: &Store, limit: u64) -> Result<Pack, Error> {
+fn read(file: impl Read + Seek, store: &Store, side: Side, limit: u64) -> Result<Pack, Error> {
     let mut zip = ZipArchive::new(file)?;
     let index = read_index(&mut zip)?;
     if index.format_version != 1 {
@@ -84,8 +106,8 @@ fn read(file: impl Read + Seek, store: &Store, limit: u64) -> Result<Pack, Error
     };
 
     for file in index.files {
-        let client = file.env.map_or(Side::Required, |e| e.client);
-        if client == Side::Unsupported {
+        let need = file.env.map_or(Need::Required, |e| e.on(side));
+        if need == Need::Unsupported {
             continue;
         }
         let hash = file.hashes.get("sha512").ok_or_else(|| Error::NoSha512(file.path.clone()))?;
@@ -97,12 +119,12 @@ fn read(file: impl Read + Seek, store: &Store, limit: u64) -> Result<Pack, Error
             return Err(Error::NotHttps { path: file.path, url: url.clone() });
         }
         let origin = Origin::Download(file.downloads);
-        let optional = client == Side::Optional;
-        pack.put(&file.path, hash, file.file_size, origin, optional)?;
+        let optional = need == Need::Optional;
+        pack.put(side, &file.path, hash, file.file_size, origin, optional)?;
     }
 
     let mut left = limit;
-    for prefix in OVERRIDES {
+    for prefix in overrides(side) {
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i)?;
             let name = entry.name()?.into_owned();
@@ -123,7 +145,7 @@ fn read(file: impl Read + Seek, store: &Store, limit: u64) -> Result<Pack, Error
                 Err(e) => return Err(e.into()),
             };
             left -= counted.read;
-            pack.put(path, hash, counted.read, Origin::Included, false)?;
+            pack.put(side, path, hash, counted.read, Origin::Included, false)?;
         }
     }
 
@@ -175,6 +197,7 @@ impl Pack {
     /// Adds a file, in place of one already at its path.
     fn put(
         &mut self,
+        side: Side,
         path: &str,
         hash: FileHash,
         size: u64,
@@ -194,6 +217,11 @@ impl Pack {
                 }
                 None => self.left_out.push(path.to_owned()),
             }
+            return Ok(());
+        }
+        // Whoever runs the server accepts the EULA, not the pack.
+        if side == Side::Server && rest.is_empty() && first.to_uppercase() == EULA {
+            self.left_out.push(path.to_owned());
             return Ok(());
         }
         let to: PackPath = path.parse().map_err(|_| Error::Path(path.to_owned()))?;
@@ -252,7 +280,7 @@ mod tests {
             zip.write_all(&[0; 600]).unwrap();
         }
         let bytes = zip.finish().unwrap().into_inner();
-        let read = |limit| read(Cursor::new(bytes.clone()), &store, limit);
+        let read = |limit| read(Cursor::new(bytes.clone()), &store, Side::Client, limit);
         assert_eq!(read(1200).unwrap().files.len(), 2);
         assert!(matches!(read(1199), Err(Error::TooLarge)));
         assert!(matches!(read(500), Err(Error::TooLarge)));

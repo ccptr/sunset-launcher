@@ -88,7 +88,8 @@ impl Claim {
         let kept = self.carry_out(store)?;
         let prev = self.lock()?;
         let lock = Lock { resolved_at: Some(Timestamp::now()), ..lock };
-        let pack = Changes::new(&self.game(), prev.as_ref(), &lock, true)?;
+        let side = self.spec()?.game.side;
+        let pack = Changes::new(&self.game(), side, prev.as_ref(), &lock, true)?;
         self.write(store, Journal { format: FORMAT, lock, prev, pack }, kept)
     }
 
@@ -100,7 +101,8 @@ impl Claim {
         let mut lock = self.previous()?.ok_or_else(nothing)?;
         lock.game.held = true;
         let prev = self.lock()?;
-        let pack = Changes::new(&self.game(), prev.as_ref(), &lock, false)?;
+        let side = self.spec()?.game.side;
+        let pack = Changes::new(&self.game(), side, prev.as_ref(), &lock, false)?;
         let journal = Journal { format: FORMAT, lock: lock.clone(), prev, pack };
         Ok((lock, self.write(store, journal, kept)?))
     }

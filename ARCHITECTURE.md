@@ -70,6 +70,7 @@ work between the store and instances.
   meta/                          what launching needs from Mojang and Fabric, kept for offline
   meta/jars/ab/cdef…             cached jar metadata
   meta/packs/ab/cdef…            what each pack file was read into, or why it can't be
+  meta/server-packs/ab/cdef…     the same, read for a server
   mojang/                        shared by every instance, in Mojang's layout
   mojang/versions/<id>/          version JSON, client jar, server jar, extracted natives
   mojang/versions/<id>/server/   what a server jar since 1.18 has inside it, unpacked
@@ -323,6 +324,14 @@ before there were data versions count as 0. The player picks the world inside th
 game, so the **downgrade guard** works per instance: before launching, it warns
 about every folder in `saves/` that is newer than the game or whose version can't
 be read, offers the latest backup the game can open, and then launches.
+
+A **server** opens one world: the folder in `game/` that `level-name` in
+`server.properties` names, `world` if it names none. That one is backed up,
+restored and guarded, and others in `game/` aren't worlds to the launcher. The
+file is read as Java reads properties (UTF-8, or Latin-1 if it isn't), and
+nothing else in it is read. A `level-name` that isn't a folder's name, such as
+`worlds/a` or `../a`, is an error wherever worlds are needed, as a world outside
+`game/` can't be backed up.
 
 ### Pack version ranges
 
@@ -603,25 +612,29 @@ folders before the journal is removed.
   should be counts as edited.
 - **Suspending** a pack leaves its files, so that restoring it finds no conflicts.
   Removing it removes those that weren't edited.
-- **Worlds** (anything in `saves/`) are placed only if there is none with that
-  name, and the pack has added or changed it since the old lock, so one the user
-  deleted doesn't keep coming back. They are made elsewhere in `saves/` and renamed
-  into place whole. After that they are the user's: never updated, removed or
+- **Worlds** (anything in `saves/`; on a server, a folder at the top with a
+  `level.dat` in it, as a server's world can be called anything) are placed only
+  if there is none with that name, and the pack has added or changed it since the
+  old lock, so one the user deleted doesn't keep coming back. They are made
+  elsewhere in the folder they go in and renamed into place whole. After that they are the user's: never updated, removed or
   rolled back, as the game writes to them all the time and mixing two versions
   would break one.
 
 ### Reading packs
 
-`sunset-pack` reads a pack version's file into one model, whichever platform it
-comes from: its game version, its loader and the loader version it names, the
+`sunset-pack` reads a pack version's file for a side into one model, whichever
+platform it comes from: its game version, its loader and the loader version it names, the
 jars it puts in `mods/`, and its other files, each with a hash, a size, where it
 comes from and whether it's optional. Files the pack has inside it go into the
 store as they're read. A `.mrpack` is read like this:
 
-- **Order.** The index's files, then `overrides/`, then `client-overrides/`; a
-  later file replaces an earlier one at the same path, also one that differs only
-  in case. `server-overrides/` and files the index marks unsupported on the
-  client are left out, as the launcher only starts clients.
+- **Sides.** A client gets the index's files, then `overrides/`, then
+  `client-overrides/`; a server the same with `server-overrides/`. A later file
+  replaces an earlier one at the same path, also one that differs only in case.
+  Files the index marks unsupported on the side are left out, and optional ones
+  are optional there. What is read for each side is kept apart in `meta/`.
+- **`eula.txt`** at the top is left out of a server and reported, as only
+  whoever runs the server accepts Mojang's EULA.
 - **`mods/`.** A `.jar` directly in it is one of the pack's mods. Anything else
   there (a readme, a folder) is left out and reported: the loader wouldn't read
   it, and `mods/` is assembled by the launcher.

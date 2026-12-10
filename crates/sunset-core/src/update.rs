@@ -196,7 +196,7 @@ pub(crate) fn plan(
         let mut before: Vec<_> = found
             .iter()
             .map(|(f, hash)| match f.kind {
-                NeededKind::Pack => sunset_pack::read_before(store, hash),
+                NeededKind::Pack => sunset_pack::read_before(store, hash, spec.game.side),
                 _ => None,
             })
             .collect();
@@ -213,7 +213,9 @@ pub(crate) fn plan(
                 known.read(store, &hash)?;
                 continue;
             }
-            let read = before.take().unwrap_or_else(|| sunset_pack::read_stored(store, &hash));
+            let side = spec.game.side;
+            let read =
+                before.take().unwrap_or_else(|| sunset_pack::read_stored(store, &hash, side));
             let cancel = ctx.cancel();
             let (key, id) = (&f.key, &f.version);
             if let Some(unreadable) =

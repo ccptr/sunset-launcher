@@ -45,7 +45,7 @@ impl Claim {
     /// this can be undone.
     pub fn restore(&self, backup: &Backup, current: Current) -> Result<Restored, Error> {
         self.finish_restore()?;
-        let saves = self.saves();
+        let saves = self.worlds_folder()?;
         fs::create_dir_all(&saves).map_err(file::error(&saves))?;
         let world = saves.join(&backup.world);
         let exists = exists(&world)?;

@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! The worlds in `saves/`, and the downgrade guard.
+//! The worlds: a client's in `saves/`, a server's where `server.properties`
+//! says. And the downgrade guard.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use crate::{Backup, Error, Instance, file, nbt};
+use sunset_types::{FileName, Side};
 
-/// A folder in `saves/`.
+use crate::{Backup, Error, Instance, file, nbt, properties};
+
+/// A server's settings, which are the user's: only `level-name` is read.
+pub(crate) const SERVER_PROPERTIES: &str = "server.properties";
+/// What a server calls its world if `server.properties` doesn't say.
+const DEFAULT_LEVEL: &str = "world";
+
+/// A folder in `saves/`, or a server's world.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct World {
     /// The folder's, which isn't always what the game calls it.
@@ -29,8 +37,17 @@ pub struct UnsafeWorld {
 }
 
 impl Instance {
-    /// By name.
+    /// By name. A server has one at most: the one it opens.
     pub fn worlds(&self) -> Result<Vec<World>, Error> {
+        if self.spec()?.game.side == Side::Server {
+            let name = self.level_name()?;
+            let folder = self.game().join(&name);
+            if !folder.is_dir() {
+                return Ok(Vec::new());
+            }
+            let data_version = data_version(&folder);
+            return Ok(vec![World { name: name.into(), folder, data_version }]);
+        }
         let saves = self.saves();
         let entries = match fs::read_dir(&saves) {
             Ok(entries) => entries,
@@ -65,8 +82,33 @@ impl Instance {
         worlds.into_iter().map(with_backup).collect()
     }
 
-    pub(crate) fn saves(&self) -> PathBuf {
+    /// Where worlds are: in `saves/`, or for a server in `game/` itself.
+    pub(crate) fn worlds_folder(&self) -> Result<PathBuf, Error> {
+        Ok(match self.spec()?.game.side {
+            Side::Client => self.saves(),
+            Side::Server => self.game(),
+        })
+    }
+
+    fn saves(&self) -> PathBuf {
         self.game().join("saves")
+    }
+
+    /// The folder in `game/` that a server opens as its world, from
+    /// `level-name`. Fails if it isn't the name of one there, as the server
+    /// would open one elsewhere, which can't be backed up.
+    fn level_name(&self) -> Result<String, Error> {
+        let path = self.game().join(SERVER_PROPERTIES);
+        let name = match fs::read(&path) {
+            Ok(bytes) => properties::get(&properties::decode(&bytes), "level-name"),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(file::error(&path)(e)),
+        };
+        let name = name.unwrap_or_else(|| DEFAULT_LEVEL.to_owned());
+        match name.parse::<FileName>() {
+            Ok(_) => Ok(name),
+            Err(_) => Err(Error::LevelName(name)),
+        }
     }
 }
 

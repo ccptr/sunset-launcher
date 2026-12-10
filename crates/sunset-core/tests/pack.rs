@@ -85,6 +85,30 @@ fn a_pack_installs_its_mods_and_files() {
 }
 
 #[test]
+fn a_server_gets_the_packs_server_files() {
+    let t = with_pack(vec![
+        InPack::client_only("mods/hud-1.jar", jar("hud", "1.0", &[])),
+        InPack::client_only("config/hud.toml", "hud"),
+        InPack::for_server("config/a.toml", "server"),
+        InPack::for_server("server.properties", "motd=hi"),
+        InPack::for_server("eula.txt", "eula=true"),
+    ]);
+    let claim = t.instance.claim(t.launcher.store()).unwrap();
+    claim.edit(|spec| spec.game.side = Side::Server).unwrap();
+    drop(claim);
+    let changed = t.changed();
+    assert_eq!(changed.left_out, ["mods/readme.txt", "eula.txt"]);
+    let lock = t.lock();
+    let active = Status::Active;
+    let want = [("lib".into(), active), ("own".into(), active), ("zoom".into(), active)];
+    assert_eq!(pack_mods(&lock), want);
+    assert_eq!(paths(&lock), ["config/a.toml", "server.properties"]);
+    let game = t.instance.game();
+    assert_eq!(fs::read(game.join("config/a.toml")).unwrap(), b"server");
+    assert!(!game.join("eula.txt").exists());
+}
+
+#[test]
 fn what_a_packs_mods_require_and_it_lacks_is_added() {
     let t = Test::new(&[]);
     t.follow_pack("pack");

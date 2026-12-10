@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sunset_store::{Store, hash_file};
-use sunset_types::{FileHash, Lock, ModKey, PackFile, PackPath, overlap};
+use sunset_types::{FileHash, Lock, ModKey, PackFile, PackPath, Side, overlap};
 
 use crate::{Error, check, file};
 
@@ -62,10 +62,11 @@ struct World {
 }
 
 impl Changes {
-    /// What has to change for `new` to be installed where `old` is. A rollback
-    /// doesn't touch worlds.
+    /// What has to change for `new` to be installed where `old` is, on `side`.
+    /// A rollback doesn't touch worlds.
     pub fn new(
         game: &Path,
+        side: Side,
         old: Option<&Lock>,
         new: &Lock,
         with_worlds: bool,
@@ -73,8 +74,9 @@ impl Changes {
         let (old, new) = (files(old), files(Some(new)));
         refuse_overlaps(new)?;
         let game = Game::open(game)?;
+        let in_worlds = InWorlds::new(side, old.iter().chain(new));
         let by_path = |files: &[PackFile]| -> BTreeMap<PackPath, FileHash> {
-            let files = files.iter().filter(|f| f.path.world().is_none());
+            let files = files.iter().filter(|f| in_worlds.world(&f.path).is_none());
             files.map(|f| (f.path.clone(), f.hash)).collect()
         };
         let (olds, news) = (by_path(old), by_path(new));
@@ -87,8 +89,8 @@ impl Changes {
         let mut changes =
             Self { files: files.filter(|f| f.old != f.new).collect(), worlds: Vec::new() };
         if with_worlds {
-            let olds = worlds(old);
-            for (path, files) in worlds(new) {
+            let olds = in_worlds.worlds(old);
+            for (path, files) in in_worlds.worlds(new) {
                 // One that the user deleted only comes back if it's a new one.
                 let is_new = olds.get(&path) != Some(&files);
                 if is_new && matches!(game.at(path.as_str())?, At::Nothing | At::Unreachable) {
@@ -155,17 +157,53 @@ fn files(lock: Option<&Lock>) -> &[PackFile] {
     lock.and_then(|l| l.pack.as_ref()).map_or(&[], |p| &p.files)
 }
 
-fn worlds(files: &[PackFile]) -> BTreeMap<PackPath, Vec<PackFile>> {
-    let mut worlds = BTreeMap::<_, Vec<_>>::new();
-    for file in files {
-        if let Some(world) = file.path.world() {
-            worlds.entry(world).or_default().push(file.clone());
+/// Which of a pack's files are in a world: on a client those in `saves/`; on a
+/// server those in a folder at the top with a `level.dat` in it, as a server's
+/// world can be called anything.
+enum InWorlds {
+    Saves,
+    /// The folders, from both locks, so that a file is in a world in both or in
+    /// neither.
+    Folders(HashSet<String>),
+}
+
+impl InWorlds {
+    fn new<'a>(side: Side, files: impl Iterator<Item = &'a PackFile>) -> Self {
+        match side {
+            Side::Client => Self::Saves,
+            Side::Server => Self::Folders(
+                files
+                    .filter_map(|f| f.path.as_str().strip_suffix("/level.dat"))
+                    .filter(|folder| !folder.contains('/'))
+                    .map(str::to_owned)
+                    .collect(),
+            ),
         }
     }
-    for files in worlds.values_mut() {
-        files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    /// The world a file is in: the path of its folder.
+    fn world(&self, path: &PackPath) -> Option<PackPath> {
+        match self {
+            Self::Saves => path.world(),
+            Self::Folders(folders) => {
+                let (first, _) = path.as_str().split_once('/')?;
+                folders.contains(first).then(|| first.parse().ok()).flatten()
+            }
+        }
     }
-    worlds
+
+    fn worlds(&self, files: &[PackFile]) -> BTreeMap<PackPath, Vec<PackFile>> {
+        let mut worlds = BTreeMap::<_, Vec<_>>::new();
+        for file in files {
+            if let Some(world) = self.world(&file.path) {
+                worlds.entry(world).or_default().push(file.clone());
+            }
+        }
+        for files in worlds.values_mut() {
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+        }
+        worlds
+    }
 }
 
 /// Not everything can be installed if two files have the same path, or one is

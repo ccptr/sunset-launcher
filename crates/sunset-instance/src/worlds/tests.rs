@@ -24,11 +24,22 @@ pub struct Test {
 
 impl Test {
     pub fn new(name: &str) -> Self {
+        Self::on(name, "client")
+    }
+
+    pub fn server(name: &str) -> Self {
+        Self::on(name, "server")
+    }
+
+    fn on(name: &str, side: &str) -> Self {
         let name = format!("sunset-worlds-{name}-{}", std::process::id());
         let dir = Dir(std::env::temp_dir().join(name));
         let _ = fs::remove_dir_all(&dir.0);
         fs::create_dir_all(&dir.0).unwrap();
-        let spec = toml::from_str("format = 1\nname = \"T\"\n[game]\npolicy = \"latest-release\"");
+        let spec = format!(
+            "format = 1\nname = \"T\"\n[game]\nside = \"{side}\"\npolicy = \"latest-release\""
+        );
+        let spec = toml::from_str(&spec);
         let store = Store::open(&dir.0).unwrap();
         let instance = Instances::open(&dir.0).unwrap().create(&spec.unwrap()).unwrap();
         Self { dir, store, instance }
@@ -47,8 +58,9 @@ impl Test {
         self.dir.0.join(name)
     }
 
+    /// In `saves/`, or on a server in `game/`.
     pub fn path(&self, path: &str) -> PathBuf {
-        self.instance.saves().join(path)
+        self.instance.worlds_folder().unwrap().join(path)
     }
 
     pub fn put(&self, path: &str, bytes: impl AsRef<[u8]>) {
@@ -221,4 +233,47 @@ fn linked_worlds_are_worlds() {
     std::os::unix::fs::symlink(t.outside("elsewhere"), t.path("link")).unwrap();
     std::os::unix::fs::symlink(t.outside("nowhere"), t.path("dangling")).unwrap();
     assert_eq!(t.worlds(), [("link".to_owned(), Some(7))]);
+}
+
+#[test]
+fn a_servers_world_is_the_one_it_opens() {
+    let t = Test::server("server");
+    assert_eq!(t.worlds(), []);
+    t.world("world", 5);
+    t.world("other", 6);
+    t.put("config/level.dat", level_dat(7));
+    assert_eq!(t.worlds(), [("world".to_owned(), Some(5))]);
+    let properties = |text: &str| t.put(SERVER_PROPERTIES, text);
+    properties("#Minecraft server properties\nlevel-name=other\nmotd=hi\n");
+    assert_eq!(t.worlds(), [("other".to_owned(), Some(6))]);
+    properties("level-name=none yet\n");
+    assert_eq!(t.worlds(), []);
+    properties("level-seed=1\n");
+    assert_eq!(t.worlds(), [("world".to_owned(), Some(5))]);
+    // As written in the file, and as read.
+    let elsewhere =
+        [("worlds/a", "worlds/a"), ("../a", "../a"), ("..", ".."), ("", ""), (r"C\:\\a", r"C:\a")];
+    for (written, read) in elsewhere {
+        properties(&format!("level-name={written}\n"));
+        let error = t.instance.worlds().unwrap_err();
+        assert!(matches!(&error, Error::LevelName(n) if n == read), "{error}");
+    }
+}
+
+#[test]
+fn a_servers_world_is_backed_up_and_guarded() {
+    let t = Test::server("server-backup");
+    t.world("world", 10);
+    let backups = t.back_up();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].world, "world");
+    assert_eq!(backups[0].data_version(), Some(10));
+    t.world("world", 20);
+    let found = t.instance.unsafe_worlds(15).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].backup.as_ref(), backups.first());
+    let restored = t.claim().restore(&backups[0], crate::Current::BackUp).unwrap();
+    assert_eq!(restored.folder, t.path("world"));
+    assert_eq!(t.worlds(), [("world".to_owned(), Some(10))]);
+    assert!(restored.backup.is_some_and(|b| b.data_version() == Some(20)));
 }

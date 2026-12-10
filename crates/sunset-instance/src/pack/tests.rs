@@ -24,12 +24,19 @@ type Files<'a> = &'a [(&'a str, &'a str)];
 
 impl Test {
     fn new(name: &str) -> Self {
+        Self::on(name, "client")
+    }
+
+    fn on(name: &str, side: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("sunset-pack-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         // As kept files have their real path.
         let dir = Dir(fs::canonicalize(dir).unwrap());
-        let spec = toml::from_str("format = 1\nname = \"T\"\n[game]\npolicy = \"latest-release\"");
+        let spec = format!(
+            "format = 1\nname = \"T\"\n[game]\nside = \"{side}\"\npolicy = \"latest-release\""
+        );
+        let spec = toml::from_str(&spec);
         let store = Store::open(&dir.0).unwrap();
         let instance = Instances::open(&dir.0).unwrap().create(&spec.unwrap()).unwrap();
         Self { dir, store, instance }
@@ -281,6 +288,35 @@ fn worlds_are_placed_once() {
     t.assert_files(&both);
     assert_eq!(t.commit(&[]), []);
     t.assert_files(&both);
+}
+
+#[test]
+fn a_servers_worlds_are_folders_with_a_level_dat() {
+    let t = Test::on("server-worlds", "server");
+    t.put("world/level.dat", "mine");
+    let first: Files = &[
+        ("world/level.dat", "1"),
+        ("world/region/r.mca", "1"),
+        ("lobby/level.dat", "1"),
+        ("lobby/DIM-1/region/r.mca", "1"),
+        // Not at the top.
+        ("config/a/level.dat", "1"),
+        ("server.properties", "1"),
+    ];
+    assert_eq!(t.commit(first), []);
+    let lobby: Files = &[("lobby/level.dat", "1"), ("lobby/DIM-1/region/r.mca", "1")];
+    fn with<'a>(lobby: Files<'a>, files: Files<'a>) -> Vec<(&'a str, &'a str)> {
+        [("world/level.dat", "mine")].iter().chain(lobby).chain(files).copied().collect()
+    }
+    t.assert_files(&with(lobby, &[("config/a/level.dat", "1"), ("server.properties", "1")]));
+    // Never updated, and the rest is like any pack file.
+    let second: Files =
+        &[("lobby/level.dat", "2"), ("config/a/level.dat", "2"), ("server.properties", "2")];
+    assert_eq!(t.commit(second), []);
+    t.assert_files(&with(lobby, &[("config/a/level.dat", "2"), ("server.properties", "2")]));
+    // Nor removed when the pack drops them.
+    assert_eq!(t.commit(&[]), []);
+    t.assert_files(&with(lobby, &[]));
 }
 
 #[test]

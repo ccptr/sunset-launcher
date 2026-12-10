@@ -173,12 +173,20 @@ fn changed(changed: &Changed) -> String {
     if !changed.turned_off.is_empty() {
         let _ = writeln!(text, "  Turned off in the pack: {}.", changed.turned_off.join(", "));
     }
-    if !changed.left_out.is_empty() {
+    let in_mods =
+        |path: &&String| path.split('/').next().is_some_and(|f| f.to_uppercase() == "MODS");
+    let (mods, eula): (Vec<&String>, Vec<_>) = changed.left_out.iter().partition(in_mods);
+    if !mods.is_empty() {
+        let mods: Vec<&str> = mods.iter().map(|p| p.as_str()).collect();
         let _ = writeln!(
             text,
             "  Left out of the pack's mods/, as the loader wouldn't read them: {}.",
-            changed.left_out.join(", ")
+            mods.join(", ")
         );
+    }
+    // The only other thing left out.
+    for path in eula {
+        let _ = writeln!(text, "  Left out the pack's {path}: only you can accept Mojang's EULA.");
     }
     for kept in &changed.kept {
         let _ = writeln!(text, "  Your edits to {} were kept.", kept.path.display());
