@@ -63,6 +63,9 @@ pub struct PackSpec {
     /// What the user turned off in the pack: mod ids or keys, and the paths of
     /// its other files.
     pub disabled: Vec<String>,
+    /// What the user turned back on, the same way, so that it isn't asked about
+    /// again before it's installed.
+    pub enabled: Vec<String>,
 }
 
 /// A mod, resource pack or shader pack the user added.
@@ -271,6 +274,8 @@ struct RawPack {
     droppable: Droppable,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     disabled: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    enabled: Vec<String>,
 }
 
 impl TryFrom<RawPack> for PackSpec {
@@ -287,6 +292,7 @@ impl TryFrom<RawPack> for PackSpec {
             version: raw.version,
             droppable: raw.droppable,
             disabled: raw.disabled,
+            enabled: raw.enabled,
         })
     }
 }
@@ -303,6 +309,7 @@ impl From<PackSpec> for RawPack {
             version: spec.version,
             droppable: spec.droppable,
             disabled: spec.disabled,
+            enabled: spec.enabled,
         }
     }
 }

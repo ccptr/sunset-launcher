@@ -286,12 +286,20 @@ fn optional_files_can_be_chosen_again() {
     let (chosen, _) = choose_turning_off(&t, &["resourcepacks/y.zip"]);
     assert_eq!(chosen, Chosen::Done { on: 1, of: 2, changed: true });
     assert_eq!(disabled(&t), ["resourcepacks/y.zip"]);
-    // The next update installs it. It isn't in the lock, so it's asked about
-    // again.
+    let enabled = |t: &Test| t.instance.spec().unwrap().pack.unwrap().enabled;
+    assert_eq!(enabled(&t), ["resourcepacks/x.zip"]);
+    // The next update installs it without asking again.
     let (outcome, asked) = update_turning_off(&t, &[]);
     assert!(matches!(outcome, Outcome::Changed(_)), "{outcome:?}");
-    assert_eq!(asked, ["resourcepacks/x.zip"]);
+    assert!(asked.is_empty(), "{asked:?}");
     assert!(t.instance.game().join("resourcepacks/x.zip").exists());
+
+    // Turned off again, it isn't on either list twice.
+    choose_turning_off(&t, &["resourcepacks/x.zip", "resourcepacks/y.zip"]);
+    assert!(enabled(&t).is_empty());
+    choose_turning_off(&t, &["resourcepacks/y.zip"]);
+    assert_eq!(enabled(&t), ["resourcepacks/x.zip"]);
+    assert_eq!(disabled(&t), ["resourcepacks/y.zip"]);
 
     // Unanswered, nothing changes.
     let unanswered = t.launcher.choose_optional(t.id(), |_| {}).wait().unwrap().unwrap();

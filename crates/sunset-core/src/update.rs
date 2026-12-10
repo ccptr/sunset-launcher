@@ -234,7 +234,7 @@ pub(crate) fn plan(
 }
 
 /// The optional files of the pack version `new` comes to that weren't asked
-/// about before: those neither turned off nor in the old lock.
+/// about before: those neither turned off, turned back on, nor in the old lock.
 fn new_optional(known: &Known, spec: &Spec, old: Option<&Lock>, new: &Lock) -> Vec<OptionalFile> {
     let (Some(pack), Some(locked)) = (&spec.pack, &new.pack) else { return Vec::new() };
     if locked.status != PackStatus::Active {
@@ -251,7 +251,8 @@ fn new_optional(known: &Known, spec: &Spec, old: Option<&Lock>, new: &Lock) -> V
                 .any(|x| x == id)
         })
     };
-    let new = notes.optional.iter().filter(|o| !pack.disabled.contains(&o.id) && !had(&o.id));
+    let chosen = |id: &String| pack.disabled.contains(id) || pack.enabled.contains(id);
+    let new = notes.optional.iter().filter(|o| !chosen(&o.id) && !had(&o.id));
     new.cloned().collect()
 }
 

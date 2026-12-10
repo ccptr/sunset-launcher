@@ -159,7 +159,7 @@ impl Launcher {
 
     /// Asks again about all of the installed pack version's optional files,
     /// with those turned off unticked, and keeps the answer in `[pack]
-    /// disabled`. The next update installs it.
+    /// disabled` and `[pack] enabled`. The next update installs it.
     pub fn choose_optional(
         &self,
         id: InstanceId,

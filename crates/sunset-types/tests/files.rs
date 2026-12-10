@@ -28,6 +28,7 @@ project = "abc123"
 policy = {{ pack = "3.x", channel = "release" }}
 droppable = "auto"
 disabled = ["sodium-extra"]
+enabled = ["shaderpacks/x.zip"]
 
 [[mod]]
 source = "modrinth"
@@ -67,6 +68,7 @@ fn spec_reads_and_round_trips() {
     assert_eq!(spec.game.policy, GamePolicy::LatestRelease);
     let pack = spec.pack.as_ref().unwrap();
     assert_eq!(pack.key, ModKey::Modrinth("abc123".into()));
+    assert_eq!(pack.enabled, ["shaderpacks/x.zip"]);
     assert_eq!(pack.policy.mc, GameAxis::Same, "pack given without mc");
     assert_eq!(spec.mods[0], ModSpec::new(ModKey::Modrinth("AANobbMI".into())));
     assert_eq!(spec.mods[1].key, ModKey::Local(Box::new(HASH.parse().unwrap())));

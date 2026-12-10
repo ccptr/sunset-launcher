@@ -421,6 +421,7 @@ impl Test {
                     version: None,
                     droppable: Droppable::Auto,
                     disabled: Vec::new(),
+                    enabled: Vec::new(),
                 });
             })
             .unwrap();

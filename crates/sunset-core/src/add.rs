@@ -198,6 +198,7 @@ fn put_pack(spec: &mut Spec, project: Project, loader: Option<Loader>) -> Added 
         version: None,
         droppable: Droppable::Auto,
         disabled: Vec::new(),
+        enabled: Vec::new(),
     });
     let follows =
         matches!(spec.game.policy, GamePolicy::LatestRelease | GamePolicy::LatestSnapshot);

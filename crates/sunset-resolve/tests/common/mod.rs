@@ -159,6 +159,7 @@ pub fn pack_spec(policy: PackPolicy) -> PackSpec {
         version: None,
         droppable: Droppable::Auto,
         disabled: Vec::new(),
+        enabled: Vec::new(),
     }
 }
 

@@ -196,6 +196,7 @@ project = "abc123"
 policy = { pack = "3.x", channel = "release" }   # see "Version ranges"
 droppable = "auto"               # auto | yes | no
 disabled = ["sodium-extra"]      # the user's overlay: mod ids, keys or file paths
+enabled = ["shaderpacks/x.zip"]  # optional files turned back on, not asked about again
 # version = "Xy12…"              # with policy "exact"; absent = what's installed
 
 [[mod]]
@@ -626,7 +627,9 @@ store as they're read. A `.mrpack` is read like this:
 - **Optional files** are asked about when there's a terminal, all at once in a
   list; those turned off go into `[pack] disabled`, a mod by its key and another
   file by its path, and a later version only asks about new ones: those neither
-  turned off nor in the lock. Without a terminal they're installed, unless a flag
+  turned off nor in the lock. `sunset pack <id> optional` asks about all of them
+  again; those turned back on go into `[pack] enabled`, so that the update that
+  installs them doesn't ask either. Without a terminal they're installed, unless a flag
   says not to. The question comes once resolving has settled on a pack version,
   so only that version's files are asked about; what is turned off then resolves
   again. Unanswered, nothing changes.

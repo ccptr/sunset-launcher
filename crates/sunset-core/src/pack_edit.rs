@@ -45,7 +45,8 @@ pub enum Chosen {
 }
 
 /// Asks about all of the installed pack version's optional files, those turned
-/// off unticked, and writes what is turned off to `[pack] disabled`.
+/// off unticked. Writes what is turned off to `[pack] disabled`, and what is
+/// turned back on to `[pack] enabled`, so that updates don't ask about it.
 pub(crate) fn choose_optional(
     launcher: &Launcher,
     claim: &Claim,
@@ -104,6 +105,11 @@ pub(crate) fn choose_optional(
             if let Some(pack) = &mut spec.pack {
                 pack.disabled.retain(|d| !asked.contains(d));
                 pack.disabled.extend(off.iter().filter(|o| asked.contains(o)).cloned());
+                // Not installed, so not in the lock: an update would ask again.
+                let back_on = asked.iter().zip(&was).filter(|(id, on)| !**on && !off.contains(id));
+                let back_on: Vec<String> = back_on.map(|(id, _)| id.clone()).collect();
+                pack.enabled.retain(|e| !off.contains(e) && !back_on.contains(e));
+                pack.enabled.extend(back_on);
             }
         })?;
     }
