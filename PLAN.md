@@ -54,22 +54,22 @@ with exactly that instance's versions.
   on servers is left out of a client. Such a mod stays listed, as for the other
   side, and isn't suspended.
 - **Commands.** The same as for clients: `sunset new --server` makes one, and
-  `launch`, `add`, `update` and the rest work on it. Account options are refused.
+  `launch`, `add`, `update` and the rest work on it. Account options are refused,
+  and so are resource and shader packs.
 - **EULA.** Mojang's EULA is asked about once, when the server is made, or accepted
   with `--accept-eula` where there is no terminal.
 - **`server.properties`** is the user's. The launcher reads `level-name`, to know
   which world to back up, and nothing else.
 - **Running** is in the foreground, with the server's console in the terminal.
   Running it in the background comes later.
-- **Export** writes a folder that runs on a host without the launcher and without a
+- **Export** (`sunset export <instance> <folder>`) writes a folder that runs on a host without the launcher and without a
   network: jars, libraries, the pack's server files and start scripts. It has an
   accepted `eula.txt` only when `--accept-eula` is passed to the export; otherwise
   whoever runs it accepts the EULA there. `--config` takes a client's `config/`
   along.
-- **Running an export** with the launcher, as well as with its scripts: once
-  `sunset export` is added, `sunset launch` should also run an exported folder
-  natively, in the foreground with its console, like a server instance. Not
-  designed yet.
+- **Running an export** with the launcher, as well as with its scripts:
+  `sunset launch` should also run an exported folder natively, in the foreground
+  with its console, like a server instance. Not designed yet.
 
 ## Core idea: "track latest, drop what doesn't fit"
 

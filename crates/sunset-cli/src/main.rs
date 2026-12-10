@@ -14,7 +14,8 @@ use std::process::ExitCode;
 use clap::Parser;
 use sunset_auth::Accounts;
 use sunset_core::{
-    AddError, Chosen, Content, Dirs, LaunchOptions, Launcher, PackError, Player, RolledBack,
+    AddError, Chosen, Content, Dirs, ExportError, ExportOptions, LaunchError, LaunchOptions,
+    Launcher, PackError, Player, RolledBack,
 };
 use sunset_instance::InstanceId;
 use sunset_net::{Client, Config};
@@ -54,6 +55,7 @@ fn run(command: Command) -> Result<ExitCode, Fail> {
         Command::Add(add) => self::add(&launcher, add),
         Command::Update(update) => self::update(&launcher, update),
         Command::Launch(launch) => self::launch(&launcher, launch),
+        Command::Export(export) => self::export(&launcher, export),
         Command::Loader(set) => loader(&launcher, set),
         Command::Pack(pack) => self::pack(&launcher, pack),
         Command::Rollback(rollback) => self::rollback(&launcher, rollback),
@@ -85,7 +87,7 @@ fn make(launcher: &Launcher, new: args::New) -> Result<ExitCode, Fail> {
         account,
         game: GameSpec {
             runtime: "java".into(),
-            side: Side::Client,
+            side: if new.server { Side::Server } else { Side::Client },
             policy,
             version,
             april_fools: false,
@@ -101,13 +103,20 @@ fn make(launcher: &Launcher, new: args::New) -> Result<ExitCode, Fail> {
     };
     let (on_event, events) = events();
     let job = launcher.create(spec, new.pack, on_event);
-    let made = follow(job, events, &Answers::default())??;
+    let answers = Answers { accept_eula: new.accept_eula, ..Answers::default() };
+    let made = follow(job, events, &answers)??;
     let id = made.id;
     println!("Made {id}, in {}.", made.folder.display());
     if let Some(pack) = &made.pack {
         println!("{}", print::pack_added(pack));
     }
-    println!("`sunset launch {id}` installs and plays it.");
+    match new.server {
+        true => println!(
+            "`sunset launch {id}` installs and runs it, and `sunset export {id} <folder>` \
+             puts it in a folder of its own."
+        ),
+        false => println!("`sunset launch {id}` installs and plays it."),
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -118,9 +127,13 @@ fn list(launcher: &Launcher) -> Result<ExitCode, Fail> {
     }
     for instance in instances {
         let id = instance.id();
+        let name = |spec: &Spec| match spec.game.side {
+            Side::Client => spec.name.clone(),
+            Side::Server => format!("{} (server)", spec.name),
+        };
         let about = match (instance.spec(), instance.lock()) {
-            (Ok(spec), Ok(Some(lock))) => format!("{}  {}", spec.name, print::installed(&lock)),
-            (Ok(spec), Ok(None)) => format!("{}  not installed yet", spec.name),
+            (Ok(spec), Ok(Some(lock))) => format!("{}  {}", name(&spec), print::installed(&lock)),
+            (Ok(spec), Ok(None)) => format!("{}  not installed yet", name(&spec)),
             (Err(error), _) | (_, Err(error)) => format!("can't be read: {error}"),
         };
         println!("{:<20} {about}", id.as_str());
@@ -260,7 +273,16 @@ fn update(launcher: &Launcher, update: args::Update) -> Result<ExitCode, Fail> {
 }
 
 fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
+    let server_account = || {
+        let id = &launch.instance;
+        format!("{id} is a server, which plays with no account: leave out --account").into()
+    };
     let player = match &launch.account {
+        Some(_)
+            if launcher.instances().get(&launch.instance)?.spec()?.game.side == Side::Server =>
+        {
+            return Err(server_account());
+        }
         Some(wanted) => {
             let accounts = Accounts::load(&launcher.dirs().accounts())?;
             Player::Account(accounts::find(&accounts, wanted)?.id.clone())
@@ -284,7 +306,10 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
         quiet: launch.quiet,
         ..Answers::default()
     };
-    let played = follow(job, events, &answers)??;
+    let played = match follow(job, events, &answers)? {
+        Err(LaunchError::ServerAccount) => return Err(server_account()),
+        played => played?,
+    };
     match &played.update {
         Some(Ok(updated)) => eprintln!("{}", print::updated(launch.instance.as_str(), updated)),
         Some(Err(error)) => eprintln!("The update failed, so it was played as it was: {error}"),
@@ -306,6 +331,26 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
             ExitCode::FAILURE
         }
     })
+}
+
+fn export(launcher: &Launcher, export: args::Export) -> Result<ExitCode, Fail> {
+    let id = export.instance;
+    let options = ExportOptions { accept_eula: export.accept_eula, config: export.config };
+    let (on_event, events) = events();
+    let job = launcher.export(id.clone(), export.folder, options, on_event);
+    let exported = match follow(job, events, &Answers::default())? {
+        Err(ExportError::NotInstalled) => {
+            let error = format!("{id} isn't installed yet");
+            return Err(format!("{error}: `sunset update {id}` installs it").into());
+        }
+        Err(ExportError::Blocked(blockers)) => {
+            let error = format!("{id}'s versions don't come to a server");
+            return Err(format!("{error}:\n{}", print::blockers(&blockers).trim_end()).into());
+        }
+        exported => exported?,
+    };
+    println!("{}", print::exported(id.as_str(), &exported, export.accept_eula));
+    Ok(ExitCode::SUCCESS)
 }
 
 fn rollback(launcher: &Launcher, rollback: args::Rollback) -> Result<ExitCode, Fail> {

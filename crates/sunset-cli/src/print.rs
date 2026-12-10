@@ -3,7 +3,9 @@
 
 use std::fmt::Write;
 
-use sunset_core::{Added, Changed, LoaderSet, Outcome, Removed, RolledBack, Updated};
+use sunset_core::{
+    Added, Changed, EULA, Exported, LoaderSet, Outcome, Removed, RolledBack, Updated,
+};
 use sunset_instance::NotBackedUp;
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
 use sunset_types::{
@@ -300,13 +302,42 @@ pub fn loader(loader: Loader) -> &'static str {
     }
 }
 
-fn blockers(blockers: &[Blocker]) -> String {
+pub fn blockers(blockers: &[Blocker]) -> String {
     let mut text = String::new();
     for blocker in blockers {
         let _ = match &blocker.game {
             Some(game) => writeln!(text, "  Minecraft {game} isn't taken: {}", blocker.why),
             None => writeln!(text, "  {}", blocker.why),
         };
+    }
+    text
+}
+
+/// What an export made, and how to run it.
+pub fn exported(id: &str, exported: &Exported, accepted_eula: bool) -> String {
+    let folder = exported.folder.display();
+    let mut text = format!("Put {id} into {folder}: {}.", installed(&exported.lock));
+    // The EULA is said below.
+    let left_out: Vec<&str> =
+        exported.left_out.iter().map(String::as_str).filter(|path| *path != "eula.txt").collect();
+    if !left_out.is_empty() {
+        let _ = write!(text, "\nLeft out: {}.", left_out.join(", "));
+    }
+    let _ = write!(
+        text,
+        "\nIt runs on Java {} or newer, with start.sh, or start.bat on Windows. \
+         JAVA can say which java that is, and what is given to a script goes to the server.",
+        exported.java
+    );
+    match accepted_eula {
+        true => text.push_str("\nIts eula.txt accepts Minecraft's EULA."),
+        false => {
+            let _ = write!(
+                text,
+                "\nIt stops when first started, until eula=true in its eula.txt accepts \
+                 Minecraft's EULA ({EULA})."
+            );
+        }
     }
     text
 }

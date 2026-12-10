@@ -89,6 +89,25 @@ fn mods_need_a_loader() {
 }
 
 #[test]
+fn a_server_has_no_resource_or_shader_packs() {
+    let t = Test::new(&[]);
+    platforms(&t);
+    t.instance
+        .claim(t.launcher.store())
+        .unwrap()
+        .edit(|spec| spec.game.side = Side::Server)
+        .unwrap();
+    for pack in ["fresh", "bsl"] {
+        let error = t.add(&["sodium", pack]);
+        assert!(matches!(error, Err(AddError::ServerContent { .. })), "{error:?}");
+    }
+    t.add(&["sodium"]).unwrap();
+    let spec = t.spec();
+    assert_eq!(keys(&spec.mods), ["modrinth:SODIUM"]);
+    assert!(spec.resource_packs.is_empty() && spec.shader_packs.is_empty());
+}
+
+#[test]
 fn offline_nothing_is_added() {
     let t = Test::new(&[]);
     platforms(&t);

@@ -18,7 +18,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Make a new instance. The first launch installs it.
+    /// Make a new instance, to play or, with --server, to run a server. The
+    /// first launch installs it.
     New(New),
     /// Show the instances.
     List,
@@ -33,8 +34,13 @@ pub enum Command {
     Pack(Pack),
     /// Check instances for updates, and make them.
     Update(Update),
-    /// Play an instance, updating it first or afterwards as `at-launch` says.
+    /// Play an instance, or run a server in the foreground, updating it first or
+    /// afterwards as `at-launch` says.
     Launch(Launch),
+    /// Put a server into a folder of its own that runs without the launcher, with
+    /// start scripts. A client instance gives the server that fits it: its mods
+    /// that run on servers, and its pack's server files.
+    Export(Export),
     /// Go back to what an instance had before its last update, and hold it
     /// there. Worlds aren't rolled back, but are backed up first if the game
     /// version changes. Rolling back again goes forward again.
@@ -71,8 +77,14 @@ pub struct New {
     #[arg(long, value_enum)]
     pub loader: Option<LoaderArg>,
     /// Who plays it (a name or an id), instead of the default account.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "server")]
     pub account: Option<String>,
+    /// Make a dedicated server. Minecraft's EULA is asked about first.
+    #[arg(long)]
+    pub server: bool,
+    /// Accept Minecraft's EULA for the server, without being asked.
+    #[arg(long, requires = "server")]
+    pub accept_eula: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -204,6 +216,22 @@ pub struct Launch {
     pub optional: Option<Optional>,
 }
 
+#[derive(Debug, Args)]
+pub struct Export {
+    /// Its id, as `sunset list` shows it. It has to be installed.
+    pub instance: InstanceId,
+    /// Where the server goes. It mustn't be there yet.
+    pub folder: PathBuf,
+    /// Accept Minecraft's EULA for whoever runs the server, in its `eula.txt`.
+    /// Without this, the server asks for it when it's first started.
+    #[arg(long)]
+    pub accept_eula: bool,
+    /// For a client, take its `config/` along, but not what its pack has
+    /// otherwise for a server, or only for clients. A server's is always taken.
+    #[arg(long)]
+    pub config: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum When {
     /// Make it, then play.
@@ -283,6 +311,17 @@ mod tests {
         let cli = Cli::try_parse_from(["sunset", "pack", "x", "optional", "none"]).unwrap();
         let Command::Pack(pack) = cli.command else { panic!() };
         assert!(matches!(pack.action, Some(PackAction::Optional { which: Some(Optional::None) })));
+    }
+
+    #[test]
+    fn servers_have_no_account() {
+        let new = |args: &[&str]| Cli::try_parse_from([&["sunset", "new", "x"], args].concat());
+        assert!(new(&["--server", "--account", "a"]).is_err());
+        assert!(new(&["--accept-eula"]).is_err());
+        let Command::New(new) = new(&["--server", "--accept-eula"]).unwrap().command else {
+            panic!()
+        };
+        assert!(new.server && new.accept_eula);
     }
 
     #[test]

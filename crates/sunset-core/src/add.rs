@@ -63,6 +63,8 @@ pub enum AddError {
     NotYet(&'static str),
     #[error("{title} is a mod, and the instance runs vanilla: give it a loader first")]
     NoLoader { title: String },
+    #[error("{title} is a resource or shader pack, and a server has none")]
+    ServerContent { title: String },
     #[error("{title} has no version the launcher can install")]
     NoPackVersions { title: String },
     #[error("an instance has one pack at most, and this one has {has} already")]
@@ -273,6 +275,9 @@ fn content(project: &Project, spec: &Spec) -> Result<Content, AddError> {
     match project.kind {
         Kind::Mod if spec.loader.is_none() => Err(AddError::NoLoader { title: title() }),
         Kind::Mod => Ok(Content::Mod),
+        Kind::ResourcePack | Kind::ShaderPack if spec.game.side == Side::Server => {
+            Err(AddError::ServerContent { title: title() })
+        }
         Kind::ResourcePack => Ok(Content::ResourcePack),
         Kind::ShaderPack => Ok(Content::ShaderPack),
         Kind::Modpack => Ok(Content::Pack),
