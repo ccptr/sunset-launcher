@@ -108,9 +108,11 @@ with exactly that instance's versions.
     folder or anywhere inside it, found by looking upward for
     `sunset/instance.toml`. The launcher keeps no list of portable servers.
   - An export writes `sunset/` with an `instance.toml` and the lock of what it
-    put in the folder, so every exported folder is a portable server. A client
-    exported this way becomes a server spec: the same mods and policies, without
-    its account, resource packs or shader packs.
+    put in the folder, so every exported folder is a portable server. A client's
+    export gets the server spec the export resolved with: its mods, pack, game
+    and loader pinned to the versions the client has installed, without its
+    account, resource packs or shader packs. Changing those pins in
+    `sunset/instance.toml` lets it follow newer versions again.
   - Not decided yet: whether clients can be portable too, and what happens to
     an export's own `libraries/`, `versions/` and start scripts once the
     launcher manages the folder (proposed: the launcher keeps them current on
