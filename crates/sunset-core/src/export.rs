@@ -58,6 +58,10 @@ pub struct ExportOptions {
     /// clients: the pack's server files stay. A server's is always copied. Not
     /// for an online export.
     pub config: bool,
+    /// Pin the game, the loader, the pack and the mods in the folder's
+    /// `instance.toml` to the versions the instance has installed. Without it,
+    /// it follows what the instance does. Not for a standalone export yet.
+    pub pin: bool,
 }
 
 /// What kind of folder an export makes.
@@ -69,9 +73,8 @@ pub enum ExportKind {
     #[default]
     Launcher,
     /// Only `sunset/instance.toml`: a portable server that is installed when the
-    /// launcher first starts it, online, as a new instance is. A client's is
-    /// its spec made a server's, with its policies, so it gets what is newest
-    /// then as they allow, not the client's versions.
+    /// launcher first starts it, online, as a new instance is: with what is
+    /// newest then, as the instance's policies allow, unless it's pinned.
     Online,
     /// A folder that runs with Java alone, without the launcher.
     Standalone,
@@ -155,6 +158,9 @@ pub(crate) fn export(
         ExportKind::Standalone if options.binary.is_some() => {
             return Err(ExportError::Unfit("a standalone export runs without the launcher"));
         }
+        ExportKind::Standalone if options.pin => {
+            return Err(ExportError::Unfit("a standalone export has no instance.toml to pin yet"));
+        }
         ExportKind::Online if options.accept_eula || options.config => {
             return Err(ExportError::Unfit(
                 "an online export has nothing but sunset/: no eula.txt, and no config/",
@@ -171,14 +177,19 @@ pub(crate) fn export(
     let spec = claim.spec()?;
     let installed = claim.lock()?;
     let side = spec.game.side;
+    // What goes in its instance.toml: what the instance follows, unless it's to
+    // stay on what is installed.
+    let written = match (options.pin, &installed) {
+        (false, _) => as_server(spec.clone()),
+        (true, Some(lock)) => pinned(&spec, lock),
+        (true, None) => return Err(ExportError::NotInstalled),
+    };
+    let written = portable(written);
     if kind == ExportKind::Online {
-        // What it follows, so that it's installed as up to date as that lets it.
-        let spec = as_server(spec);
         ctx.send(EventKind::Step(Step::Exporting));
         let part = Part::beside(to)?;
         fs::create_dir(&part.0).map_err(file_error(&part.0))?;
-        let like = (side == Side::Server).then_some(&**claim);
-        make_portable(&part.0, &portable(spec), like, None)?;
+        make_portable(&part.0, &written, Some(&**claim), None)?;
         copy_binary(&part.0, options.binary.as_deref())?;
         part.finish(to)?;
         return Ok(Exported {
@@ -272,8 +283,7 @@ pub(crate) fn export(
         fs::write(&path, eula("when this server was exported")).map_err(file_error(&path))?;
     }
     if standalone.is_none() {
-        let like = (side == Side::Server).then_some(&**claim);
-        make_portable(&part.0, &portable(spec), like, Some(&lock))?;
+        make_portable(&part.0, &written, Some(&**claim), Some(&lock))?;
         copy_binary(&part.0, options.binary.as_deref())?;
     }
     if !go_on() {

@@ -265,8 +265,9 @@ impl Claim {
         let spec = self.spec()?;
         let lock = self.lock()?;
         let folders = folders(lock.as_ref())?;
-        check(store, folders.iter().flat_map(|f| &f.wanted).map(|w| (w.key, w.hash)))?;
         let placed = Placed::read(self)?;
+        self.take_in(store, &folders, &placed)?;
+        check(store, folders.iter().flat_map(|f| &f.wanted).map(|w| (w.key, w.hash)))?;
         let mut plans = Vec::new();
         for folder in &folders {
             let path = self.game().join(folder.name);
@@ -293,6 +294,31 @@ impl Claim {
             new.write(self)?;
         }
         Ok(done)
+    }
+}
+
+impl Claim {
+    /// Puts into the store what it lacks that was placed in `game/` and is
+    /// there still, as it was: when the folder was copied from another
+    /// computer, such as an exported server, whose launcher placed it.
+    fn take_in(&self, store: &Store, folders: &[Folder], placed: &Placed) -> Result<(), Error> {
+        let wanted = folders.iter().flat_map(|f| &f.wanted).map(|w| w.hash);
+        let mut seen = HashSet::new();
+        for hash in wanted.filter(|hash| seen.insert(*hash)) {
+            if store.check(&hash)? == Health::Good {
+                continue;
+            }
+            for path in placed.paths(hash) {
+                let mut at = self.game();
+                at.extend(path.split('/'));
+                // What isn't as it was is left to be found missing.
+                if at.is_file() && hash_file(&at)? == hash {
+                    store.import(&at)?;
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 }
 

@@ -73,6 +73,11 @@ impl Placed {
         Self::new(self.files.iter().map(|f| PlacedFile { stamp: None, ..f.clone() }))
     }
 
+    /// Where a file with this hash was placed.
+    pub fn paths(&self, hash: FileHash) -> impl Iterator<Item = &str> {
+        self.files.iter().filter(move |f| f.hash == hash).map(|f| f.path.as_str())
+    }
+
     /// What was placed at `path`.
     pub fn hashes(&self, path: &str) -> impl Iterator<Item = FileHash> {
         self.files.iter().filter(move |f| f.path == path).map(|f| f.hash)

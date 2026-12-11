@@ -364,8 +364,13 @@ fn export(launcher: &Launcher, export: args::Export) -> Result<ExitCode, Fail> {
         true => Some(std::env::current_exe().map_err(|e| format!("this sunset isn't found: {e}"))?),
         false => None,
     };
-    let options =
-        ExportOptions { kind, binary, accept_eula: export.accept_eula, config: export.config };
+    let options = ExportOptions {
+        kind,
+        binary,
+        accept_eula: export.accept_eula,
+        config: export.config,
+        pin: export.pin,
+    };
     let (on_event, events) = events();
     let job = launcher.export(instance, export.folder, options, on_event);
     let exported = match follow(job, events, &Answers::default())? {

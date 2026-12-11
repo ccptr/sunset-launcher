@@ -260,6 +260,11 @@ pub struct Export {
     /// go in it too.
     #[arg(long)]
     pub standalone: bool,
+    /// Pin the game, loader, pack and mods in the folder's instance.toml to the
+    /// versions the instance has installed. Without this, the server follows
+    /// what the instance follows, and its updates can take newer versions.
+    #[arg(long, conflicts_with = "standalone")]
+    pub pin: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

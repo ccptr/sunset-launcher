@@ -387,7 +387,8 @@ fn a_client_is_exported_for_the_launcher() {
     let instance = portable(&t, &to);
     let spec = instance.spec().unwrap();
     assert_eq!(spec.game.side, Side::Server);
-    assert_eq!((spec.game.policy, spec.game.version), (GamePolicy::Exact, Some("26.1".into())));
+    assert_eq!((spec.game.policy, spec.game.version), (GamePolicy::LatestRelease, None));
+    assert_eq!(spec.mods, t.instance.spec().unwrap().mods, "not pinned");
     assert_eq!(spec.java.path, None, "this computer's");
     assert_eq!(spec.java.memory, Some("6 GiB".parse().unwrap()));
     assert_eq!(instance.lock().unwrap(), exported.lock);
@@ -542,4 +543,68 @@ fn the_launcher_goes_with_it_if_asked() {
         fs::remove_dir_all(to.join("sunset/bin")).unwrap();
         assert_eq!(run(&path), "the PATH's\n");
     }
+}
+
+#[test]
+fn an_export_is_pinned_if_asked() {
+    let (t, _server) = client();
+    bump(&t);
+    let to = t.folder.join("server");
+    let options = ExportOptions { pin: true, ..ExportOptions::default() };
+    export_with(&t, &to, options).unwrap();
+    let spec = portable(&t, &to).spec().unwrap();
+    assert_eq!((spec.game.policy, spec.game.version), (GamePolicy::Exact, Some("26.1".into())));
+    let zoom = spec.mods.iter().find(|m| m.key == key("zoom")).unwrap();
+    assert_eq!(zoom.policy, VersionPolicy::Exact);
+    let Outcome::UpToDate { .. } = update_portable(&t, &to).outcome else { panic!() };
+
+    let online = t.folder.join("online");
+    let options = ExportOptions { kind: ExportKind::Online, pin: true, ..ExportOptions::default() };
+    export_with(&t, &online, options).unwrap();
+    assert_eq!(portable(&t, &online).spec().unwrap().game.policy, GamePolicy::Exact);
+    let options = ExportOptions { kind: ExportKind::Standalone, pin: true, ..Default::default() };
+    let error = export_with(&t, &t.folder.join("unfit"), options).unwrap_err();
+    assert!(matches!(error, ExportError::Unfit(_)), "{error}");
+
+    // Without the lock, there is nothing to pin to.
+    let t = on_26_1();
+    let options = ExportOptions { kind: ExportKind::Online, pin: true, ..ExportOptions::default() };
+    let error = export_with(&t, &t.folder.join("online"), options).unwrap_err();
+    assert!(matches!(error, ExportError::NotInstalled), "{error}");
+}
+
+#[test]
+fn another_computer_takes_the_mods_from_the_folder() {
+    let (t, _server) = client();
+    let to = t.folder.join("server");
+    let exported = export(&t, &to, false).unwrap();
+    let elsewhere = on_26_1();
+    let store = elsewhere.launcher.store();
+    let hashes: Vec<FileHash> = exported
+        .lock
+        .unwrap()
+        .mods
+        .iter()
+        .filter_map(|m| (m.status == Status::Active).then_some(m.file?))
+        .collect();
+    assert_eq!(hashes.len(), 3);
+    assert!(hashes.iter().all(|h| store.check(h).unwrap() == sunset_store::Health::Missing));
+
+    let instance = portable(&elsewhere, &to);
+    let claim = instance.claim(store).unwrap();
+    claim.assemble(store).unwrap();
+    assert!(hashes.iter().all(|h| store.check(h).unwrap() == sunset_store::Health::Good));
+    let mods: Vec<String> = files(&to).into_iter().filter(|f| f.starts_with("mods/")).collect();
+    assert_eq!(mods, ["mods/lib-1.jar", "mods/perf-1.jar", "mods/zoom-1.jar"]);
+    drop(claim);
+
+    // One that isn't as it was is missing.
+    let to = t.folder.join("changed");
+    export(&t, &to, false).unwrap();
+    fs::write(to.join("mods/zoom-1.jar"), "changed").unwrap();
+    let elsewhere = on_26_1();
+    let store = elsewhere.launcher.store();
+    let claim = portable(&elsewhere, &to).claim(store).unwrap();
+    let error = claim.assemble(store).unwrap_err();
+    assert!(matches!(&error, sunset_instance::Error::BadFiles(bad) if bad.len() == 1), "{error}");
 }

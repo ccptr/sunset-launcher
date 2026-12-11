@@ -884,22 +884,26 @@ three kinds:
 - **For the launcher** (the default): a portable server. `sunset/` has the spec,
   the lock and `instance.placed`, which lists what of the lock's is in `mods/`
   (read by its contents, without stamps), so that the first launch there takes
-  those for the launcher's own rather than importing them. The jars stay in the
-  data folder of whichever launcher runs it. `start.sh` and `start.bat` go to the
+  those for the launcher's own rather than importing them. Mojang's jars stay in
+  the data folder of whichever launcher runs it. A mod or other file the lock wants
+  that the store lacks is copied into it, when assembling, from where
+  `instance.placed` says it was placed, if it's there as it was; so a folder
+  copied from another computer starts without downloading its mods. `start.sh` and `start.bat` go to the
   folder they're in and run `sunset launch .` with what they're given: the
   `sunset` in `sunset/bin/` if there is one, or else the one on the `PATH`. With a
   binary given (`--with-binary`), a copy of it goes in `sunset/bin/`, with
   `COPYING` and `SOURCE.txt`, which says where its source is.
 - **Online** (`--online`): only `sunset/instance.toml` (and `sunset/bin/`). It's
-  installed when the launcher first starts it, as a new instance is. The spec
-  isn't pinned: a client's is its own made a server's, so it gets what is newest
-  then, as its policies allow. Nothing else goes in, so neither `eula.txt` nor
-  `config/` can, and the instance needn't be installed.
+  installed when the launcher first starts it, as a new instance is, with what
+  is newest then as its spec allows. Nothing else goes in, so neither `eula.txt`
+  nor `config/` can, and the instance needn't be installed unless it's pinned.
 - **Standalone** (`--standalone`): runs on a computer without the launcher and
   without a network, laid out as below. It has no `sunset/` yet.
 
-The spec written for the first two is the server's own (comments and all), or a
+The spec written for the first two is the instance's (comments and all), a
 client's made a server's, without `java.path`, which is a path on this computer.
+It's never pinned unless the export is told to (`--pin`), which pins the game,
+loader, pack and mods to the versions installed.
 
 - **Standalone layout.** The jars go where a server since 1.18 unpacks itself: the loader's
   libraries and the server's in `libraries/`, the server in
