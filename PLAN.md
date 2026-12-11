@@ -81,7 +81,8 @@ with exactly that instance's versions.
   │   ├── instance.toml
   │   ├── instance.lock, instance.lock.prev
   │   ├── instance.journal, .placed, .busy, .restore   (only while needed)
-  │   └── logs/<UTC time>.log
+  │   ├── logs/<UTC time>.log
+  │   └── backups/          (world backups)
   ├── server.properties
   ├── eula.txt
   ├── mods/
@@ -100,9 +101,8 @@ with exactly that instance's versions.
     any particular place; on another machine the launcher downloads what's
     missing from the lock. A folder that runs without the launcher is what
     export makes.
-  - World backups go in the data folder, under `<data>/backups/` with a name
-    made from the folder's path, so the server's folder doesn't fill up with
-    archives.
+  - World backups go in `sunset/backups/`, so they stay with the server when
+    its folder is moved or copied, and need no id to find them by.
   - `sunset list` shows a portable server when the current directory is its
     folder or anywhere inside it, found by looking upward for
     `sunset/instance.toml`. The launcher keeps no list of portable servers.
