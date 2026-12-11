@@ -64,8 +64,9 @@ with exactly that instance's versions.
   Running it in the background comes later.
 - **Export** (`sunset export <instance> <folder>`) writes a folder with the
   server's mods, the pack's server files and start scripts, in one of two
-  kinds:
-  - **For the launcher.** The folder is started by Sunset: its start scripts
+  kinds. Both write `sunset/` (see Portable servers), so `sunset launch` runs
+  either.
+  - **For the launcher**, unless `--standalone` is passed. The folder is started by Sunset: its start scripts
     run `sunset launch` on it. Mojang's jars, the libraries and the loader stay
     in the launcher's data folder, as for any other instance, so a host that
     doesn't have them yet downloads them on the first start. A copy of the
@@ -74,7 +75,7 @@ with exactly that instance's versions.
     `PATH`. It is the binary doing the export, so it runs on hosts of the same
     platform. It goes with `COPYING` and where to get its source, since passing
     the folder on passes on a GPL program.
-  - **Standalone.** The folder runs without the launcher and without a
+  - **Standalone**, with `--standalone`. The folder runs without the launcher and without a
     network. It has Mojang's server jar as Mojang serves it (the bundler, since
     1.18), and the start scripts run that jar directly with `java -jar`; it
     unpacks itself into `versions/` and `libraries/` on its first start. With
@@ -137,10 +138,9 @@ with exactly that instance's versions.
     update or rollback that changes the game or loader replaces them, so the
     folder still runs with its scripts and without a network. What Mojang's jar
     unpacked for an older version is removed then too.
-  - Not decided yet: whether clients can be portable too; which kind of export
-    is the default, and the flags for the other kind and for copying the
-    binary; and whether `sunset launch` on a standalone export runs its own
-    jars or those in the data folder.
+  - Not decided yet: whether clients can be portable too; the flag for copying
+    the binary (proposed: `--with-binary`); and whether `sunset launch` on a
+    standalone export runs its own jars or those in the data folder.
   - To check before building the standalone kind: how Fabric's server launcher
     finds Mojang's jar and handles the bundler, for every Fabric version back to
     the oldest one 1.14 runs on.
