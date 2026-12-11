@@ -67,9 +67,10 @@ with exactly that instance's versions.
   accepted `eula.txt` only when `--accept-eula` is passed to the export; otherwise
   whoever runs it accepts the EULA there. `--config` takes a client's `config/`
   along.
-- **Running an export** with the launcher, as well as with its scripts:
-  `sunset launch` should also run an exported folder natively, in the foreground
-  with its console, like a server instance. Not designed yet.
+- **Running an export** with the launcher, as well as with its scripts: an
+  export writes `sunset/` too (see Portable servers below), so the exported
+  folder is a portable server, and `sunset launch` runs it in the foreground
+  with its console, like any other server instance.
 - **Portable servers.** A server instance can also live in a folder of its own
   choosing instead of `<data>/instances/<id>/`. That folder is the server's own
   directory, where it runs, with no `game/` inside; everything of the
@@ -106,9 +107,15 @@ with exactly that instance's versions.
   - `sunset list` shows a portable server when the current directory is its
     folder or anywhere inside it, found by looking upward for
     `sunset/instance.toml`. The launcher keeps no list of portable servers.
-  - Not decided yet: whether clients can be portable too, and whether an export
-    writes `sunset/` too, so that `sunset launch` runs the exported folder as a
-    portable server.
+  - An export writes `sunset/` with an `instance.toml` and the lock of what it
+    put in the folder, so every exported folder is a portable server. A client
+    exported this way becomes a server spec: the same mods and policies, without
+    its account, resource packs or shader packs.
+  - Not decided yet: whether clients can be portable too, and what happens to
+    an export's own `libraries/`, `versions/` and start scripts once the
+    launcher manages the folder (proposed: the launcher keeps them current on
+    every update and rollback, like `mods/`, and launches from them, so the
+    folder still runs with its scripts and without a network).
 
 ## Core idea: "track latest, drop what doesn't fit"
 
