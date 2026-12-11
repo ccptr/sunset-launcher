@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 pub use add::{AddError, Added, Content, EULA, Made};
 pub use dirs::Dirs;
-pub use export::{ExportError, ExportOptions, Exported};
+pub use export::{ExportError, ExportKind, ExportOptions, Exported};
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use loader::{LoaderSet, SetLoaderError};

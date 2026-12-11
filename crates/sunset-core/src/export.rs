@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! A server in a folder of its own, made from an instance, which runs on a
-//! computer without the launcher and without a network (ARCHITECTURE.md,
+//! A server in a folder of its own, made from an instance: started by the
+//! launcher, or on a computer without it and without a network (ARCHITECTURE.md,
 //! Exporting a server).
 
 use std::collections::HashSet;
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-use sunset_instance::{Claim, place_lock};
+use sunset_instance::{Claim, make_portable, place_lock};
 use sunset_resolve::{Blocker, Plan, resolve};
 use sunset_types::{
     GamePolicy, Group, Loader, LoaderPolicy, LoaderSpec, Lock, PackPolicy, PackSpec, Side, Spec,
@@ -24,38 +24,71 @@ use crate::jobs::{EventKind, JobCtx, Step};
 use crate::launch::{self, LaunchError};
 use crate::update::{self, UpdateError};
 
-/// What the launcher puts at the top of the folder, so the instance's are left
-/// out. Its `eula.txt` is accepted for whoever runs the server only if the
-/// export says so. A portable server's own files are in `sunset/`.
-const OURS: [&str; 6] =
+/// What the launcher puts at the top of a folder it starts, so the instance's
+/// are left out. Its `eula.txt` is accepted for whoever runs the server only if
+/// the export says so. A portable server's own files are in `sunset/`.
+const OURS: [&str; 4] = ["start.sh", "start.bat", "eula.txt", sunset_instance::OURS];
+/// The same for a standalone folder, which has the jars too.
+const OURS_STANDALONE: [&str; 6] =
     ["libraries", "versions", "start.sh", "start.bat", "eula.txt", sunset_instance::OURS];
 /// What a server writes for itself, which isn't copied: what it printed, and
 /// what Fabric works out when it starts.
 const ITS_OWN: [&str; 3] = ["logs", "crash-reports", ".fabric"];
 /// Where mods keep their settings.
 const CONFIG: &str = "config";
+/// Where a copy of the launcher goes, in `sunset/`.
+const BIN: &str = "bin";
+/// What the launcher is given under, for a copy of it.
+const COPYING: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../COPYING"));
 
 /// What front ends can choose for one export.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportOptions {
+    pub kind: ExportKind,
+    /// A copy of the launcher, which the start scripts run over one on the
+    /// `PATH`: the program doing the export, so that it runs on computers like
+    /// this one. Not for a standalone export.
+    pub binary: Option<PathBuf>,
     /// Accept Minecraft's EULA for whoever runs the server, in an `eula.txt`.
-    /// Without one, the server asks for it when it's first started.
+    /// Without one, the server asks for it when it's first started. Not for an
+    /// online export.
     pub accept_eula: bool,
     /// For a client, its `config/` as well, with what the player changed
     /// there, but without what its pack has otherwise for a server, or only for
-    /// clients: the pack's server files stay. A server's is always copied.
+    /// clients: the pack's server files stay. A server's is always copied. Not
+    /// for an online export.
     pub config: bool,
+}
+
+/// What kind of folder an export makes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ExportKind {
+    /// A portable server, which the launcher starts: its scripts run `sunset
+    /// launch` on it. The jars stay in the data folder of the launcher that runs
+    /// it, which downloads them if it hasn't got them.
+    #[default]
+    Launcher,
+    /// Only `sunset/instance.toml`: a portable server that is installed when the
+    /// launcher first starts it, online, as a new instance is. A client's is
+    /// its spec made a server's, with its policies, so it gets what is newest
+    /// then as they allow, not the client's versions.
+    Online,
+    /// A folder that runs with Java alone, without the launcher.
+    Standalone,
 }
 
 /// A server folder that was made.
 #[derive(Debug)]
 pub struct Exported {
     pub folder: PathBuf,
+    pub kind: ExportKind,
     /// What the server has: the instance's lock, or for a client, what its
-    /// versions come to on a server.
-    pub lock: Lock,
-    /// The oldest Java that runs it.
-    pub java: u32,
+    /// versions come to on a server. `None` for an online export, which is
+    /// installed when it's first started.
+    pub lock: Option<Lock>,
+    /// The oldest Java that runs it, for a standalone export. The launcher
+    /// chooses one for the others.
+    pub java: Option<u32>,
     /// The instance's files that aren't in the folder, by their paths: the
     /// launcher's own are in their place, or they're `eula.txt`, or in a
     /// client's `config/`, its pack has them otherwise for a server, or only
@@ -74,6 +107,9 @@ pub enum ExportError {
     Inside(PathBuf),
     #[error("the instance isn't installed yet: update or launch it first")]
     NotInstalled,
+    /// Options that don't go together.
+    #[error("{0}")]
+    Unfit(&'static str),
     #[error(transparent)]
     Update(#[from] UpdateError),
     /// What keeps a client's versions from running on a server.
@@ -114,6 +150,18 @@ pub(crate) fn export(
     options: &ExportOptions,
     ctx: &JobCtx,
 ) -> Result<Exported, ExportError> {
+    let kind = options.kind;
+    match kind {
+        ExportKind::Standalone if options.binary.is_some() => {
+            return Err(ExportError::Unfit("a standalone export runs without the launcher"));
+        }
+        ExportKind::Online if options.accept_eula || options.config => {
+            return Err(ExportError::Unfit(
+                "an online export has nothing but sunset/: no eula.txt, and no config/",
+            ));
+        }
+        _ => {}
+    }
     if fs::symlink_metadata(to).is_ok() {
         return Err(ExportError::Exists(to.to_owned()));
     }
@@ -121,32 +169,60 @@ pub(crate) fn export(
         return Err(ExportError::Inside(to.to_owned()));
     }
     let spec = claim.spec()?;
-    let installed = claim.lock()?.ok_or(ExportError::NotInstalled)?;
+    let installed = claim.lock()?;
     let side = spec.game.side;
+    if kind == ExportKind::Online {
+        // What it follows, so that it's installed as up to date as that lets it.
+        let spec = as_server(spec);
+        ctx.send(EventKind::Step(Step::Exporting));
+        let part = Part::beside(to)?;
+        fs::create_dir(&part.0).map_err(file_error(&part.0))?;
+        let like = (side == Side::Server).then_some(&**claim);
+        make_portable(&part.0, &portable(spec), like, None)?;
+        copy_binary(&part.0, options.binary.as_deref())?;
+        part.finish(to)?;
+        return Ok(Exported {
+            folder: to.to_owned(),
+            kind,
+            lock: None,
+            java: None,
+            left_out: [].into(),
+        });
+    }
+    let installed = installed.ok_or(ExportError::NotInstalled)?;
     let (spec, lock) = match side {
         Side::Server => (spec, installed.clone()),
         Side::Client => for_server(launcher, &spec, &installed, ctx)?,
     };
 
-    ctx.send(EventKind::Step(Step::Preparing));
-    let files = launch::game_files(launcher, &spec, &lock)?;
-    let java = launcher.settings().java(&spec);
-    let server = launch::prepare(launcher, ctx, |c| files.server_folder(&java, c))?;
+    let mut standalone = None;
+    if kind == ExportKind::Standalone {
+        ctx.send(EventKind::Step(Step::Preparing));
+        let files = launch::game_files(launcher, &spec, &lock)?;
+        let java = launcher.settings().java(&spec);
+        standalone = Some(launch::prepare(launcher, ctx, |c| files.server_folder(&java, c))?);
+    }
     let about = about(&lock);
-    let start_bat = server.start_bat(&about).map_err(LaunchError::Prepare)?;
-    let start_sh = server.start_sh(&about);
+    let (start_sh, start_bat) = match &standalone {
+        Some(server) => {
+            (server.start_sh(&about), server.start_bat(&about).map_err(LaunchError::Prepare)?)
+        }
+        None => (launcher_sh(&about), launcher_bat(&about)),
+    };
 
     ctx.send(EventKind::Step(Step::Exporting));
-    let parent = to.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(file_error(parent))?;
-    let part = Part::new(parent);
+    let part = Part::beside(to)?;
     let go_on = || !ctx.cancel().is_cancelled();
     // By the name at the top of its path.
     let top_is = |names: &[&str], path: &str| {
         let top = path.split('/').next().unwrap_or(path);
         names.iter().any(|n| top.eq_ignore_ascii_case(n))
     };
-    let leave_out = |path: &str| top_is(&OURS, path) || top_is(&ITS_OWN, path);
+    let ours: &[&str] = match kind {
+        ExportKind::Standalone => &OURS_STANDALONE,
+        _ => &OURS,
+    };
+    let leave_out = |path: &str| top_is(ours, path) || top_is(&ITS_OWN, path);
     let left_out = match side {
         Side::Server => {
             claim.assemble(launcher.store())?;
@@ -169,20 +245,22 @@ pub(crate) fn export(
         }
     };
 
-    let of = server.files.len();
-    ctx.send(EventKind::Progress { done: 0, of });
-    for (done, (from, inside)) in server.files.iter().enumerate() {
-        if !go_on() {
-            return Err(ExportError::Cancelled);
+    if let Some(server) = &standalone {
+        let of = server.files.len();
+        ctx.send(EventKind::Progress { done: 0, of });
+        for (done, (from, inside)) in server.files.iter().enumerate() {
+            if !go_on() {
+                return Err(ExportError::Cancelled);
+            }
+            let mut path = part.0.clone();
+            path.extend(inside.split('/'));
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder).map_err(file_error(folder))?;
+            }
+            // A reflink where the file system has them.
+            fs::copy(from, &path).map_err(file_error(from))?;
+            ctx.send(EventKind::Progress { done: done + 1, of });
         }
-        let mut path = part.0.clone();
-        path.extend(inside.split('/'));
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder).map_err(file_error(folder))?;
-        }
-        // A reflink where the file system has them.
-        fs::copy(from, &path).map_err(file_error(from))?;
-        ctx.send(EventKind::Progress { done: done + 1, of });
     }
     let sh = part.0.join("start.sh");
     fs::write(&sh, start_sh).map_err(file_error(&sh))?;
@@ -193,28 +271,104 @@ pub(crate) fn export(
         let path = part.0.join("eula.txt");
         fs::write(&path, eula("when this server was exported")).map_err(file_error(&path))?;
     }
+    if standalone.is_none() {
+        let like = (side == Side::Server).then_some(&**claim);
+        make_portable(&part.0, &portable(spec), like, Some(&lock))?;
+        copy_binary(&part.0, options.binary.as_deref())?;
+    }
     if !go_on() {
         return Err(ExportError::Cancelled);
     }
     part.finish(to)?;
-    Ok(Exported { folder: to.to_owned(), lock, java: server.java, left_out })
+    let java = standalone.map(|server| server.java);
+    Ok(Exported { folder: to.to_owned(), kind, lock: Some(lock), java, left_out })
+}
+
+/// The spec as it goes to another computer, where the user's own Java may not
+/// be.
+fn portable(mut spec: Spec) -> Spec {
+    spec.java.path = None;
+    spec
+}
+
+/// Puts a copy of the launcher at `from` in `folder`'s `sunset/bin/`, with
+/// what it's given under and where its source is, as passing the folder on
+/// passes on a GPL program.
+fn copy_binary(folder: &Path, from: Option<&Path>) -> Result<(), ExportError> {
+    let Some(from) = from else { return Ok(()) };
+    let bin = folder.join(sunset_instance::OURS).join(BIN);
+    fs::create_dir_all(&bin).map_err(file_error(&bin))?;
+    let to = bin.join(format!("sunset{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(from, &to).map_err(file_error(from))?;
+    executable(&to)?;
+    let copying = bin.join("COPYING");
+    fs::write(&copying, COPYING).map_err(file_error(&copying))?;
+    let source = bin.join("SOURCE.txt");
+    fs::write(&source, source_text()).map_err(file_error(&source))
+}
+
+fn source_text() -> String {
+    let (version, repository) = (env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_REPOSITORY"));
+    format!(
+        "sunset{exe} is Sunset Launcher {version}, copied here when this server was exported, \
+         so that start.sh and start.bat can run it.\n\n\
+         It is free software: you can pass it on and change it under the terms of the GNU \
+         General Public License, version 2 or (at your option) any later version, which is in \
+         COPYING. It comes with no warranty.\n\n\
+         Its source code is at {repository}, as version {version}.\n",
+        exe = std::env::consts::EXE_SUFFIX,
+    )
+}
+
+/// `start.sh` for a folder the launcher starts.
+fn launcher_sh(about: &str) -> String {
+    let mut script = String::from("#!/bin/sh\n");
+    for line in launcher_about(about) {
+        script.push_str(&format!("# {line}\n"));
+    }
+    script.push_str("cd \"$(dirname \"$0\")\" || exit\n");
+    script.push_str("sunset=sunset/bin/sunset\n");
+    script.push_str("[ -x \"$sunset\" ] || sunset=sunset\n");
+    script.push_str("exec \"$sunset\" launch . \"$@\"\n");
+    script
+}
+
+/// `start.bat` for a folder the launcher starts.
+fn launcher_bat(about: &str) -> String {
+    let mut lines = vec!["@echo off".to_owned(), "setlocal".to_owned()];
+    lines.extend(launcher_about(about).into_iter().map(|line| format!("rem {line}")));
+    lines.push("cd /d \"%~dp0\"".to_owned());
+    lines.push("set SUNSET=sunset".to_owned());
+    lines
+        .push("if exist \"sunset\\bin\\sunset.exe\" set SUNSET=sunset\\bin\\sunset.exe".to_owned());
+    lines.push("\"%SUNSET%\" launch . %*".to_owned());
+    lines.iter().map(|line| format!("{line}\r\n")).collect()
+}
+
+fn launcher_about(about: &str) -> [String; 3] {
+    // A line break would end the comment.
+    let about = about.replace(['\r', '\n'], " ");
+    [
+        format!("{about}, made by Sunset Launcher."),
+        "It's started by `sunset launch`: the one in sunset/bin, or else the one on the PATH."
+            .to_owned(),
+        "What this is given goes to `sunset launch`, after the folder.".to_owned(),
+    ]
+}
+
+/// The spec, made a server's: a client's without what only clients have.
+fn as_server(mut spec: Spec) -> Spec {
+    spec.account = None;
+    spec.resource_packs.clear();
+    spec.shader_packs.clear();
+    spec.game.side = Side::Server;
+    spec
 }
 
 /// The client's spec, made a server's that stays on the versions the client
-/// has installed, and resolved: what of those runs on servers, and what runs
-/// only there, which the client doesn't have, at the newest version that
-/// fits. Its files are downloaded.
-fn for_server(
-    launcher: &Launcher,
-    spec: &Spec,
-    lock: &Lock,
-    ctx: &JobCtx,
-) -> Result<(Spec, Lock), ExportError> {
-    let mut server = spec.clone();
-    server.account = None;
-    server.resource_packs.clear();
-    server.shader_packs.clear();
-    server.game.side = Side::Server;
+/// has installed.
+fn pinned(spec: &Spec, lock: &Lock) -> Spec {
+    let mut server = as_server(spec.clone());
     server.game.policy = GamePolicy::Exact;
     server.game.version = Some(lock.game.version.clone());
     server.loader = lock.loader.as_ref().map(|l| LoaderSpec {
@@ -241,7 +395,19 @@ fn for_server(
             m.version = Some(id);
         }
     }
+    server
+}
 
+/// The client's spec, [`pinned`], and resolved: what of those runs on
+/// servers, and what runs only there, which the client doesn't have, at the
+/// newest version that fits. Its files are downloaded.
+fn for_server(
+    launcher: &Launcher,
+    spec: &Spec,
+    lock: &Lock,
+    ctx: &JobCtx,
+) -> Result<(Spec, Lock), ExportError> {
+    let server = pinned(spec, lock);
     ctx.send(EventKind::Step(Step::Fetching));
     let (sources, store) = (launcher.sources(), launcher.store());
     let mut known = Known::fetch(sources, store, &server, Some(lock), ctx.cancel())?;
@@ -303,6 +469,13 @@ fn executable(_: &Path) -> Result<(), ExportError> {
 struct Part(PathBuf, bool);
 
 impl Part {
+    /// Beside `to`, whose folder is made if it isn't there.
+    fn beside(to: &Path) -> Result<Self, ExportError> {
+        let parent = to.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        fs::create_dir_all(parent).map_err(file_error(parent))?;
+        Ok(Self::new(parent))
+    }
+
     fn new(parent: &Path) -> Self {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);

@@ -86,9 +86,20 @@ with exactly that instance's versions.
     that instead. `sunset launch` on a standalone export runs these jars of
     its own too, as the scripts do, not copies in the data folder.
 
-  Either kind has an accepted `eula.txt` only when `--accept-eula` is passed to
-  the export; otherwise whoever runs it accepts the EULA there. `--config`
-  takes a client's `config/` along.
+  - **Online**, with `--online`: a folder for the launcher with nothing in it
+    but `sunset/instance.toml` (and `sunset/bin/` with `--with-binary`). The
+    server is installed online when `sunset launch` first starts it, as a new
+    instance is, with what is newest then. Its spec isn't pinned: a client's is
+    the client's spec made a server's, with its policies, so it can get newer
+    versions than the client has; a server's is its own. No mods, worlds,
+    `config/`, start scripts or `eula.txt` go in, so `--accept-eula` and
+    `--config` are refused with it, and the instance needn't be installed.
+
+  Either of the first two kinds has an accepted `eula.txt` only when
+  `--accept-eula` is passed to the export; otherwise whoever runs it accepts the
+  EULA there. `--config` takes a client's `config/` along. In every kind but
+  the standalone one, the spec leaves out the user's `java.path`, which is a
+  path on the exporting computer.
 - **Running an export** with the launcher, as well as with its scripts: an
   export writes `sunset/` too (see Portable servers below), so the exported
   folder is a portable server, and `sunset launch` runs it in the foreground
@@ -135,8 +146,10 @@ with exactly that instance's versions.
     folder or anywhere inside it, found by looking upward for
     `sunset/instance.toml`. The launcher keeps no list of portable servers.
   - An export writes `sunset/` with an `instance.toml` and the lock of what it
-    put in the folder, so every exported folder is a portable server. A client's
-    export gets the server spec the export resolved with: its mods, pack, game
+    put in the folder (an online one only the `instance.toml`), so every
+    exported folder is a portable server. What it put in `mods/` is written down
+    as placed by the launcher, so it isn't taken for the user's jars. A client's
+    full export gets the server spec the export resolved with: its mods, pack, game
     and loader pinned to the versions the client has installed, without its
     account, resource packs or shader packs. Changing those pins in
     `sunset/instance.toml` lets it follow newer versions again.

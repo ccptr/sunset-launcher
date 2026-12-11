@@ -7,13 +7,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use sunset_store::Store;
-use sunset_types::{Lock, PackStatus};
+use sunset_store::{Store, hash_file};
+use sunset_types::{FileHash, Lock, PackStatus, Spec};
 
 use crate::assemble::{MODS, file_names, folders, free};
 use crate::backup::hold;
+use crate::placed::{Placed, PlacedFile};
 use crate::worlds::SESSION_LOCK;
-use crate::{Claim, Error, check, file};
+use crate::{Claim, Error, Instance, InstanceId, check, edit, file};
 
 impl Claim {
     /// Copies `game/` into the folder `to`, which isn't there yet, but for what
@@ -168,6 +169,63 @@ pub fn place_lock(
         file::place(store, &f.hash, &full)?;
     }
     Ok(left_out)
+}
+
+/// Makes the folder `to`, which has a server's files in it, a portable
+/// instance of `spec`: writes [`OURS`](crate::OURS) into it, with `instance.toml`. With a
+/// `lock`, it's installed as that says, and what of the lock's is in `mods/`
+/// (or the other folders that assembling fills) counts as placed by the
+/// launcher, so that it's neither imported nor placed again. Without one, it's
+/// installed when it's first updated or launched. `like` is an instance whose
+/// `instance.toml` it's written as, comments and all, where it reads the same.
+pub fn make_portable(
+    to: &Path,
+    spec: &Spec,
+    like: Option<&Instance>,
+    lock: Option<&Lock>,
+) -> Result<(), Error> {
+    let text = match like {
+        Some(like) => {
+            let path = like.spec_path();
+            let text = file::read(&path)?.ok_or_else(|| Error::Missing(like.id.clone()))?;
+            edit::edit(&text, &file::parse(&path, &text)?, spec)?
+        }
+        None => edit::render(spec)?,
+    };
+    let id = InstanceId::portable(to).map_err(file::error(to))?;
+    let instance = Instance::portable(id, to);
+    fs::create_dir_all(&instance.own).map_err(file::error(&instance.own))?;
+    file::write(&instance.spec_path(), &text)?;
+    let Some(lock) = lock else { return Ok(()) };
+    file::write(&instance.lock_path(), &toml::to_string(lock)?)?;
+    let mut placed = Vec::new();
+    for folder in folders(Some(lock))? {
+        let wanted: HashSet<FileHash> = folder.wanted.iter().map(|w| w.hash).collect();
+        let path = to.join(folder.name);
+        let entries = match fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(file::error(&path)(e)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(file::error(&path))?;
+            let at = entry.path();
+            let (Some(name), true) = (entry.file_name().to_str().map(str::to_owned), at.is_file())
+            else {
+                continue;
+            };
+            let hash = hash_file(&at)?;
+            if wanted.contains(&hash) {
+                // Read once more when it's first assembled, as it has no stamp.
+                placed.push(PlacedFile {
+                    path: format!("{}/{name}", folder.name),
+                    hash,
+                    stamp: None,
+                });
+            }
+        }
+    }
+    Placed::new(placed).write(&instance)
 }
 
 #[cfg(test)]

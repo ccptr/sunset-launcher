@@ -15,8 +15,8 @@ use std::process::ExitCode;
 use clap::Parser;
 use sunset_auth::Accounts;
 use sunset_core::{
-    AddError, Chosen, Content, Dirs, ExportError, ExportOptions, LaunchError, LaunchOptions,
-    Launcher, PackError, Player, RolledBack,
+    AddError, Chosen, Content, Dirs, ExportError, ExportKind, ExportOptions, LaunchError,
+    LaunchOptions, Launcher, PackError, Player, RolledBack,
 };
 use sunset_instance::{Instance, InstanceId};
 use sunset_net::{Client, Config};
@@ -355,7 +355,17 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
 fn export(launcher: &Launcher, export: args::Export) -> Result<ExitCode, Fail> {
     let instance = export.instance.id()?;
     let id = typed(&instance);
-    let options = ExportOptions { accept_eula: export.accept_eula, config: export.config };
+    let kind = match (export.online, export.standalone) {
+        (true, _) => ExportKind::Online,
+        (_, true) => ExportKind::Standalone,
+        _ => ExportKind::Launcher,
+    };
+    let binary = match export.with_binary {
+        true => Some(std::env::current_exe().map_err(|e| format!("this sunset isn't found: {e}"))?),
+        false => None,
+    };
+    let options =
+        ExportOptions { kind, binary, accept_eula: export.accept_eula, config: export.config };
     let (on_event, events) = events();
     let job = launcher.export(instance, export.folder, options, on_event);
     let exported = match follow(job, events, &Answers::default())? {
@@ -369,7 +379,12 @@ fn export(launcher: &Launcher, export: args::Export) -> Result<ExitCode, Fail> {
         }
         exported => exported?,
     };
-    println!("{}", print::exported(&id, &exported, export.accept_eula));
+    // As it can be given to `sunset launch`.
+    let folder = match InstanceId::portable(&exported.folder) {
+        Ok(portable) if exported.kind != ExportKind::Standalone => typed(&portable),
+        _ => exported.folder.display().to_string(),
+    };
+    println!("{}", print::exported(&id, &folder, &exported, export.accept_eula));
     Ok(ExitCode::SUCCESS)
 }
 

@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use sunset_core::{
-    Added, Changed, EULA, Exported, LoaderSet, Outcome, Removed, RolledBack, Updated,
+    Added, Changed, EULA, ExportKind, Exported, LoaderSet, Outcome, Removed, RolledBack, Updated,
 };
 use sunset_instance::NotBackedUp;
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
@@ -313,22 +313,34 @@ pub fn blockers(blockers: &[Blocker]) -> String {
     text
 }
 
-/// What an export made, and how to run it.
-pub fn exported(id: &str, exported: &Exported, accepted_eula: bool) -> String {
-    let folder = exported.folder.display();
-    let mut text = format!("Put {id} into {folder}: {}.", installed(&exported.lock));
+/// What an export made, and how to run it. `folder` is how to name it to `sunset`.
+pub fn exported(id: &str, folder: &str, exported: &Exported, accepted_eula: bool) -> String {
+    let mut text = match &exported.lock {
+        Some(lock) => format!("Put {id} into {folder}: {}.", installed(lock)),
+        None => format!(
+            "Put {id} into {folder}, as sunset/instance.toml alone: `sunset launch {folder}` \
+             installs it when it first starts it."
+        ),
+    };
     // The EULA is said below.
     let left_out: Vec<&str> =
         exported.left_out.iter().map(String::as_str).filter(|path| *path != "eula.txt").collect();
     if !left_out.is_empty() {
         let _ = write!(text, "\nLeft out: {}.", left_out.join(", "));
     }
-    let _ = write!(
-        text,
-        "\nIt runs on Java {} or newer, with start.sh, or start.bat on Windows. \
-         JAVA can say which java that is, and what is given to a script goes to the server.",
-        exported.java
-    );
+    let _ = match (exported.kind, exported.java) {
+        (ExportKind::Standalone, Some(java)) => write!(
+            text,
+            "\nIt runs on Java {java} or newer, with start.sh, or start.bat on Windows. \
+             JAVA can say which java that is, and what is given to a script goes to the server."
+        ),
+        (ExportKind::Online, _) => Ok(()),
+        _ => write!(
+            text,
+            "\nIt runs with `sunset launch {folder}`, or with start.sh, or start.bat on Windows, \
+             which run the sunset in its sunset/bin/ if it has one, or else the one on the PATH."
+        ),
+    };
     match accepted_eula {
         true => text.push_str("\nIts eula.txt accepts Minecraft's EULA."),
         false => {

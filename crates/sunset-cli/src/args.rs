@@ -38,9 +38,10 @@ pub enum Command {
     /// Play an instance, or run a server in the foreground, updating it first or
     /// afterwards as `at-launch` says.
     Launch(Launch),
-    /// Put a server into a folder of its own that runs without the launcher, with
-    /// start scripts. A client instance gives the server that fits it: its mods
-    /// that run on servers, and its pack's server files.
+    /// Put a server into a folder of its own, with start scripts that run `sunset
+    /// launch` on it, or with --standalone, Java. A client instance gives the
+    /// server that fits it: its mods that run on servers, and its pack's server
+    /// files.
     Export(Export),
     /// Go back to what an instance had before its last update, and hold it
     /// there. Worlds aren't rolled back, but are backed up first if the game
@@ -233,7 +234,7 @@ pub struct Launch {
 #[derive(Debug, Args)]
 pub struct Export {
     /// Its id, or the path to its folder if it has one of its own, as `sunset list`
-    /// shows it. It has to be installed.
+    /// shows it. It has to be installed, unless --online is given.
     pub instance: Target,
     /// Where the server goes. It mustn't be there yet.
     pub folder: PathBuf,
@@ -245,6 +246,20 @@ pub struct Export {
     /// otherwise for a server, or only for clients. A server's is always taken.
     #[arg(long)]
     pub config: bool,
+    /// Put a copy of this `sunset` into the folder, in sunset/bin/, which its
+    /// start scripts run over one on the PATH. It runs on computers like this
+    /// one.
+    #[arg(long, conflicts_with = "standalone")]
+    pub with_binary: bool,
+    /// Put only sunset/instance.toml into the folder: the server is installed
+    /// online when `sunset launch` first starts it, with what is newest then. A
+    /// client's follows what the client follows.
+    #[arg(long, conflicts_with_all = ["standalone", "accept_eula", "config"])]
+    pub online: bool,
+    /// Make a folder that runs with Java alone, without the launcher: the jars
+    /// go in it too.
+    #[arg(long)]
+    pub standalone: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

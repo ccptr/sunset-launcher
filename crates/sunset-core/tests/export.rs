@@ -11,8 +11,14 @@ use common::*;
 use sunset_core::*;
 use sunset_types::*;
 
+/// For the launcher.
 fn export(t: &Test, to: &Path, accept_eula: bool) -> Result<Exported, ExportError> {
-    export_with(t, to, ExportOptions { accept_eula, config: false })
+    export_with(t, to, ExportOptions { accept_eula, ..ExportOptions::default() })
+}
+
+fn standalone(t: &Test, to: &Path, accept_eula: bool) -> Result<Exported, ExportError> {
+    let kind = ExportKind::Standalone;
+    export_with(t, to, ExportOptions { kind, accept_eula, ..ExportOptions::default() })
 }
 
 fn export_with(t: &Test, to: &Path, options: ExportOptions) -> Result<Exported, ExportError> {
@@ -85,7 +91,7 @@ fn a_client_is_exported_as_a_server() {
     let lock = t.lock();
     assert_eq!((status(&lock, "hud"), status(&lock, "perf")), (Status::Active, Status::OtherSide));
     let to = t.folder.join("exports/server");
-    let exported = export(&t, &to, false).unwrap();
+    let exported = standalone(&t, &to, false).unwrap();
     let expected = [
         "mods/lib-1.jar",
         "mods/perf-1.jar",
@@ -97,9 +103,9 @@ fn a_client_is_exported_as_a_server() {
     assert_eq!(files(&to), expected);
     assert_eq!(fs::read(to.join("versions/26.1/server-26.1.jar")).unwrap(), server_jar());
     assert_eq!(exported.folder, to);
-    assert_eq!(exported.java, 25);
+    assert_eq!(exported.java, Some(25));
     assert!(exported.left_out.is_empty());
-    let server = &exported.lock;
+    let server = exported.lock.as_ref().unwrap();
     assert_eq!(server.game.version, lock.game.version);
     assert_eq!(server.loader, lock.loader);
     assert_eq!(
@@ -129,8 +135,9 @@ fn a_client_stays_on_its_versions() {
     t.fake.now().add("perf", 2, "26.1", &[]);
     sides(&t, "perf", Support::Unsupported, Support::Required);
     let exported = export(&t, &t.folder.join("out"), false).unwrap();
-    assert_eq!(exported.lock.game.version, "26.1".into());
-    let versions = active(&exported.lock);
+    let lock = exported.lock.unwrap();
+    assert_eq!(lock.game.version, "26.1".into());
+    let versions = active(&lock);
     // The client has no version of `perf`, so it gets the newest.
     assert_eq!(versions, pairs(&[("lib", "lib-1"), ("perf", "perf-2"), ("zoom", "zoom-1")]));
 }
@@ -161,7 +168,7 @@ fn a_clients_pack_is_exported_with_its_server_files() {
     assert!(t.instance.game().join("config/hud.toml").is_file());
 
     let to = t.folder.join("server");
-    let exported = export(&t, &to, false).unwrap();
+    let exported = standalone(&t, &to, false).unwrap();
     let expected = [
         "config/a.toml",
         "mods/lib-1.jar",
@@ -205,7 +212,7 @@ fn a_clients_config_goes_with_it_if_asked() {
     assert!(!without.join("config/more").exists());
 
     let to = t.folder.join("server");
-    let options = ExportOptions { accept_eula: false, config: true };
+    let options = ExportOptions { config: true, ..ExportOptions::default() };
     let exported = export_with(&t, &to, options).unwrap();
     let config: Vec<String> = files(&to).into_iter().filter(|f| f.starts_with("config/")).collect();
     assert_eq!(config, ["config/a.toml", "config/b.toml", "config/more/mine.toml"]);
@@ -241,7 +248,7 @@ fn a_server_is_exported_with_its_world() {
         fs::write(path, text).unwrap();
     }
     let to = t.folder.join("server");
-    let exported = export(&t, &to, true).unwrap();
+    let exported = standalone(&t, &to, true).unwrap();
     let expected = [
         "eula.txt",
         "mods/lib-1.jar",
@@ -254,7 +261,7 @@ fn a_server_is_exported_with_its_world() {
     ];
     assert_eq!(files(&to), expected);
     assert_eq!(exported.left_out, ["eula.txt", "versions"]);
-    assert_eq!(exported.lock, t.lock());
+    assert_eq!(exported.lock, Some(t.lock()));
     let eula = read(&to.join("eula.txt"));
     assert!(eula.contains("when this server was exported") && eula.ends_with("\neula=true\n"));
 }
@@ -268,7 +275,7 @@ fn a_portable_server_is_exported_without_its_launcher_files() {
     fs::create_dir_all(game.join("world")).unwrap();
     fs::write(game.join("world/level.dat"), "level").unwrap();
     let to = t.folder.join("exported");
-    let exported = export(&t, &to, false).unwrap();
+    let exported = standalone(&t, &to, false).unwrap();
     let expected = [
         "mods/lib-1.jar",
         "mods/zoom-1.jar",
@@ -282,7 +289,7 @@ fn a_portable_server_is_exported_without_its_launcher_files() {
 
     // Not into itself.
     for inside in [game.join("exports/server"), game.join("world/server")] {
-        let error = export(&t, &inside, false).unwrap_err();
+        let error = standalone(&t, &inside, false).unwrap_err();
         assert!(matches!(&error, ExportError::Inside(path) if *path == inside), "{error}");
     }
     assert!(!game.join("exports").exists());
@@ -321,7 +328,7 @@ fn the_folder_starts_by_itself() {
 
     let (t, _server) = client();
     let to = t.folder.join("server");
-    export(&t, &to, false).unwrap();
+    standalone(&t, &to, false).unwrap();
     let java = t.folder.join("java");
     fs::write(&java, "#!/bin/sh\npwd -P\necho \"$@\"\n").unwrap();
     fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
@@ -337,4 +344,202 @@ fn the_folder_starts_by_itself() {
     let to = fs::canonicalize(&to).unwrap();
     let arguments = "-Xmx4G -cp versions/26.1/server-26.1.jar fabric.Main nogui --port 25566";
     assert_eq!(lines, [to.to_str().unwrap(), arguments]);
+}
+
+/// The portable instance in `folder`.
+fn portable(t: &Test, folder: &Path) -> sunset_instance::Instance {
+    let id = sunset_instance::InstanceId::portable(folder).unwrap();
+    t.launcher.instances().get(&id).unwrap()
+}
+
+fn update_portable(t: &Test, folder: &Path) -> Updated {
+    let id = sunset_instance::InstanceId::portable(folder).unwrap();
+    t.launcher.update(id, |_| {}).wait().unwrap().unwrap()
+}
+
+#[test]
+fn a_client_is_exported_for_the_launcher() {
+    let (t, _server) = client();
+    let claim = t.instance.claim(t.launcher.store()).unwrap();
+    claim
+        .edit(|spec| {
+            spec.java.path = Some("/somewhere/java".into());
+            spec.java.memory = Some("6 GiB".parse().unwrap());
+        })
+        .unwrap();
+    drop(claim);
+    let to = t.folder.join("server");
+    let exported = export(&t, &to, false).unwrap();
+    let expected = [
+        "mods/lib-1.jar",
+        "mods/perf-1.jar",
+        "mods/zoom-1.jar",
+        "start.bat",
+        "start.sh",
+        "sunset/instance.lock",
+        "sunset/instance.placed",
+        "sunset/instance.toml",
+    ];
+    assert_eq!(files(&to), expected);
+    assert_eq!((exported.kind, exported.java), (ExportKind::Launcher, None));
+    assert!(exported.left_out.is_empty());
+
+    let instance = portable(&t, &to);
+    let spec = instance.spec().unwrap();
+    assert_eq!(spec.game.side, Side::Server);
+    assert_eq!((spec.game.policy, spec.game.version), (GamePolicy::Exact, Some("26.1".into())));
+    assert_eq!(spec.java.path, None, "this computer's");
+    assert_eq!(spec.java.memory, Some("6 GiB".parse().unwrap()));
+    assert_eq!(instance.lock().unwrap(), exported.lock);
+
+    // What is in mods/ is the launcher's, and stays as it is.
+    let updated = update_portable(&t, &to);
+    assert!(matches!(updated.outcome, Outcome::UpToDate { .. }), "{:?}", updated.outcome);
+    assert!(updated.imported.added.is_empty() && updated.imported.skipped.is_empty());
+    let claim = instance.claim(t.launcher.store()).unwrap();
+    claim.assemble(t.launcher.store()).unwrap();
+    let busy = |f: &String| f != "sunset/instance.busy";
+    assert_eq!(files(&to).into_iter().filter(busy).collect::<Vec<_>>(), expected);
+
+    let sh = read(&to.join("start.sh"));
+    assert!(
+        sh.starts_with("#!/bin/sh\n# Minecraft 26.1 server with Fabric Loader 0.19.0,"),
+        "{sh}"
+    );
+    assert!(sh.ends_with("exec \"$sunset\" launch . \"$@\"\n"), "{sh}");
+    let bat = read(&to.join("start.bat"));
+    assert!(bat.ends_with("\"%SUNSET%\" launch . %*\r\n"), "{bat}");
+}
+
+#[test]
+fn a_server_is_exported_for_the_launcher_as_it_is() {
+    let (t, server) = (on_26_1(), Server::new());
+    serve_games(&t, &server);
+    make_server(&t);
+    t.changed();
+    let spec_path = t.instance.own().join("instance.toml");
+    let text = format!("# Ours.\n{}", read(&spec_path));
+    fs::write(&spec_path, &text).unwrap();
+    let game = t.instance.game();
+    for (path, text) in [("world/level.dat", "level"), ("versions/old.jar", "an old server's")] {
+        let path = game.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let to = t.folder.join("server");
+    let exported = export(&t, &to, false).unwrap();
+    let expected = [
+        "mods/lib-1.jar",
+        "mods/zoom-1.jar",
+        "start.bat",
+        "start.sh",
+        "sunset/instance.lock",
+        "sunset/instance.placed",
+        "sunset/instance.toml",
+        "versions/old.jar",
+        "world/level.dat",
+    ];
+    assert_eq!(files(&to), expected);
+    assert!(exported.left_out.is_empty());
+    assert_eq!(read(&to.join("sunset/instance.toml")), text, "with its comments");
+    assert_eq!(exported.lock, Some(t.lock()));
+}
+
+#[test]
+fn an_online_export_has_only_the_spec() {
+    let (t, _server) = client();
+    let to = t.folder.join("server");
+    let options = ExportOptions { kind: ExportKind::Online, ..ExportOptions::default() };
+    let exported = export_with(&t, &to, options.clone()).unwrap();
+    assert_eq!(files(&to), ["sunset/instance.toml"]);
+    assert_eq!((exported.lock, exported.java), (None, None));
+    let spec = portable(&t, &to).spec().unwrap();
+    assert_eq!(spec.game.side, Side::Server);
+    assert_eq!(spec.game.policy, GamePolicy::LatestRelease, "not pinned");
+    assert_eq!(spec.mods, t.instance.spec().unwrap().mods);
+
+    // It follows what the client does, so it gets what is newest then.
+    bump(&t);
+    t.fake.now().add("perf", 2, "26.2", &[]);
+    sides(&t, "perf", Support::Unsupported, Support::Required);
+    sides(&t, "hud", Support::Required, Support::Unsupported);
+    let Outcome::Changed(changed) = update_portable(&t, &to).outcome else { panic!() };
+    assert_eq!(changed.change.lock.game.version, "26.2".into());
+    let mods = ["mods/lib-2.jar", "mods/perf-2.jar", "mods/zoom-2.jar"];
+    portable(&t, &to).claim(t.launcher.store()).unwrap().assemble(t.launcher.store()).unwrap();
+    let found: Vec<String> = files(&to).into_iter().filter(|f| f.starts_with("mods/")).collect();
+    assert_eq!(found, mods);
+
+    for unfit in [
+        ExportOptions { accept_eula: true, ..options.clone() },
+        ExportOptions { config: true, ..options },
+    ] {
+        let error = export_with(&t, &t.folder.join("unfit"), unfit).unwrap_err();
+        assert!(matches!(error, ExportError::Unfit(_)), "{error}");
+    }
+    assert!(!t.folder.join("unfit").exists());
+}
+
+#[test]
+fn a_client_not_installed_yet_is_exported_online() {
+    let t = on_26_1();
+    let to = t.folder.join("server");
+    let options = ExportOptions { kind: ExportKind::Online, ..ExportOptions::default() };
+    export_with(&t, &to, options).unwrap();
+    assert_eq!(files(&to), ["sunset/instance.toml"]);
+    let error = export(&t, &t.folder.join("full"), false).unwrap_err();
+    assert!(matches!(error, ExportError::NotInstalled), "{error}");
+}
+
+#[test]
+fn the_launcher_goes_with_it_if_asked() {
+    let (t, _server) = client();
+    let binary = t.folder.join("the-launcher");
+    fs::write(&binary, "#!/bin/sh\npwd -P\necho \"$@\"\n").unwrap();
+    let options =
+        |kind| ExportOptions { kind, binary: Some(binary.clone()), ..ExportOptions::default() };
+    let error = export_with(&t, &t.folder.join("unfit"), options(ExportKind::Standalone));
+    assert!(matches!(error, Err(ExportError::Unfit(_))), "{error:?}");
+
+    let online = t.folder.join("online");
+    export_with(&t, &online, options(ExportKind::Online)).unwrap();
+    let exe = format!("sunset/bin/sunset{}", std::env::consts::EXE_SUFFIX);
+    let mut expected =
+        ["sunset/bin/COPYING", "sunset/bin/SOURCE.txt", &exe, "sunset/instance.toml"];
+    expected.sort();
+    assert_eq!(files(&online), expected);
+    assert!(read(&online.join("sunset/bin/COPYING")).contains("GNU GENERAL PUBLIC LICENSE"));
+    let source = read(&online.join("sunset/bin/SOURCE.txt"));
+    assert!(source.contains("https://github.com/ccptr/sunset-launcher, as version 0.1.0"));
+
+    let to = t.folder.join("server");
+    export_with(&t, &to, options(ExportKind::Launcher)).unwrap();
+    assert_eq!(fs::read(to.join(&exe)).unwrap(), fs::read(&binary).unwrap());
+    #[cfg(unix)]
+    {
+        use std::process::Command;
+        let run = |path: &str| {
+            let out = Command::new(to.join("start.sh"))
+                .args(["--update", "skip"])
+                .env("PATH", path)
+                .current_dir(&t.folder)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let canonical = fs::canonicalize(&to).unwrap();
+        let expected = format!("{}\nlaunch . --update skip\n", canonical.display());
+        // Its own, over one on the PATH.
+        let elsewhere = t.folder.join("path");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("sunset"), "#!/bin/sh\necho \"the PATH's\"\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let executable = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(elsewhere.join("sunset"), executable).unwrap();
+        let path = format!("{}:/usr/bin:/bin", elsewhere.display());
+        assert_eq!(run(&path), expected);
+        fs::remove_dir_all(to.join("sunset/bin")).unwrap();
+        assert_eq!(run(&path), "the PATH's\n");
+    }
 }

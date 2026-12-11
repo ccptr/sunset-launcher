@@ -877,11 +877,31 @@ launcher is made to leave at once.
 
 ### Exporting a server
 
-An export makes a server in a folder of its own, which runs on a computer without
-the launcher and without a network. It's a job on the instance, and has the
-versions the lock has, as installed: it doesn't update first.
+An export makes a server in a folder of its own. It's a job on the instance, and
+has the versions the lock has, as installed: it doesn't update first. It comes in
+three kinds:
 
-- **Layout.** The jars go where a server since 1.18 unpacks itself: the loader's
+- **For the launcher** (the default): a portable server. `sunset/` has the spec,
+  the lock and `instance.placed`, which lists what of the lock's is in `mods/`
+  (read by its contents, without stamps), so that the first launch there takes
+  those for the launcher's own rather than importing them. The jars stay in the
+  data folder of whichever launcher runs it. `start.sh` and `start.bat` go to the
+  folder they're in and run `sunset launch .` with what they're given: the
+  `sunset` in `sunset/bin/` if there is one, or else the one on the `PATH`. With a
+  binary given (`--with-binary`), a copy of it goes in `sunset/bin/`, with
+  `COPYING` and `SOURCE.txt`, which says where its source is.
+- **Online** (`--online`): only `sunset/instance.toml` (and `sunset/bin/`). It's
+  installed when the launcher first starts it, as a new instance is. The spec
+  isn't pinned: a client's is its own made a server's, so it gets what is newest
+  then, as its policies allow. Nothing else goes in, so neither `eula.txt` nor
+  `config/` can, and the instance needn't be installed.
+- **Standalone** (`--standalone`): runs on a computer without the launcher and
+  without a network, laid out as below. It has no `sunset/` yet.
+
+The spec written for the first two is the server's own (comments and all), or a
+client's made a server's, without `java.path`, which is a path on this computer.
+
+- **Standalone layout.** The jars go where a server since 1.18 unpacks itself: the loader's
   libraries and the server's in `libraries/`, the server in
   `versions/<id>/server-<id>.jar` (an older one is that file whole). Next to them,
   `mods/` and the server's other files, and `start.sh` and `start.bat`, which go to
@@ -889,13 +909,13 @@ versions the lock has, as installed: it doesn't update first.
   in the folder: the user's memory and JVM arguments, `-cp`, the class to start,
   `nogui`, then what the script is given. An argument `start.bat` can't pass on
   (with a quote or a line break) stops the export.
-- **Java** isn't in it, as the folder may go to another kind of computer. The
+- **Java** isn't in a standalone folder, as it may go to another kind of computer. The
   scripts run `java`, or the one `JAVA` names, and say which version it needs.
 - **A server** is copied as it is, once assembled: its world, `server.properties`
   and the rest of `game/`. Links are followed. Its world is held as for a backup,
   so one that is open stops the export. Its logs, crash reports and `.fabric/` are
   left out.
-- **A client** is resolved again as a server, without its lock, with its game,
+- **A client** (in a full export) is resolved again as a server, without its lock, with its game,
   loader, pack and mod versions pinned to the lock's: what runs only on clients is
   left out, and what runs only on servers, which the client has no version of, gets
   the newest that fits, as its policy allows. Its pack is read for a server, with
@@ -906,8 +926,8 @@ versions the lock has, as installed: it doesn't update first.
   clients, which are left out and reported, so the pack's server files stay. The
   instance doesn't change.
 - **Left out and reported:** what the instance (or its pack) has where the
-  launcher's own files go (`libraries`, `versions`, `start.sh`, `start.bat`,
-  `sunset`) and `eula.txt`. Whoever runs the server accepts the EULA there, unless the export is
+  launcher's own files go (`start.sh`, `start.bat` and `sunset`, and in a
+  standalone export `libraries` and `versions` too) and `eula.txt`. Whoever runs the server accepts the EULA there, unless the export is
   told to accept it, and then it writes one that says so and when.
 - **All or nothing.** The folder can't be there already, nor be inside the
   instance's game directory, which would be copied into itself. It's made beside where it

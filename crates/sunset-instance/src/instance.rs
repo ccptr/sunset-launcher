@@ -190,7 +190,7 @@ pub struct Instance {
 }
 
 impl Instance {
-    fn portable(id: InstanceId, folder: &Path) -> Self {
+    pub(crate) fn portable(id: InstanceId, folder: &Path) -> Self {
         let own = folder.join(OURS);
         let backups = own.join("backups");
         Self { folder: folder.to_owned(), game: folder.to_owned(), own, backups, id }
