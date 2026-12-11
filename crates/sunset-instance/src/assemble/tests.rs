@@ -839,3 +839,51 @@ fn what_was_removed_is_forgotten() {
     t.assemble();
     t.assert_mods(&["a.jar"]);
 }
+
+/// The same mod and version as [`jar`], with something else in it.
+fn damaged_jar(id: &str, n: u32) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("fabric.mod.json", SimpleFileOptions::default()).unwrap();
+    let json = format!(r#"{{"schemaVersion":1,"id":"{id}","version":"{n}.0"}}"#);
+    zip.write_all(json.as_bytes()).unwrap();
+    zip.start_file("Class.class", SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"flipped").unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_damaged_jar_is_set_aside_not_imported() {
+    let t = Test::new("damaged");
+    t.commit(vec![t.locked("sodium", 1, "sodium.jar")]);
+    t.assemble();
+    t.put("mods/sodium.jar", &damaged_jar("sodium", 1));
+    let import = t.import();
+    assert!(import.added.is_empty());
+    let why: Vec<_> = import.skipped.iter().map(|s| &s.why).collect();
+    assert!(matches!(why[..], [WhySkipped::Damaged]), "{why:?}");
+    assert!(t.local().is_empty());
+    assert_eq!(t.assemble().set_aside, [t.path("mods/sodium.jar.changed")]);
+    t.assert_mods(&["sodium.jar", "sodium.jar.changed"]);
+    assert_eq!(fs::read(t.path("mods/sodium.jar")).unwrap(), jar("sodium", 1));
+    let probe = t.dir.0.join("probe");
+    fs::write(&probe, damaged_jar("sodium", 1)).unwrap();
+    assert!(!t.store.contains(&hash_file(&probe).unwrap()), "not taken in");
+}
+
+/// As on a computer whose store hasn't got it.
+#[test]
+fn a_damaged_jar_whose_original_is_gone_is_not_imported() {
+    let t = Test::new("damaged-gone");
+    let sodium = t.locked("sodium", 1, "sodium.jar");
+    t.commit(vec![sodium.clone()]);
+    t.assemble();
+    fs::remove_file(t.store.path(&sodium.file.unwrap())).unwrap();
+    // What was read of it too.
+    fs::remove_dir_all(t.dir.0.join("meta")).unwrap();
+    t.put("mods/sodium.jar", &damaged_jar("sodium", 1));
+    let why: Vec<_> = t.import().skipped.into_iter().map(|s| s.why).collect();
+    assert!(matches!(why[..], [WhySkipped::Damaged]), "{why:?}");
+    assert!(t.local().is_empty());
+    let error = t.claim.assemble(&t.store).unwrap_err();
+    assert!(matches!(&error, Error::BadFiles(bad) if bad.len() == 1), "{error}");
+}

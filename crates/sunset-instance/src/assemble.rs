@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 
 use sunset_store::{Health, JarError, Store, hash_file, read_jar};
 use sunset_types::{
-    FileHash, FileName, Group, Jar, Lock, LockedContent, LockedMod, ModKey, ModSpec, Spec, Status,
+    FileHash, FileName, Group, Jar, JarMeta, Lock, LockedContent, LockedMod, ModKey, ModSpec, Spec,
+    Status,
 };
 
 use crate::placed::{Placed, PlacedFile};
@@ -53,6 +54,10 @@ pub enum WhySkipped {
     NoMetadata,
     #[error("it is still being written")]
     Changing,
+    /// It's the jar the launcher placed there, but no longer as it was, so it's
+    /// set aside and placed again when the instance is next assembled.
+    #[error("it's the jar the launcher placed there, damaged")]
+    Damaged,
 }
 
 /// What [`Claim::assemble`] did to files it hadn't placed.
@@ -174,6 +179,41 @@ impl Changed<'_> {
     }
 }
 
+/// Whether a jar of the mod `meta` at `rel` (in `game/`), which isn't as it
+/// was placed, is the jar the launcher placed there for a mod from a platform,
+/// damaged: the same mod at the same version. A mod that updates itself by
+/// replacing its jar has another version, and is imported. If what was placed
+/// can't be read, as on a computer whose store hasn't got it, the same mod is
+/// taken to be damaged.
+fn damaged(
+    store: &Store,
+    placed: &Placed,
+    rel: Option<&str>,
+    lock: Option<&Lock>,
+    meta: &JarMeta,
+) -> Result<bool, Error> {
+    let Some(rel) = rel else { return Ok(false) };
+    let mods = lock.map_or(&[][..], |l| &l.mods);
+    for hash in placed.hashes(rel) {
+        let tracked = |m: &LockedMod| {
+            m.file == Some(hash)
+                && !matches!(m.key, ModKey::Local(_))
+                && m.mod_id.as_deref() == Some(meta.id.as_str())
+        };
+        if !mods.iter().any(tracked) {
+            continue;
+        }
+        let same = match store.jar(&hash) {
+            Ok(jar) => jar.meta().is_none_or(|was| was.version == meta.version),
+            Err(_) => true,
+        };
+        if same {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether the spec has another jar now than this local mod's, or none.
 fn is_gone(m: &LockedMod, spec: &Spec) -> bool {
     let local = m.group == Group::User && matches!(m.key, ModKey::Local(_));
@@ -224,6 +264,10 @@ impl Claim {
                     continue;
                 }
             };
+            if damaged(store, &placed, rel.as_deref(), lock.as_ref(), &meta)? {
+                import.skipped.push(SkippedJar { path, why: WhySkipped::Damaged });
+                continue;
+            }
             if !stored && store.import(&path)? != hash {
                 import.skipped.push(SkippedJar { path, why: WhySkipped::Changing });
                 continue;
@@ -454,7 +498,13 @@ fn classify(
     if stored && mods.iter().any(|m| m.file == Some(hash)) {
         return Ok(Found::Superseded);
     }
-    Ok(match read(at)? {
+    let jar = read(at)?;
+    if let Ok(Jar::Read(meta)) = &jar
+        && damaged(store, placed, rel.as_deref(), lock, meta)?
+    {
+        return Ok(Found::Broken);
+    }
+    Ok(match jar {
         Ok(Jar::Read(meta)) => {
             let local = |m: &ModSpec| matches!(&m.key, ModKey::Local(h) if **h == hash);
             let active =

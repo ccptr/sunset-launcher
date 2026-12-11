@@ -155,6 +155,12 @@ If the instance already has that mod, the tracked one wins and the new jar is
 shadowed, so a mod that updates itself doesn't stop following its platform. The
 user is told, and can switch to the jar.
 
+A jar that changed where the launcher placed one from a platform, and that is
+still the same mod at the same version, is damaged rather than the user's, as a
+mod that updates itself changes its version: it isn't imported, only reported,
+and assembling sets it aside and places the store's copy again. If the store
+hasn't got the jar that was placed, the same mod is taken to be damaged.
+
 A local jar has no platform to follow, so if its contents change, they are what is
 used from then on: the spec's entry gets the new hash and keeps its settings. That
 goes for a jar where a local one was placed, or (before it's placed) with the name
@@ -164,14 +170,17 @@ for a rollback.
 Before each launch, after resolving, `game/mods/` is **assembled** to match the
 lock:
 
-1. Every active mod is checked (above). If one is missing or damaged, nothing is
-   changed.
+1. What the store lacks of what the lock wants is copied into it from where
+   `instance.placed` says it was placed, if it's there as it was: a folder
+   copied from another computer, such as an exported server, brings its own.
+   Then every active mod is checked (above). If one is missing or damaged,
+   nothing is changed.
 2. What to do is worked out. An imported jar is removed once the lock has its
    hash, or if an active mod has the same mod id; until then (a held instance,
    say) it stays, and the game loads it. If that active mod is the local one it
    was changed from, it stays too, and the old one isn't placed. Something at a
-   path the launcher placed a jar at that isn't a readable mod any more is renamed
-   to `<name>.changed`. Subfolders, links, `.jar.disabled` files and everything
+   path the launcher placed a jar at that isn't a readable mod any more, or is a
+   damaged one (above), is renamed to `<name>.changed`. Subfolders, links, `.jar.disabled` files and everything
    else are left alone.
 3. `instance.placed` is written, with both what it listed before and what will be
    placed.

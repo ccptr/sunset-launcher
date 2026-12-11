@@ -6,7 +6,7 @@ use std::fmt::Write;
 use sunset_core::{
     Added, Changed, EULA, ExportKind, Exported, LoaderSet, Outcome, Removed, RolledBack, Updated,
 };
-use sunset_instance::NotBackedUp;
+use sunset_instance::{NotBackedUp, WhySkipped};
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
 use sunset_types::{
     GamePolicy, Loader, LoaderPolicy, LoaderSpec, Lock, PackStatus, Reason, ShadowedBy, Spec,
@@ -79,7 +79,15 @@ pub fn updated(id: &str, updated: &Updated) -> String {
         let _ = writeln!(text, "Took in {} from mods/.", jar.path.display());
     }
     for jar in &updated.imported.skipped {
-        let _ = writeln!(text, "Left {} alone: {}", jar.path.display(), jar.why);
+        let path = jar.path.display();
+        let _ = match jar.why {
+            WhySkipped::Damaged => writeln!(
+                text,
+                "Found {path} damaged: it's set aside, with .changed added to its name, and \
+                 placed again."
+            ),
+            _ => writeln!(text, "Left {path} alone: {}", jar.why),
+        };
     }
     for kept in &updated.recovered {
         let _ = writeln!(text, "Finished an earlier update, keeping {}.", kept.path.display());
