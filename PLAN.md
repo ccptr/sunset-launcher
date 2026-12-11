@@ -70,6 +70,42 @@ with exactly that instance's versions.
 - **Running an export** with the launcher, as well as with its scripts:
   `sunset launch` should also run an exported folder natively, in the foreground
   with its console, like a server instance. Not designed yet.
+- **Portable servers.** A server instance can also live in a folder of its own
+  choosing instead of `<data>/instances/<id>/`. That folder is the server's own
+  directory, where it runs, with no `game/` inside; everything of the
+  launcher's is in a `sunset/` folder at its top:
+
+  ```
+  myserver/
+  ├── sunset/
+  │   ├── instance.toml
+  │   ├── instance.lock, instance.lock.prev
+  │   ├── instance.journal, .placed, .busy, .restore   (only while needed)
+  │   └── logs/<UTC time>.log
+  ├── server.properties
+  ├── eula.txt
+  ├── mods/
+  ├── config/
+  └── world/
+  ```
+
+  - A folder is a portable instance when `sunset/instance.toml` is in it.
+    Commands take its path wherever they take an instance id
+    (`sunset launch ./myserver`).
+  - `sunset/` is the one name the launcher keeps for itself: packs, assembling,
+    rollback and export leave it alone, and a pack or server folder that has a
+    `sunset/` of its own at the top is refused with a clear message.
+  - What every instance shares stays in the data folder: Mojang's jars and
+    libraries, the store and `meta/`. The folder needs the launcher, but not in
+    any particular place; on another machine the launcher downloads what's
+    missing from the lock. A folder that runs without the launcher is what
+    export makes.
+  - Not decided yet: where world backups go (proposed: `<data>/backups/`, under
+    a name made from the folder's path, so the server's folder doesn't fill up
+    with archives); whether `sunset list` shows portable servers, which means
+    the launcher keeping a list of them; whether clients can be portable too;
+    and whether an export writes `sunset/` too, so that `sunset launch` runs the
+    exported folder as a portable server.
 
 ## Core idea: "track latest, drop what doesn't fit"
 
