@@ -25,7 +25,7 @@ pub use assemble::{Assembled, Import, ImportedJar, SkippedJar, WhySkipped};
 pub use backup::{Backup, NotBackedUp};
 pub use claim::Claim;
 pub use export::place_lock;
-pub use id::InstanceId;
+pub use id::{InstanceId, real};
 pub use instance::{Instance, Instances, OURS};
 pub use pack::{Kept, WhyKept};
 pub use restore::{Current, Restored};

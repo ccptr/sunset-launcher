@@ -957,7 +957,13 @@ callback the front end gives:
   stdout. Flags answer questions first (`--skip-backup <world>`,
   `--skip-backups`, `--even-without-backups`, `--update <when>`). What they
   don't answer is asked in the terminal; with no terminal, it goes unanswered.
-  Backups are never skipped unless a flag says so. The first Ctrl-C cancels
+  Backups are never skipped unless a flag says so. An instance is named by its
+  id, or a portable one by the path to its folder: an argument with a path
+  separator in it, or `.` or `..`, is a path. The CLI names a portable one back
+  the same way, from the current directory when it's in or around the folder
+  (`./mine`, `..`), so what it prints can be typed again; `sunset list`, and
+  `sunset update` without ids, take in the portable server the current
+  directory is in. The first Ctrl-C cancels
   the job, which stops as it would on its own, so a server saves its world and
   what it prints until then is logged; a second one, or one while a question
   waits in the terminal (when nothing has changed yet), leaves at once. Either

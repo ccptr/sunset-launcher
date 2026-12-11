@@ -85,7 +85,7 @@ impl FromStr for InstanceId {
 
 /// `path`, absolute and without links. On Windows without `\\?\` when
 /// it can, as not every program takes such a path, the game included.
-pub(crate) fn real(path: &Path) -> io::Result<PathBuf> {
+pub fn real(path: &Path) -> io::Result<PathBuf> {
     let real = path.canonicalize()?;
     #[cfg(windows)]
     {

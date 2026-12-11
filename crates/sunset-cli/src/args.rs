@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use sunset_core::WhenToUpdate;
-use sunset_instance::InstanceId;
+
+use crate::target::Target;
 
 /// Minecraft instances that keep up with the latest version.
 #[derive(Debug, Parser)]
@@ -47,8 +48,9 @@ pub enum Command {
     Rollback(Rollback),
     /// Let a rolled back instance be updated again.
     Resume {
-        /// Its id, as `sunset list` shows it.
-        instance: InstanceId,
+        /// Its id, or the path to its folder if it has one of its own, as `sunset
+        /// list` shows it.
+        instance: Target,
     },
     /// Show the accounts, import them from Prism Launcher, or choose or remove
     /// one.
@@ -85,6 +87,12 @@ pub struct New {
     /// Accept Minecraft's EULA for the server, without being asked.
     #[arg(long, requires = "server")]
     pub accept_eula: bool,
+    /// Make the server in this folder of its own, where it runs, instead of
+    /// among the launcher's. It can be one a server ran in already: its world,
+    /// mods and server.properties are kept. The launcher's files for it go in
+    /// its sunset/ folder.
+    #[arg(long = "in", value_name = "FOLDER", requires = "server")]
+    pub folder: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -94,8 +102,9 @@ pub enum LoaderArg {
 
 #[derive(Debug, Args)]
 pub struct Add {
-    /// Its id, as `sunset list` shows it.
-    pub instance: InstanceId,
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
     /// Each a Modrinth project's slug or id, or its page on modrinth.com. An
     /// instance has one modpack at most; it gives a vanilla instance its loader,
     /// and the game version follows it unless it's pinned.
@@ -105,8 +114,9 @@ pub struct Add {
 
 #[derive(Debug, Args)]
 pub struct SetLoader {
-    /// Its id, as `sunset list` shows it.
-    pub instance: InstanceId,
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
     /// What runs its mods. With none, it runs vanilla, and its mods are kept
     /// for when it has a loader again.
     #[arg(value_enum)]
@@ -125,8 +135,9 @@ pub enum LoaderChoice {
 
 #[derive(Debug, Args)]
 pub struct Pack {
-    /// Its id, as `sunset list` shows it.
-    pub instance: InstanceId,
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
     #[command(subcommand)]
     pub action: Option<PackAction>,
 }
@@ -149,16 +160,18 @@ pub enum PackAction {
 
 #[derive(Debug, Args)]
 pub struct Rollback {
-    /// Its id, as `sunset list` shows it.
-    pub instance: InstanceId,
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
     #[command(flatten)]
     pub backups: Backups,
 }
 
 #[derive(Debug, Args)]
 pub struct Update {
-    /// Their ids, as `sunset list` shows them. Without any, all of them.
-    pub instances: Vec<InstanceId>,
+    /// Their ids, or the paths to their folders if they have folders of their own,
+    /// as `sunset list` shows them. Without any, all it shows.
+    pub instances: Vec<Target>,
     #[command(flatten)]
     pub backups: Backups,
     /// Install all or none of a pack's optional files that weren't chosen
@@ -192,8 +205,9 @@ pub struct Backups {
 
 #[derive(Debug, Args)]
 pub struct Launch {
-    /// Its id, as `sunset list` shows it.
-    pub instance: InstanceId,
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
     /// When to make an update that is found, instead of what `at-launch` says.
     #[arg(long, value_enum, value_name = "WHEN")]
     pub update: Option<When>,
@@ -218,8 +232,9 @@ pub struct Launch {
 
 #[derive(Debug, Args)]
 pub struct Export {
-    /// Its id, as `sunset list` shows it. It has to be installed.
-    pub instance: InstanceId,
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it. It has to be installed.
+    pub instance: Target,
     /// Where the server goes. It mustn't be there yet.
     pub folder: PathBuf,
     /// Accept Minecraft's EULA for whoever runs the server, in its `eula.txt`.
@@ -287,8 +302,11 @@ mod tests {
     }
 
     #[test]
-    fn instance_ids_are_checked() {
-        assert!(Cli::try_parse_from(["sunset", "launch", "../x"]).is_err());
+    fn instances_are_ids_or_paths() {
+        assert!(Cli::try_parse_from(["sunset", "launch", ".x"]).is_err());
+        let cli = Cli::try_parse_from(["sunset", "launch", "../x"]).unwrap();
+        let Command::Launch(launch) = cli.command else { panic!() };
+        assert!(matches!(launch.instance, Target::Folder(_)));
         let cli = Cli::try_parse_from(["sunset", "launch", "my-world", "--update", "after"]);
         let Command::Launch(launch) = cli.unwrap().command else { panic!() };
         assert_eq!(launch.update, Some(When::After));
@@ -322,6 +340,10 @@ mod tests {
             panic!()
         };
         assert!(new.server && new.accept_eula);
+        assert!(Cli::try_parse_from(["sunset", "new", "x", "--in", "here"]).is_err());
+        let cli = Cli::try_parse_from(["sunset", "new", "x", "--server", "--in", "here"]);
+        let Command::New(new) = cli.unwrap().command else { panic!() };
+        assert_eq!(new.folder.as_deref(), Some(std::path::Path::new("here")));
     }
 
     #[test]

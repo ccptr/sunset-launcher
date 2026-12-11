@@ -2,7 +2,7 @@
 //! The `sunset` command, with folders of its own. Nothing here needs a network.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -19,8 +19,13 @@ impl Folders {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.run_in(&std::env::current_dir().unwrap(), args)
+    }
+
+    fn run_in(&self, here: &Path, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_sunset"))
             .args(args)
+            .current_dir(here)
             .env("SUNSET_DATA_DIR", self.0.join("data"))
             .env("SUNSET_CONFIG_DIR", self.0.join("config"))
             // Nor Prism's: every place it is looked for is in here.
@@ -34,7 +39,15 @@ impl Folders {
 
     /// stdout, if it succeeded.
     fn ok(&self, args: &[&str]) -> String {
-        let output = self.run(args);
+        Self::succeeded(args, self.run(args))
+    }
+
+    /// stdout, if it succeeded in `here`.
+    fn ok_in(&self, here: &Path, args: &[&str]) -> String {
+        Self::succeeded(args, self.run_in(here, args))
+    }
+
+    fn succeeded(args: &[&str], output: Output) -> String {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{args:?}: {stderr}");
         String::from_utf8(output.stdout).unwrap()
@@ -42,7 +55,12 @@ impl Folders {
 
     /// stderr, if it failed.
     fn fails(&self, args: &[&str]) -> String {
-        let output = self.run(args);
+        self.fails_in(&std::env::current_dir().unwrap(), args)
+    }
+
+    /// stderr, if it failed in `here`.
+    fn fails_in(&self, here: &Path, args: &[&str]) -> String {
+        let output = self.run_in(here, args);
         assert!(!output.status.success(), "{args:?} succeeded");
         String::from_utf8(output.stderr).unwrap()
     }
@@ -135,7 +153,9 @@ fn unknown_instances_are_errors() {
     assert!(f.fails(&["add", "nope", "sodium"]).contains("there is no instance nope"));
     assert!(f.fails(&["update", "nope"]).contains("nope"));
     // Not an id at all.
-    assert!(f.fails(&["launch", "a/b"]).contains("invalid value"));
+    assert!(f.fails(&["launch", ".b"]).contains("invalid value"));
+    // A path, to nothing.
+    assert!(f.fails(&["launch", "a/b"]).contains("a/b"));
 }
 
 #[test]
@@ -146,4 +166,49 @@ fn what_was_never_updated_has_nothing_to_roll_back_to() {
     assert!(error.contains("fresh has nothing to roll back to"), "{error}");
     assert!(f.ok(&["resume", "fresh"]).contains("wasn't held"));
     assert!(f.fails(&["rollback", "nope"]).contains("there is no instance nope"));
+}
+
+/// A server in a folder of its own, named by its path from wherever it's used.
+#[test]
+fn portable_servers_are_paths() {
+    let f = Folders::new();
+    let servers = f.0.join("servers");
+    fs::create_dir_all(servers.join("mine/world")).unwrap();
+    fs::write(servers.join("mine/server.properties"), "level-name=world\n").unwrap();
+    let mine = servers.join("mine");
+    // How it's shown: with the platform's separator.
+    let shown = Path::new(".").join("mine").display().to_string();
+    assert!(f.fails(&["new", "Mine", "--in", "x"]).contains("--server"));
+    let made = f.ok_in(&servers, &["new", "Mine", "--server", "--accept-eula", "--in", "mine"]);
+    assert!(made.starts_with("Made a server in "), "{made}");
+    assert!(made.contains(&format!("`sunset launch {shown}`")), "{made}");
+    assert!(mine.join("sunset/instance.toml").is_file());
+    assert!(mine.join("eula.txt").is_file());
+    let properties = fs::read_to_string(mine.join("server.properties")).unwrap();
+    assert_eq!(properties, "level-name=world\n", "a server's own is kept");
+    let again = f.fails_in(&servers, &["new", "Mine", "--server", "--accept-eula", "--in", "mine"]);
+    assert!(again.contains("is an instance already"), "{again}");
+
+    // Listed from in it, not elsewhere.
+    assert!(f.ok_in(&servers, &["list"]).contains("There are no instances"));
+    let list = f.ok_in(&mine.join("world"), &["list"]);
+    assert!(list.starts_with(".. "), "{list}");
+    assert!(list.contains("Mine (server)  not installed yet"), "{list}");
+    assert!(f.ok_in(&mine, &["list"]).starts_with(". "));
+
+    // By its path, but not by its folder's name.
+    let set = f.ok_in(&servers, &["loader", "./mine", "fabric"]);
+    assert!(set.starts_with(&format!("{shown} runs the latest Fabric")), "{set}");
+    assert!(set.contains(&format!("`sunset update {shown}`")), "{set}");
+    assert!(f.ok_in(&mine, &["loader", ".", "vanilla"]).starts_with(". runs vanilla"));
+    let by_name = f.fails_in(&servers, &["loader", "mine", "fabric"]);
+    assert!(by_name.contains("there is no instance mine"), "{by_name}");
+    let error = f.fails_in(&servers, &["rollback", "./mine"]);
+    assert!(error.contains("mine has nothing to roll back to"), "{error}");
+    let error = f.fails_in(&servers, &["launch", "./mine", "--account", "a"]);
+    assert!(error.contains(&format!("{shown} is a server")), "{error}");
+
+    // A folder without one.
+    let error = f.fails_in(&f.0, &["launch", "./servers"]);
+    assert!(error.contains("has no instance"), "{error}");
 }

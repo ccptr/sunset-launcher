@@ -7,6 +7,7 @@ mod choose;
 mod follow;
 mod interrupt;
 mod print;
+mod target;
 
 use std::error::Error;
 use std::process::ExitCode;
@@ -17,7 +18,7 @@ use sunset_core::{
     AddError, Chosen, Content, Dirs, ExportError, ExportOptions, LaunchError, LaunchOptions,
     Launcher, PackError, Player, RolledBack,
 };
-use sunset_instance::InstanceId;
+use sunset_instance::{Instance, InstanceId};
 use sunset_net::{Client, Config};
 use sunset_types::{
     BackupSpec, GamePolicy, GameSpec, JavaSpec, Loader, LoaderPolicy, LoaderSpec, Side, Spec,
@@ -26,6 +27,7 @@ use sunset_types::{
 
 use crate::args::{Cli, Command, LoaderArg, LoaderChoice, PackAction};
 use crate::follow::{Answers, events, follow};
+use crate::target::{Target, typed};
 
 pub type Fail = Box<dyn Error>;
 
@@ -59,7 +61,7 @@ fn run(command: Command) -> Result<ExitCode, Fail> {
         Command::Loader(set) => loader(&launcher, set),
         Command::Pack(pack) => self::pack(&launcher, pack),
         Command::Rollback(rollback) => self::rollback(&launcher, rollback),
-        Command::Resume { instance } => resume(&launcher, instance),
+        Command::Resume { instance } => resume(&launcher, &instance),
         Command::Accounts { action } => accounts::run(&launcher, action),
     }
 }
@@ -102,11 +104,14 @@ fn make(launcher: &Launcher, new: args::New) -> Result<ExitCode, Fail> {
         backups: BackupSpec::default(),
     };
     let (on_event, events) = events();
-    let job = launcher.create(spec, new.pack, None, on_event);
+    let job = launcher.create(spec, new.pack, new.folder, on_event);
     let answers = Answers { accept_eula: new.accept_eula, ..Answers::default() };
     let made = follow(job, events, &answers)??;
-    let id = made.id;
-    println!("Made {id}, in {}.", made.folder.display());
+    let id = typed(&made.id);
+    match made.id.folder() {
+        Some(folder) => println!("Made a server in {}.", folder.display()),
+        None => println!("Made {id}, in {}.", made.folder.display()),
+    }
     if let Some(pack) = &made.pack {
         println!("{}", print::pack_added(pack));
     }
@@ -120,13 +125,25 @@ fn make(launcher: &Launcher, new: args::New) -> Result<ExitCode, Fail> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Those in the data folder, and the portable one the current directory is in,
+/// if it's in one.
+fn all(launcher: &Launcher) -> Result<Vec<Instance>, Fail> {
+    let mut instances = launcher.instances().list()?;
+    // One that can't be told, as the current directory is gone, isn't there.
+    let here = std::env::current_dir().ok();
+    if let Some(instance) = here.and_then(|here| launcher.instances().portable_around(&here).ok()) {
+        instances.extend(instance);
+    }
+    Ok(instances)
+}
+
 fn list(launcher: &Launcher) -> Result<ExitCode, Fail> {
-    let instances = launcher.instances().list()?;
+    let instances = all(launcher)?;
     if instances.is_empty() {
         println!("There are no instances. `sunset new <name>` makes one.");
     }
     for instance in instances {
-        let id = instance.id();
+        let id = typed(instance.id());
         let name = |spec: &Spec| match spec.game.side {
             Side::Client => spec.name.clone(),
             Side::Server => format!("{} (server)", spec.name),
@@ -136,21 +153,22 @@ fn list(launcher: &Launcher) -> Result<ExitCode, Fail> {
             (Ok(spec), Ok(None)) => format!("{}  not installed yet", name(&spec)),
             (Err(error), _) | (_, Err(error)) => format!("can't be read: {error}"),
         };
-        println!("{:<20} {about}", id.to_string());
+        println!("{id:<20} {about}");
     }
     Ok(ExitCode::SUCCESS)
 }
 
 fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
+    let instance = add.instance.id()?;
+    let id = typed(&instance);
     let (on_event, events) = events();
-    let job = launcher.add(add.instance.clone(), add.projects, on_event);
+    let job = launcher.add(instance, add.projects, on_event);
     let answers = Answers::default();
     let added = match follow(job, events, &answers)? {
         Err(error @ AddError::NoLoader { .. }) => {
-            return Err(format!("{error}, with `sunset loader {} fabric`", add.instance).into());
+            return Err(format!("{error}, with `sunset loader {id} fabric`").into());
         }
         Err(error @ AddError::OtherPack { .. }) => {
-            let id = &add.instance;
             return Err(format!("{error}: `sunset pack {id} remove` takes it away").into());
         }
         added => added?,
@@ -169,13 +187,14 @@ fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
         }
     }
     if added.iter().any(|added| !added.already) {
-        println!("`sunset update {}` installs them.", add.instance);
+        println!("`sunset update {id}` installs them.");
     }
     Ok(ExitCode::SUCCESS)
 }
 
 fn loader(launcher: &Launcher, set: args::SetLoader) -> Result<ExitCode, Fail> {
-    let id = set.instance;
+    let instance = set.instance.id()?;
+    let id = typed(&instance);
     let loader = match (set.loader, set.version) {
         (LoaderChoice::None, Some(_)) => {
             return Err("vanilla has no version: leave out --version".into());
@@ -188,22 +207,20 @@ fn loader(launcher: &Launcher, set: args::SetLoader) -> Result<ExitCode, Fail> {
         }),
     };
     let (on_event, events) = events();
-    let job = launcher.set_loader(id.clone(), loader, on_event);
+    let job = launcher.set_loader(instance, loader, on_event);
     let answers = Answers::default();
     let set = follow(job, events, &answers)??;
-    println!("{}", print::loader_set(&id.to_string(), &set));
+    println!("{}", print::loader_set(&id, &set));
     Ok(ExitCode::SUCCESS)
 }
 
 fn pack(launcher: &Launcher, pack: args::Pack) -> Result<ExitCode, Fail> {
-    let id = pack.instance;
+    let instance = pack.instance.id()?;
+    let id = typed(&instance);
     match pack.action.unwrap_or(PackAction::Show) {
         PackAction::Show => {
-            let instance = launcher.instances().get(&id)?;
-            println!(
-                "{}",
-                print::pack(&id.to_string(), &instance.spec()?, instance.lock()?.as_ref())
-            );
+            let instance = launcher.instances().get(&instance)?;
+            println!("{}", print::pack(&id, &instance.spec()?, instance.lock()?.as_ref()));
         }
         PackAction::Optional { which } => {
             // An update installs them all then; here that would undo choices.
@@ -212,7 +229,7 @@ fn pack(launcher: &Launcher, pack: args::Pack) -> Result<ExitCode, Fail> {
                 return Err(format!("{error}, as in `sunset pack {id} optional none`").into());
             }
             let (on_event, events) = events();
-            let job = launcher.choose_optional(id.clone(), on_event);
+            let job = launcher.choose_optional(instance, on_event);
             let answers = Answers { optional: which, ..Answers::default() };
             match follow(job, events, &answers)? {
                 Ok(Chosen::Done { changed: true, .. }) => {
@@ -236,9 +253,9 @@ fn pack(launcher: &Launcher, pack: args::Pack) -> Result<ExitCode, Fail> {
         }
         PackAction::Remove => {
             let (on_event, events) = events();
-            let job = launcher.remove_pack(id.clone(), on_event);
+            let job = launcher.remove_pack(instance, on_event);
             match follow(job, events, &Answers::default())?? {
-                Some(removed) => println!("{}", print::pack_removed(&id.to_string(), &removed)),
+                Some(removed) => println!("{}", print::pack_removed(&id, &removed)),
                 None => println!("{id} has no modpack: nothing changed."),
             }
         }
@@ -248,8 +265,8 @@ fn pack(launcher: &Launcher, pack: args::Pack) -> Result<ExitCode, Fail> {
 
 fn update(launcher: &Launcher, update: args::Update) -> Result<ExitCode, Fail> {
     let ids: Vec<InstanceId> = match update.instances.is_empty() {
-        true => launcher.instances().list()?.iter().map(|i| i.id().clone()).collect(),
-        false => update.instances,
+        true => all(launcher)?.iter().map(|i| i.id().clone()).collect(),
+        false => update.instances.iter().map(Target::id).collect::<Result<_, _>>()?,
     };
     if ids.is_empty() {
         println!("There are no instances to update.");
@@ -258,14 +275,15 @@ fn update(launcher: &Launcher, update: args::Update) -> Result<ExitCode, Fail> {
         Answers { backups: &update.backups, optional: update.optional, ..Answers::default() };
     let mut failed = false;
     // One after another, so that their questions don't mix.
-    for id in ids {
+    for instance in ids {
         if interrupt::pressed() {
             break;
         }
+        let id = typed(&instance);
         let (on_event, events) = events();
-        let job = launcher.update(id.clone(), on_event);
+        let job = launcher.update(instance, on_event);
         match follow(job, events, &answers)? {
-            Ok(updated) => println!("{}", print::updated(&id.to_string(), &updated)),
+            Ok(updated) => println!("{}", print::updated(&id, &updated)),
             Err(error) => {
                 eprintln!("error: {id} can't be updated: {error}");
                 failed = true;
@@ -276,14 +294,12 @@ fn update(launcher: &Launcher, update: args::Update) -> Result<ExitCode, Fail> {
 }
 
 fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
-    let server_account = || {
-        let id = &launch.instance;
-        format!("{id} is a server, which plays with no account: leave out --account").into()
-    };
+    let instance = launch.instance.id()?;
+    let id = typed(&instance);
+    let server_account =
+        || format!("{id} is a server, which plays with no account: leave out --account").into();
     let player = match &launch.account {
-        Some(_)
-            if launcher.instances().get(&launch.instance)?.spec()?.game.side == Side::Server =>
-        {
+        Some(_) if launcher.instances().get(&instance)?.spec()?.game.side == Side::Server => {
             return Err(server_account());
         }
         Some(wanted) => {
@@ -301,7 +317,7 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
     let update = launch.update.map(Into::into);
     let options = LaunchOptions { update, player };
     let (on_event, events) = events();
-    let job = launcher.launch(launch.instance.clone(), options, on_event);
+    let job = launcher.launch(instance, options, on_event);
     let answers = Answers {
         backups: &launch.backups,
         update,
@@ -314,7 +330,7 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
         played => played?,
     };
     match &played.update {
-        Some(Ok(updated)) => eprintln!("{}", print::updated(&launch.instance.to_string(), updated)),
+        Some(Ok(updated)) => eprintln!("{}", print::updated(&id, updated)),
         Some(Err(error)) => eprintln!("The update failed, so it was played as it was: {error}"),
         None => {}
     }
@@ -337,10 +353,11 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
 }
 
 fn export(launcher: &Launcher, export: args::Export) -> Result<ExitCode, Fail> {
-    let id = export.instance;
+    let instance = export.instance.id()?;
+    let id = typed(&instance);
     let options = ExportOptions { accept_eula: export.accept_eula, config: export.config };
     let (on_event, events) = events();
-    let job = launcher.export(id.clone(), export.folder, options, on_event);
+    let job = launcher.export(instance, export.folder, options, on_event);
     let exported = match follow(job, events, &Answers::default())? {
         Err(ExportError::NotInstalled) => {
             let error = format!("{id} isn't installed yet");
@@ -352,26 +369,29 @@ fn export(launcher: &Launcher, export: args::Export) -> Result<ExitCode, Fail> {
         }
         exported => exported?,
     };
-    println!("{}", print::exported(&id.to_string(), &exported, export.accept_eula));
+    println!("{}", print::exported(&id, &exported, export.accept_eula));
     Ok(ExitCode::SUCCESS)
 }
 
 fn rollback(launcher: &Launcher, rollback: args::Rollback) -> Result<ExitCode, Fail> {
-    let id = rollback.instance;
+    let instance = rollback.instance.id()?;
+    let id = typed(&instance);
     let (on_event, events) = events();
-    let job = launcher.rollback(id.clone(), on_event);
+    let job = launcher.rollback(instance, on_event);
     let answers = Answers { backups: &rollback.backups, ..Answers::default() };
     let rolled_back = follow(job, events, &answers)??;
-    println!("{}", print::rolled_back(&id.to_string(), &rolled_back));
+    println!("{}", print::rolled_back(&id, &rolled_back));
     Ok(match rolled_back {
         RolledBack::Done(_) => ExitCode::SUCCESS,
         RolledBack::NotBackedUp(_) | RolledBack::Unanswered => ExitCode::FAILURE,
     })
 }
 
-fn resume(launcher: &Launcher, id: InstanceId) -> Result<ExitCode, Fail> {
+fn resume(launcher: &Launcher, instance: &Target) -> Result<ExitCode, Fail> {
+    let instance = instance.id()?;
+    let id = typed(&instance);
     let (on_event, events) = events();
-    let job = launcher.resume(id.clone(), on_event);
+    let job = launcher.resume(instance, on_event);
     let answers = Answers::default();
     match follow(job, events, &answers)?? {
         true => println!("{id} is updated again, from its next update or launch."),
