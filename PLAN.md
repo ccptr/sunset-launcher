@@ -62,11 +62,30 @@ with exactly that instance's versions.
   which world to back up, and nothing else.
 - **Running** is in the foreground, with the server's console in the terminal.
   Running it in the background comes later.
-- **Export** (`sunset export <instance> <folder>`) writes a folder that runs on a host without the launcher and without a
-  network: jars, libraries, the pack's server files and start scripts. It has an
-  accepted `eula.txt` only when `--accept-eula` is passed to the export; otherwise
-  whoever runs it accepts the EULA there. `--config` takes a client's `config/`
-  along.
+- **Export** (`sunset export <instance> <folder>`) writes a folder with the
+  server's mods, the pack's server files and start scripts, in one of two
+  kinds:
+  - **For the launcher.** The folder is started by Sunset: its start scripts
+    run `sunset launch` on it. Mojang's jars, the libraries and the loader stay
+    in the launcher's data folder, as for any other instance, so a host that
+    doesn't have them yet downloads them on the first start. A copy of the
+    `sunset` binary can be put in the folder too, as `sunset/bin/sunset`
+    (`sunset.exe` on Windows), which the scripts then use over one on the
+    `PATH`. It is the binary doing the export, so it runs on hosts of the same
+    platform. It goes with `COPYING` and where to get its source, since passing
+    the folder on passes on a GPL program.
+  - **Standalone.** The folder runs without the launcher and without a
+    network. It has Mojang's server jar as Mojang serves it (the bundler, since
+    1.18), and the start scripts run that jar directly with `java -jar`; it
+    unpacks itself into `versions/` and `libraries/` on its first start. With
+    Fabric, Fabric's own server launcher goes in as well, as Fabric's installer
+    sets it up (`fabric-server-launch.jar`, with its libraries and
+    `fabric-server-launcher.properties` naming Mojang's jar), and the scripts run
+    that instead.
+
+  Either kind has an accepted `eula.txt` only when `--accept-eula` is passed to
+  the export; otherwise whoever runs it accepts the EULA there. `--config`
+  takes a client's `config/` along.
 - **Running an export** with the launcher, as well as with its scripts: an
   export writes `sunset/` too (see Portable servers below), so the exported
   folder is a portable server, and `sunset launch` runs it in the foreground
@@ -100,8 +119,8 @@ with exactly that instance's versions.
   - What every instance shares stays in the data folder: Mojang's jars and
     libraries, the store and `meta/`. The folder needs the launcher, but not in
     any particular place; on another machine the launcher downloads what's
-    missing from the lock. A folder that runs without the launcher is what
-    export makes.
+    missing from the lock. A folder that runs without the launcher is what a
+    standalone export makes.
   - World backups go in `sunset/backups/`, so they stay with the server when
     its folder is moved or copied, and need no id to find them by.
   - `sunset list` shows a portable server when the current directory is its
@@ -113,11 +132,18 @@ with exactly that instance's versions.
     and loader pinned to the versions the client has installed, without its
     account, resource packs or shader packs. Changing those pins in
     `sunset/instance.toml` lets it follow newer versions again.
-  - Not decided yet: whether clients can be portable too, and what happens to
-    an export's own `libraries/`, `versions/` and start scripts once the
-    launcher manages the folder (proposed: the launcher keeps them current on
-    every update and rollback, like `mods/`, and launches from them, so the
-    folder still runs with its scripts and without a network).
+  - In a standalone export, Mojang's server jar, Fabric's server launcher and
+    its libraries, and the start scripts are the launcher's to keep current: an
+    update or rollback that changes the game or loader replaces them, so the
+    folder still runs with its scripts and without a network. What Mojang's jar
+    unpacked for an older version is removed then too.
+  - Not decided yet: whether clients can be portable too; which kind of export
+    is the default, and the flags for the other kind and for copying the
+    binary; and whether `sunset launch` on a standalone export runs its own
+    jars or those in the data folder.
+  - To check before building the standalone kind: how Fabric's server launcher
+    finds Mojang's jar and handles the bundler, for every Fabric version back to
+    the oldest one 1.14 runs on.
 
 ## Core idea: "track latest, drop what doesn't fit"
 
