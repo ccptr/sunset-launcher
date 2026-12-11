@@ -2,7 +2,7 @@
 //! Adding mods, resource packs, shader packs and a pack to an instance's
 //! `instance.toml`, and making instances. The next update installs them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use sunset_instance::{Claim, InstanceId};
@@ -73,6 +73,8 @@ pub enum AddError {
     TwoPacks(String, String),
     #[error("a server runs only once Minecraft's EULA is accepted, so none was made")]
     Eula,
+    #[error("only a server can be made in a folder of its own, for now")]
+    PortableClient,
     #[error("adding was cancelled")]
     Cancelled,
 }
@@ -142,8 +144,12 @@ pub(crate) fn create(
     launcher: &Launcher,
     mut spec: Spec,
     pack: Option<&str>,
+    folder: Option<&Path>,
     ctx: &JobCtx,
 ) -> Result<Made, AddError> {
+    if folder.is_some() && spec.game.side == Side::Client {
+        return Err(AddError::PortableClient);
+    }
     let pack = match pack {
         Some(query) => {
             ctx.send(EventKind::Step(Step::Fetching));
@@ -168,7 +174,10 @@ pub(crate) fn create(
         return Err(AddError::Cancelled);
     }
     let files: Vec<(&str, &str)> = eula.iter().map(|text| ("eula.txt", text.as_str())).collect();
-    let instance = launcher.instances().create_with(&spec, &files)?;
+    let instance = match folder {
+        Some(folder) => launcher.instances().create_in(folder, &spec, &files)?,
+        None => launcher.instances().create_with(&spec, &files)?,
+    };
     Ok(Made { id: instance.id().clone(), folder: instance.folder().to_owned(), pack })
 }
 

@@ -145,7 +145,7 @@ impl Instance {
     }
 
     pub(crate) fn restore_path(&self) -> PathBuf {
-        self.folder.join("instance.restore")
+        self.own.join("instance.restore")
     }
 }
 

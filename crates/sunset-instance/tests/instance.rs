@@ -59,7 +59,7 @@ fn creating_and_finding() {
     assert!(ids(&all).is_empty());
     let first = all.create(&spec("Vanilla+")).unwrap();
     let second = all.create(&spec("Vanilla!")).unwrap();
-    assert_eq!((first.id().as_str(), second.id().as_str()), ("vanilla", "vanilla-2"));
+    assert_eq!((first.id().name().unwrap(), second.id().name().unwrap()), ("vanilla", "vanilla-2"));
     assert_eq!(ids(&all), ["vanilla", "vanilla-2"]);
     assert_eq!(first.spec().unwrap(), spec("Vanilla+"));
     assert!(first.game().is_dir());
@@ -85,8 +85,8 @@ fn what_isnt_an_instance_is_not_listed_or_replaced() {
     fs::write(folder.join("My Copy/instance.toml"), "nonsense").unwrap();
     assert_eq!(ids(&all), ["My Copy"]);
     assert!(all.list().unwrap()[0].spec().is_err());
-    assert_eq!(all.create(&spec("Empty")).unwrap().id().as_str(), "empty-2");
-    assert_eq!(all.create(&spec("File")).unwrap().id().as_str(), "file-2");
+    assert_eq!(all.create(&spec("Empty")).unwrap().id().name().unwrap(), "empty-2");
+    assert_eq!(all.create(&spec("File")).unwrap().id().name().unwrap(), "file-2");
 }
 
 #[test]
@@ -225,4 +225,94 @@ fn damaged_files_say_which() {
     fs::write(i.folder().join("instance.lock"), "format = 1\n[game").unwrap();
     let e = i.lock().unwrap_err().to_string();
     assert!(e.contains("instance.lock") && e.contains("TOML"), "{e}");
+}
+
+fn server(name: &str) -> Spec {
+    let mut spec = spec(name);
+    spec.game.side = Side::Server;
+    spec
+}
+
+#[test]
+fn a_portable_instance_keeps_its_files_in_sunset() {
+    let dir = Dir::new("portable");
+    let all = dir.open();
+    let folder = dir.0.join("servers/mine");
+    let i = all.create_in(&folder, &server("Mine"), &[("eula.txt", "eula=true\n")]).unwrap();
+    assert!(i.is_portable());
+    let folder = InstanceId::portable(&folder).unwrap().folder().unwrap().to_owned();
+    assert_eq!((i.folder(), i.game()), (folder.as_path(), folder.clone()));
+    assert_eq!(i.own(), folder.join(OURS));
+    assert_eq!(i.id().folder(), Some(folder.as_path()));
+    assert_eq!(i.id().to_string(), "mine");
+    assert_eq!(fs::read_to_string(folder.join("eula.txt")).unwrap(), "eula=true\n");
+    assert!(folder.join("sunset/instance.toml").is_file());
+    // Not one of the data folder's.
+    assert!(ids(&all).is_empty());
+
+    let id = InstanceId::portable(&dir.0.join("servers/../servers/mine")).unwrap();
+    let got = all.get(&id).unwrap();
+    assert_eq!(got.spec().unwrap(), server("Mine"));
+    let claim = got.claim(&store(&dir)).unwrap();
+    claim.commit(&store(&dir), lock("26.1")).unwrap();
+    assert!(folder.join("sunset/instance.lock").is_file());
+    assert!(!folder.join("instance.lock").exists());
+    drop(claim);
+
+    // Found from inside it, but not from beside it.
+    fs::create_dir_all(folder.join("world/region")).unwrap();
+    let around = all.portable_around(&folder.join("world/region")).unwrap().unwrap();
+    assert_eq!(around.id(), &id);
+    assert_eq!(installed(&around), "26.1");
+    assert!(all.portable_around(&dir.0.join("servers")).unwrap().is_none());
+
+    let other = InstanceId::portable(&dir.0.join("servers")).unwrap();
+    let e = all.get(&other).unwrap_err();
+    assert!(matches!(e, Error::Missing(_)), "{e}");
+    assert!(e.to_string().contains("sunset/instance.toml"), "{e}");
+}
+
+#[test]
+fn a_portable_instance_can_be_made_where_a_server_ran() {
+    let dir = Dir::new("taken-over");
+    let all = dir.open();
+    let folder = dir.0.join("old");
+    fs::create_dir_all(folder.join("world")).unwrap();
+    fs::write(folder.join("world/level.dat"), "level").unwrap();
+    fs::write(folder.join("eula.txt"), "eula=false\n").unwrap();
+    let i = all.create_in(&folder, &server("Old"), &[("eula.txt", "eula=true\n")]).unwrap();
+    assert_eq!(fs::read_to_string(folder.join("eula.txt")).unwrap(), "eula=true\n");
+    assert_eq!(fs::read_to_string(folder.join("world/level.dat")).unwrap(), "level");
+    assert_eq!(i.worlds().unwrap().len(), 1);
+    let names: Vec<_> = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names.len(), 3, "nothing unfinished is left: {names:?}");
+
+    // Not twice, and not over a sunset/ of the user's.
+    let e = all.create_in(&folder, &server("Again"), &[]).unwrap_err();
+    assert!(matches!(e, Error::Exists(_)), "{e}");
+    let theirs = dir.0.join("theirs");
+    fs::create_dir_all(theirs.join("sunset")).unwrap();
+    let e = all.create_in(&theirs, &server("Theirs"), &[("eula.txt", "")]).unwrap_err();
+    assert!(matches!(e, Error::Ours(_)), "{e}");
+    assert!(!theirs.join("eula.txt").exists());
+    assert_eq!(fs::read_dir(theirs.join("sunset")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_portable_servers_backups_stay_with_it() {
+    let dir = Dir::new("portable-backups");
+    let folder = dir.0.join("server");
+    let i = dir.open().create_in(&folder, &server("S"), &[]).unwrap();
+    fs::create_dir_all(folder.join("world")).unwrap();
+    fs::write(folder.join("world/level.dat"), "level").unwrap();
+    let claim = i.claim(&store(&dir)).unwrap();
+    let made = claim.back_up(|_| false).unwrap();
+    assert_eq!(made.len(), 1);
+    assert!(made[0].path.starts_with(i.folder().join("sunset/backups/world")));
+    assert!(!dir.0.join("backups").exists());
+
+    // The launcher's folder isn't a world.
+    fs::write(folder.join("server.properties"), "level-name=SUNSET\n").unwrap();
+    let e = i.worlds().unwrap_err();
+    assert!(matches!(e, Error::LevelNameOurs(_)), "{e}");
 }

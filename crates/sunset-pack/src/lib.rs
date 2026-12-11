@@ -81,6 +81,9 @@ pub enum Error {
     NotHttps { path: String, url: String },
     #[error("{0} has nowhere to be downloaded from")]
     NoDownload(String),
+    /// On a server, which may be portable, and has the launcher's files there.
+    #[error("it puts {0:?} in sunset/, which is the launcher's on a server")]
+    Ours(String),
     #[error("{0} is a link")]
     Link(String),
     /// Both can't be installed, on some file systems at least.
@@ -106,7 +109,7 @@ impl Error {
 }
 
 /// Raised when packs are read differently, so that they are read again.
-const PACK_FORMAT: u32 = 1;
+const PACK_FORMAT: u32 = 2;
 
 /// What reading a pack came to, as kept in the store.
 #[derive(Serialize, Deserialize)]

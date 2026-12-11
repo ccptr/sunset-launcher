@@ -115,15 +115,19 @@ impl Launcher {
     /// or page) if given, as [`add`](Self::add) adds one. The first update or
     /// launch installs it. A server is made only if Minecraft's EULA is
     /// accepted when asked ([`Question::Eula`]), and its `eula.txt` says so.
+    /// With `folder`, a server is made portable, in that folder, which may be
+    /// one a server ran in already: its world and mods are kept.
     pub fn create(
         &self,
         spec: Spec,
         pack: Option<String>,
+        folder: Option<PathBuf>,
         on_event: impl Fn(Event) + Send + Sync + 'static,
     ) -> JobHandle<Result<Made, AddError>> {
         let launcher = self.clone();
-        self.jobs()
-            .spawn(None, on_event, move |ctx| add::create(&launcher, spec, pack.as_deref(), ctx))
+        self.jobs().spawn(None, on_event, move |ctx| {
+            add::create(&launcher, spec, pack.as_deref(), folder.as_deref(), ctx)
+        })
     }
 
     /// Adds mods, resource packs, shader packs and a pack from Modrinth to an

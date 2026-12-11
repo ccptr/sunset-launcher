@@ -54,7 +54,7 @@ impl Claim {
             Err(TryLockError::WouldBlock) => return Err(Error::Busy(instance.id)),
             Err(TryLockError::Error(e)) => return Err(file::error(&path)(e)),
         }
-        file::clean(&instance.folder);
+        file::clean(&instance.own);
         let mut claim = Self { instance, _busy: busy, recovered: Vec::new() };
         claim.recovered = claim.carry_out(store)?;
         Ok(claim)

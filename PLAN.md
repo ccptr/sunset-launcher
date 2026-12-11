@@ -115,7 +115,12 @@ with exactly that instance's versions.
 
   - A folder is a portable instance when `sunset/instance.toml` is in it.
     Commands take its path wherever they take an instance id
-    (`sunset launch ./myserver`).
+    (`sunset launch ./myserver`): an argument with a path separator in it, or
+    `.` or `..`, is a path, and anything else an id. Inside, the launcher knows
+    it by the folder, absolute and without links, and shows it by the folder's
+    name.
+  - `sunset new --server --in <dir>` makes one, in a new folder or in one a
+    server ran in already, whose world, mods and `server.properties` are kept.
   - `sunset/` is the one name the launcher keeps for itself: packs, assembling,
     rollback and export leave it alone, and a pack or server folder that has a
     `sunset/` of its own at the top is refused with a clear message.

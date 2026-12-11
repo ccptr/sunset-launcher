@@ -208,6 +208,28 @@ fn reads_a_pack_for_a_server() {
 }
 
 #[test]
+fn a_server_has_no_files_in_the_launchers_folder() {
+    let dir = Dir::new("ours");
+    let store = dir.store();
+    for path in ["server-overrides/sunset/instance.toml", "overrides/Sunset/x"] {
+        let bytes = mrpack(&index(&[], FABRIC), &[(path, b"x")]);
+        let read = read_mrpack(Cursor::new(bytes.clone()), &store, Side::Server);
+        assert!(matches!(read, Err(Error::Ours(_))), "{path}: {read:?}");
+        // A client's isn't.
+        if path.starts_with("overrides/") {
+            read_mrpack(Cursor::new(bytes), &store, Side::Client).unwrap();
+        }
+    }
+    let downloaded = file("sunset/x.json", "x", None);
+    let bytes = mrpack(&index(&[downloaded], FABRIC), &[]);
+    let read = read_mrpack(Cursor::new(bytes), &store, Side::Server);
+    assert!(matches!(read, Err(Error::Ours(_))), "{read:?}");
+    // Nor a file whose name only starts like it.
+    let bytes = mrpack(&index(&[], FABRIC), &[("overrides/sunset.txt", b"x")]);
+    read_mrpack(Cursor::new(bytes), &store, Side::Server).unwrap();
+}
+
+#[test]
 fn each_side_is_read_once() {
     let dir = Dir::new("sides-once");
     let store = dir.store();

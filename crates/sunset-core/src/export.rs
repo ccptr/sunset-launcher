@@ -26,8 +26,9 @@ use crate::update::{self, UpdateError};
 
 /// What the launcher puts at the top of the folder, so the instance's are left
 /// out. Its `eula.txt` is accepted for whoever runs the server only if the
-/// export says so.
-const OURS: [&str; 5] = ["libraries", "versions", "start.sh", "start.bat", "eula.txt"];
+/// export says so. A portable server's own files are in `sunset/`.
+const OURS: [&str; 6] =
+    ["libraries", "versions", "start.sh", "start.bat", "eula.txt", sunset_instance::OURS];
 /// What a server writes for itself, which isn't copied: what it printed, and
 /// what Fabric works out when it starts.
 const ITS_OWN: [&str; 3] = ["logs", "crash-reports", ".fabric"];
@@ -68,6 +69,9 @@ pub enum ExportError {
     Instance(sunset_instance::Error),
     #[error("{} is there already", .0.display())]
     Exists(PathBuf),
+    /// It would be copied into itself.
+    #[error("{} is in the instance's game folder", .0.display())]
+    Inside(PathBuf),
     #[error("the instance isn't installed yet: update or launch it first")]
     NotInstalled,
     #[error(transparent)]
@@ -112,6 +116,9 @@ pub(crate) fn export(
 ) -> Result<Exported, ExportError> {
     if fs::symlink_metadata(to).is_ok() {
         return Err(ExportError::Exists(to.to_owned()));
+    }
+    if inside(to, &claim.game()) {
+        return Err(ExportError::Inside(to.to_owned()));
     }
     let spec = claim.spec()?;
     let installed = claim.lock()?.ok_or(ExportError::NotInstalled)?;
@@ -252,6 +259,17 @@ fn for_server(
     };
     update::download(launcher, &known, &update::files(&resolved), ctx)?;
     Ok((server, resolved))
+}
+
+/// Whether `path`, which isn't there, would be in `folder`: its nearest folder
+/// that is there, as it really is.
+fn inside(path: &Path, folder: &Path) -> bool {
+    let Ok(folder) = folder.canonicalize() else { return false };
+    let there = path.ancestors().skip(1).find_map(|above| match above.as_os_str().is_empty() {
+        true => Path::new(".").canonicalize().ok(),
+        false => above.canonicalize().ok(),
+    });
+    there.is_some_and(|there| there.starts_with(folder))
 }
 
 /// What the server is, for the start scripts.

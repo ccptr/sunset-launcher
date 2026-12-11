@@ -312,3 +312,19 @@ fn cancelling_stops_a_server() {
     assert_eq!(exited(&played), Some(0), "it stopped by itself");
     assert_eq!(lines(&rx.try_iter().collect::<Vec<_>>()), ["ran stop"]);
 }
+
+#[test]
+#[cfg(unix)]
+fn a_portable_server_runs_in_its_folder() {
+    let (t, server) = (portable_on_26_1(), Server::new());
+    serve_games(&t, &server);
+    java(&t, "#!/bin/sh\npwd -P\nls mods\nexit 0\n");
+    let (played, events) = launch(&t, None);
+    assert_eq!(exited(&played.unwrap()), Some(0));
+    let folder = fs::canonicalize(t.folder.join("server")).unwrap();
+    assert_eq!(lines(&events), [folder.to_str().unwrap(), "lib-1.jar", "zoom-1.jar"]);
+    let logs: Vec<_> = fs::read_dir(folder.join("sunset/logs")).unwrap().collect();
+    assert_eq!(logs.len(), 1);
+    assert!(!folder.join("logs").exists(), "the server's own, if it writes any");
+    assert!(!t.folder.join("data/instances/server").exists());
+}

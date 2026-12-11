@@ -190,7 +190,7 @@ fn instances_are_made_with_their_pack() {
     let mut spec = t.spec();
     spec.name = "Packed".into();
     spec.loader = None;
-    let made = t.launcher.create(spec.clone(), Some("fabulously".into()), |_| {});
+    let made = t.launcher.create(spec.clone(), Some("fabulously".into()), None, |_| {});
     let made = made.wait().unwrap().unwrap();
     let pack = made.pack.unwrap();
     assert_eq!((pack.loader, pack.follows), (Some(Loader::Fabric), true));
@@ -201,7 +201,7 @@ fn instances_are_made_with_their_pack() {
 
     // A mod isn't a pack, and nothing is made.
     spec.name = "Not packed".into();
-    let error = t.launcher.create(spec, Some("sodium".into()), |_| {}).wait().unwrap();
+    let error = t.launcher.create(spec, Some("sodium".into()), None, |_| {}).wait().unwrap();
     assert!(matches!(error, Err(AddError::NotAPack { .. })), "{error:?}");
     assert_eq!(t.launcher.instances().list().unwrap().len(), 2);
 }
@@ -221,7 +221,7 @@ fn a_server_is_made_once_its_eula_is_accepted() {
                 }
             }
         };
-        t.launcher.create(spec.clone(), None, on_event).wait().unwrap()
+        t.launcher.create(spec.clone(), None, None, on_event).wait().unwrap()
     };
     for answer in [Some(false), None] {
         let error = make(answer);
@@ -235,9 +235,36 @@ fn a_server_is_made_once_its_eula_is_accepted() {
     // A client isn't asked.
     let mut spec = t.spec();
     spec.name = "Client".into();
-    let made = t.launcher.create(spec, None, |event: Event| {
+    let made = t.launcher.create(spec, None, None, |event: Event| {
         assert!(!matches!(event.kind, EventKind::Question(_)), "{event:?}");
     });
     let made = made.wait().unwrap().unwrap();
     assert!(!made.folder.join("game/eula.txt").exists());
+}
+
+#[test]
+fn a_server_is_made_in_a_folder_of_its_own() {
+    let t = Test::new(&[]);
+    let accept = |event: Event| {
+        if let EventKind::Question(Question::Eula(ask)) = event.kind {
+            ask.answer(true);
+        }
+    };
+    let folder = t.folder.join("my server");
+    let error = t.launcher.create(t.spec(), None, Some(folder.clone()), accept).wait().unwrap();
+    assert!(matches!(error, Err(AddError::PortableClient)), "{error:?}");
+    assert!(!folder.exists());
+
+    let mut spec = t.spec();
+    spec.game.side = Side::Server;
+    let made = t.launcher.create(spec, None, Some(folder.clone()), accept).wait().unwrap();
+    let made = made.unwrap();
+    let id = sunset_instance::InstanceId::portable(&folder).unwrap();
+    let real = id.folder().unwrap();
+    assert_eq!((made.folder.as_path(), &made.id), (real, &id));
+    assert!(std::fs::read_to_string(folder.join("eula.txt")).unwrap().ends_with("eula=true\n"));
+    assert!(folder.join("sunset/instance.toml").is_file());
+    let instance = t.launcher.instances().get(&made.id).unwrap();
+    assert_eq!(instance.spec().unwrap().game.side, Side::Server);
+    assert_eq!(t.launcher.instances().list().unwrap().len(), 1, "it isn't in the data folder");
 }

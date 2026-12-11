@@ -102,7 +102,7 @@ fn make(launcher: &Launcher, new: args::New) -> Result<ExitCode, Fail> {
         backups: BackupSpec::default(),
     };
     let (on_event, events) = events();
-    let job = launcher.create(spec, new.pack, on_event);
+    let job = launcher.create(spec, new.pack, None, on_event);
     let answers = Answers { accept_eula: new.accept_eula, ..Answers::default() };
     let made = follow(job, events, &answers)??;
     let id = made.id;
@@ -136,7 +136,7 @@ fn list(launcher: &Launcher) -> Result<ExitCode, Fail> {
             (Ok(spec), Ok(None)) => format!("{}  not installed yet", name(&spec)),
             (Err(error), _) | (_, Err(error)) => format!("can't be read: {error}"),
         };
-        println!("{:<20} {about}", id.as_str());
+        println!("{:<20} {about}", id.to_string());
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -191,7 +191,7 @@ fn loader(launcher: &Launcher, set: args::SetLoader) -> Result<ExitCode, Fail> {
     let job = launcher.set_loader(id.clone(), loader, on_event);
     let answers = Answers::default();
     let set = follow(job, events, &answers)??;
-    println!("{}", print::loader_set(id.as_str(), &set));
+    println!("{}", print::loader_set(&id.to_string(), &set));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -200,7 +200,10 @@ fn pack(launcher: &Launcher, pack: args::Pack) -> Result<ExitCode, Fail> {
     match pack.action.unwrap_or(PackAction::Show) {
         PackAction::Show => {
             let instance = launcher.instances().get(&id)?;
-            println!("{}", print::pack(id.as_str(), &instance.spec()?, instance.lock()?.as_ref()));
+            println!(
+                "{}",
+                print::pack(&id.to_string(), &instance.spec()?, instance.lock()?.as_ref())
+            );
         }
         PackAction::Optional { which } => {
             // An update installs them all then; here that would undo choices.
@@ -235,7 +238,7 @@ fn pack(launcher: &Launcher, pack: args::Pack) -> Result<ExitCode, Fail> {
             let (on_event, events) = events();
             let job = launcher.remove_pack(id.clone(), on_event);
             match follow(job, events, &Answers::default())?? {
-                Some(removed) => println!("{}", print::pack_removed(id.as_str(), &removed)),
+                Some(removed) => println!("{}", print::pack_removed(&id.to_string(), &removed)),
                 None => println!("{id} has no modpack: nothing changed."),
             }
         }
@@ -262,7 +265,7 @@ fn update(launcher: &Launcher, update: args::Update) -> Result<ExitCode, Fail> {
         let (on_event, events) = events();
         let job = launcher.update(id.clone(), on_event);
         match follow(job, events, &answers)? {
-            Ok(updated) => println!("{}", print::updated(id.as_str(), &updated)),
+            Ok(updated) => println!("{}", print::updated(&id.to_string(), &updated)),
             Err(error) => {
                 eprintln!("error: {id} can't be updated: {error}");
                 failed = true;
@@ -311,7 +314,7 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
         played => played?,
     };
     match &played.update {
-        Some(Ok(updated)) => eprintln!("{}", print::updated(launch.instance.as_str(), updated)),
+        Some(Ok(updated)) => eprintln!("{}", print::updated(&launch.instance.to_string(), updated)),
         Some(Err(error)) => eprintln!("The update failed, so it was played as it was: {error}"),
         None => {}
     }
@@ -349,7 +352,7 @@ fn export(launcher: &Launcher, export: args::Export) -> Result<ExitCode, Fail> {
         }
         exported => exported?,
     };
-    println!("{}", print::exported(id.as_str(), &exported, export.accept_eula));
+    println!("{}", print::exported(&id.to_string(), &exported, export.accept_eula));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -359,7 +362,7 @@ fn rollback(launcher: &Launcher, rollback: args::Rollback) -> Result<ExitCode, F
     let job = launcher.rollback(id.clone(), on_event);
     let answers = Answers { backups: &rollback.backups, ..Answers::default() };
     let rolled_back = follow(job, events, &answers)??;
-    println!("{}", print::rolled_back(id.as_str(), &rolled_back));
+    println!("{}", print::rolled_back(&id.to_string(), &rolled_back));
     Ok(match rolled_back {
         RolledBack::Done(_) => ExitCode::SUCCESS,
         RolledBack::NotBackedUp(_) | RolledBack::Unanswered => ExitCode::FAILURE,

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use sunset_types::{FileName, Side};
 
-use crate::{Backup, Error, Instance, file, nbt, properties};
+use crate::{Backup, Error, Instance, OURS, file, nbt, properties};
 
 /// A server's settings, which are the user's: only `level-name` is read.
 pub(crate) const SERVER_PROPERTIES: &str = "server.properties";
@@ -106,6 +106,8 @@ impl Instance {
         };
         let name = name.unwrap_or_else(|| DEFAULT_LEVEL.to_owned());
         match name.parse::<FileName>() {
+            // Any server may be portable, or exported into a folder that is.
+            Ok(_) if name.eq_ignore_ascii_case(OURS) => Err(Error::LevelNameOurs(name)),
             Ok(_) => Ok(name),
             Err(_) => Err(Error::LevelName(name)),
         }

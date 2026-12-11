@@ -365,6 +365,16 @@ impl Drop for Test {
 
 impl Test {
     pub fn new(mods: &[&str]) -> Self {
+        Self::make(mods, false)
+    }
+
+    /// With a portable server, in `server/` of its folder, whose EULA is
+    /// accepted.
+    pub fn portable(mods: &[&str]) -> Self {
+        Self::make(mods, true)
+    }
+
+    fn make(mods: &[&str], portable: bool) -> Self {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let name = format!("sunset-core-{}-{count}", std::process::id());
@@ -380,7 +390,7 @@ impl Test {
             account: None,
             game: GameSpec {
                 runtime: "java".into(),
-                side: Side::Client,
+                side: if portable { Side::Server } else { Side::Client },
                 policy: GamePolicy::LatestRelease,
                 version: None,
                 april_fools: false,
@@ -398,7 +408,14 @@ impl Test {
             updates: UpdateSpec::default(),
             backups: BackupSpec::default(),
         };
-        let instance = launcher.instances().create(&spec).unwrap();
+        let instances = launcher.instances();
+        let instance = match portable {
+            true => {
+                instances.create_in(&folder.join("server"), &spec, &[("eula.txt", "eula=true\n")])
+            }
+            false => instances.create(&spec),
+        };
+        let instance = instance.unwrap();
         Self { folder, fake, launcher, instance }
     }
 
@@ -481,7 +498,15 @@ pub fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// `zoom` needs `lib`, and both have a version for 26.1.
 pub fn on_26_1() -> Test {
-    let t = Test::new(&["zoom"]);
+    on_26_1_in(Test::new(&["zoom"]))
+}
+
+/// The same, for a portable server.
+pub fn portable_on_26_1() -> Test {
+    on_26_1_in(Test::portable(&["zoom"]))
+}
+
+fn on_26_1_in(t: Test) -> Test {
     let mut now = t.fake.now();
     now.games = vec!["26.1"];
     now.add("lib", 1, "26.1", &[]);

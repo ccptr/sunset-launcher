@@ -192,7 +192,7 @@ pub(crate) fn launch(
     let runtime = runtime(launcher, claim, &spec, &lock)?;
     let prepared = prepare(launcher, ctx, |launch_ctx| runtime.prepare(launch_ctx))?;
 
-    let log = log_path(&claim.folder().join("logs"));
+    let log = log_path(&claim.own().join("logs"));
     let send = ctx.sender();
     let on_line = move |line: &Line| send(EventKind::Line(line.clone()));
     let mut game = prepared.command(session.as_ref()).spawn(&log, on_line)?;
@@ -290,7 +290,7 @@ fn runtime(
         java,
         options,
         game_dir: claim.game(),
-        natives: claim.folder().join("natives"),
+        natives: claim.own().join("natives"),
     })
 }
 

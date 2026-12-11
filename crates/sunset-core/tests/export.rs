@@ -260,6 +260,35 @@ fn a_server_is_exported_with_its_world() {
 }
 
 #[test]
+fn a_portable_server_is_exported_without_its_launcher_files() {
+    let (t, server) = (portable_on_26_1(), Server::new());
+    serve_games(&t, &server);
+    t.changed();
+    let game = t.instance.game();
+    fs::create_dir_all(game.join("world")).unwrap();
+    fs::write(game.join("world/level.dat"), "level").unwrap();
+    let to = t.folder.join("exported");
+    let exported = export(&t, &to, false).unwrap();
+    let expected = [
+        "mods/lib-1.jar",
+        "mods/zoom-1.jar",
+        "start.bat",
+        "start.sh",
+        "versions/26.1/server-26.1.jar",
+        "world/level.dat",
+    ];
+    assert_eq!(files(&to), expected);
+    assert_eq!(exported.left_out, ["eula.txt", "sunset"]);
+
+    // Not into itself.
+    for inside in [game.join("exports/server"), game.join("world/server")] {
+        let error = export(&t, &inside, false).unwrap_err();
+        assert!(matches!(&error, ExportError::Inside(path) if *path == inside), "{error}");
+    }
+    assert!(!game.join("exports").exists());
+}
+
+#[test]
 fn nothing_is_left_of_an_export_that_fails() {
     let (t, server) = (on_26_1(), Server::new());
     serve_games(&t, &server);

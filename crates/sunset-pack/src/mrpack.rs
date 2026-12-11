@@ -17,6 +17,9 @@ use crate::{Entry, Error, MAX_UNPACKED, Origin, Pack, PackLoader};
 const INDEX: &str = "modrinth.index.json";
 /// Where a server says its EULA was accepted, in capitals.
 const EULA: &str = "EULA.TXT";
+/// What a portable server has the launcher's files in (`sunset_instance::OURS`),
+/// in capitals.
+const OURS: &str = "SUNSET";
 /// Longest index that is read.
 const MAX_INDEX: u64 = 16 << 20;
 
@@ -218,6 +221,9 @@ impl Pack {
                 None => self.left_out.push(path.to_owned()),
             }
             return Ok(());
+        }
+        if side == Side::Server && first.to_uppercase() == OURS {
+            return Err(Error::Ours(path.to_owned()));
         }
         // Whoever runs the server accepts the EULA, not the pack.
         if side == Side::Server && rest.is_empty() && first.to_uppercase() == EULA {

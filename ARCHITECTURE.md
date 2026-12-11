@@ -92,10 +92,32 @@ work between the store and instances.
       mods/                      assembled at launch, never the source of truth
   backups/<instance>/<world>/<timestamp>.tar.zst
   accounts.toml                  the accounts added, and the default one; no tokens
+<anywhere>/<folder>/             a portable server: the server's own folder, where it runs
+  sunset/                        instance.toml, the lock and the rest, as in instances/<id>/
+    logs/
+    backups/<world>/<timestamp>.tar.zst
+  server.properties, mods/, world/…  what is in game/ for any other instance
 <config>/settings.toml           launcher settings: [java], [updates] and [backups] as in
                                  instance.toml, which overrides each setting; the
                                  CurseForge key. Read once, at start, never written
 ```
+
+A **portable** server lives in a folder of its choosing instead of
+`instances/<id>/`, which is also its game directory, so it has no `game/`; the
+launcher's files for it, its logs and its world backups go in `sunset/` at the
+top, so they go with the folder when it's moved or copied. It's found by its
+folder (absolute and without links, so that a folder is one instance however
+it's reached), and shown by the folder's name. Jars, libraries, the store and
+`meta/` stay in the data folder, as for every instance. It's made in an empty
+folder, a new one, or one a server ran in already, whose world and mods are
+then kept: everything else is written first and `sunset/` last, renamed into
+place, so the folder is an instance only once that is there. A folder with a
+`sunset/` already is refused, whether it's an instance or the user's. Only
+servers can be portable for now.
+
+`sunset/` is the launcher's on every server, as any server may be portable or
+exported into a folder that is: a pack read for a server can't have files there,
+and a `level-name` of `sunset` is an error.
 
 The launcher's own tokens go in the OS keyring (Secret Service, Windows Credential
 Manager, macOS Keychain); Prism's stay in Prism's file. When there's no keyring, the launcher warns and stores the refresh
@@ -639,7 +661,8 @@ store as they're read. A `.mrpack` is read like this:
 - **`mods/`.** A `.jar` directly in it is one of the pack's mods. Anything else
   there (a readme, a folder) is left out and reported: the loader wouldn't read
   it, and `mods/` is assembled by the launcher.
-- **Refused:** a path a pack can't have (see [Pack files](#pack-files)), two files
+- **Refused:** a path a pack can't have (see [Pack files](#pack-files)), on a
+  server anything in `sunset/` (see Storage), two files
   in each other's place, a link, a file to download with no SHA-512 or with a link
   that isn't HTTPS, a loader the launcher can't install, more than one loader, and
   more than 8 GiB unpacked in all.
@@ -883,10 +906,11 @@ versions the lock has, as installed: it doesn't update first.
   clients, which are left out and reported, so the pack's server files stay. The
   instance doesn't change.
 - **Left out and reported:** what the instance (or its pack) has where the
-  launcher's own files go (`libraries`, `versions`, `start.sh`, `start.bat`) and
-  `eula.txt`. Whoever runs the server accepts the EULA there, unless the export is
+  launcher's own files go (`libraries`, `versions`, `start.sh`, `start.bat`,
+  `sunset`) and `eula.txt`. Whoever runs the server accepts the EULA there, unless the export is
   told to accept it, and then it writes one that says so and when.
-- **All or nothing.** The folder can't be there already. It's made beside where it
+- **All or nothing.** The folder can't be there already, nor be inside the
+  instance's game directory, which would be copied into itself. It's made beside where it
   goes, under a name of the launcher's, and renamed into place once finished; a
   failure or cancelling removes it.
 
@@ -903,7 +927,8 @@ it starts until the game has ended:
    the lock says, not the spec: the loader's kind is in the lock for that.
    What Mojang and Fabric say about the version comes from `meta/` when they
    can't be reached (see Network).
-4. Each launch's log is `logs/<UTC time>.log`. Lines also go to the front end as
+4. Each launch's log is `logs/<UTC time>.log`, in the instance's folder or a
+   portable one's `sunset/`. Lines also go to the front end as
    events, and so does the game's ending, before an update made after it.
 5. Cancelling the job while the game runs ends the game.
 

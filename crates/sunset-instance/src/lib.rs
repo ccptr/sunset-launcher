@@ -26,7 +26,7 @@ pub use backup::{Backup, NotBackedUp};
 pub use claim::Claim;
 pub use export::place_lock;
 pub use id::InstanceId;
-pub use instance::{Instance, Instances};
+pub use instance::{Instance, Instances, OURS};
 pub use pack::{Kept, WhyKept};
 pub use restore::{Current, Restored};
 use sunset_store::{Health, Store};
@@ -41,8 +41,15 @@ pub enum Error {
     Toml { path: PathBuf, source: Box<toml::de::Error> },
     #[error("{} was written by a newer launcher (format {format})", path.display())]
     Newer { path: PathBuf, format: u32 },
-    #[error("there is no instance {0}")]
+    #[error("{}", missing(.0))]
     Missing(InstanceId),
+    /// Where a portable instance was to be made.
+    #[error("{} is an instance already", .0.display())]
+    Exists(PathBuf),
+    /// Where a portable instance was to be made, which has a folder of that
+    /// name that isn't the launcher's.
+    #[error("{} has a folder {OURS}/ of its own, where the launcher would keep its files", .0.display())]
+    Ours(PathBuf),
     #[error("{0} is being used by another launcher or job")]
     Busy(InstanceId),
     #[error("it was cancelled")]
@@ -75,6 +82,15 @@ pub enum Error {
          in the server's folder can be backed up"
     )]
     LevelName(String),
+    #[error("server.properties has level-name={0:?}, which is where the launcher keeps its files")]
+    LevelNameOurs(String),
+}
+
+fn missing(id: &InstanceId) -> String {
+    match id.folder() {
+        Some(folder) => format!("{} has no instance: no {OURS}/instance.toml", folder.display()),
+        None => format!("there is no instance {id}"),
+    }
 }
 
 /// A file that has to be downloaded again, or imported if it's a local one.

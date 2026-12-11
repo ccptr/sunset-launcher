@@ -1,17 +1,48 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use sunset_types::{FileName, ParseError};
 
-/// The name of an instance's folder. Unlike the instance's own name, it never
-/// changes unless the user renames the folder.
+/// Which instance: the name of its folder in `<data>/instances`, or for a
+/// portable one, its folder. Unlike the instance's own name, it never changes
+/// unless the user renames or moves the folder.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct InstanceId(FileName);
+pub struct InstanceId(Kind);
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Kind {
+    Named(FileName),
+    /// Absolute and without links, so that a folder has one id however it's
+    /// reached.
+    Portable(PathBuf),
+}
 
 impl InstanceId {
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
+    /// A portable instance's, from its folder, which has to be there. Whether
+    /// there is an instance in it is for [`Instances::get`] to say.
+    ///
+    /// [`Instances::get`]: crate::Instances::get
+    pub fn portable(folder: &Path) -> io::Result<Self> {
+        Ok(Self(Kind::Portable(real(folder)?)))
+    }
+
+    /// The name of its folder in `<data>/instances`; `None` for a portable one.
+    pub fn name(&self) -> Option<&str> {
+        match &self.0 {
+            Kind::Named(name) => Some(name.as_str()),
+            Kind::Portable(_) => None,
+        }
+    }
+
+    /// A portable one's folder.
+    pub fn folder(&self) -> Option<&Path> {
+        match &self.0 {
+            Kind::Named(_) => None,
+            Kind::Portable(folder) => Some(folder),
+        }
     }
 
     /// The first ids to try for a new instance, best first.
@@ -27,9 +58,16 @@ impl InstanceId {
     }
 }
 
+/// Shown by its name, or a portable one by its folder's.
 impl fmt::Display for InstanceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        match &self.0 {
+            Kind::Named(name) => name.fmt(f),
+            Kind::Portable(folder) => match folder.file_name() {
+                Some(name) => name.to_string_lossy().fmt(f),
+                None => folder.display().fmt(f),
+            },
+        }
     }
 }
 
@@ -40,9 +78,28 @@ impl FromStr for InstanceId {
         let error = || ParseError { what: "instance id", value: s.to_owned() };
         match s.starts_with('.') {
             true => Err(error()),
-            false => s.parse().map(Self).map_err(|_| error()),
+            false => s.parse().map(|name| Self(Kind::Named(name))).map_err(|_| error()),
         }
     }
+}
+
+/// `path`, absolute and without links. On Windows without `\\?\` when
+/// it can, as not every program takes such a path, the game included.
+pub(crate) fn real(path: &Path) -> io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    #[cfg(windows)]
+    {
+        // A drive's path, short enough to do without.
+        let text = real.to_str().unwrap_or("");
+        let drive = text.get(4..).filter(|rest| {
+            let rest = rest.as_bytes();
+            rest.len() >= 3 && rest[0].is_ascii_alphabetic() && rest[1..3] == *b":\\"
+        });
+        if let Some(drive) = drive.filter(|d| text.starts_with(r"\\?\") && d.len() < 260) {
+            return Ok(PathBuf::from(drive));
+        }
+    }
+    Ok(real)
 }
 
 /// A folder name that works everywhere.
@@ -98,9 +155,24 @@ mod tests {
 
     #[test]
     fn ids_are_folders() {
-        assert_eq!("My Copy".parse::<InstanceId>().unwrap().as_str(), "My Copy");
+        assert_eq!("My Copy".parse::<InstanceId>().unwrap().name(), Some("My Copy"));
         for id in ["", ".", "..", ".hidden", "a/b", "a\\b", "C:"] {
             assert!(id.parse::<InstanceId>().is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn portable_ids_are_real_folders() {
+        let folder = std::env::temp_dir().join(format!("sunset-id-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("server")).unwrap();
+        let id = InstanceId::portable(&folder.join("server")).unwrap();
+        assert_eq!(InstanceId::portable(&folder.join("server/../server/.")).unwrap(), id);
+        assert_eq!((id.to_string().as_str(), id.name()), ("server", None));
+        assert!(id.folder().unwrap().is_absolute());
+        // Not a verbatim path, which the game wouldn't take.
+        assert!(!id.folder().unwrap().to_string_lossy().starts_with(r"\\?\"));
+        assert_ne!(id, "server".parse().unwrap());
+        assert!(InstanceId::portable(&folder.join("missing")).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
