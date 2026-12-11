@@ -100,12 +100,15 @@ with exactly that instance's versions.
     any particular place; on another machine the launcher downloads what's
     missing from the lock. A folder that runs without the launcher is what
     export makes.
-  - Not decided yet: where world backups go (proposed: `<data>/backups/`, under
-    a name made from the folder's path, so the server's folder doesn't fill up
-    with archives); whether `sunset list` shows portable servers, which means
-    the launcher keeping a list of them; whether clients can be portable too;
-    and whether an export writes `sunset/` too, so that `sunset launch` runs the
-    exported folder as a portable server.
+  - World backups go in the data folder, under `<data>/backups/` with a name
+    made from the folder's path, so the server's folder doesn't fill up with
+    archives.
+  - `sunset list` shows a portable server when the current directory is its
+    folder or anywhere inside it, found by looking upward for
+    `sunset/instance.toml`. The launcher keeps no list of portable servers.
+  - Not decided yet: whether clients can be portable too, and whether an export
+    writes `sunset/` too, so that `sunset launch` runs the exported folder as a
+    portable server.
 
 ## Core idea: "track latest, drop what doesn't fit"
 
