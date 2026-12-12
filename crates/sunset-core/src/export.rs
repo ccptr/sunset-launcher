@@ -13,7 +13,7 @@ use std::time::UNIX_EPOCH;
 use sunset_instance::{Claim, make_portable, place_lock};
 use sunset_resolve::{Blocker, Plan, resolve};
 use sunset_types::{
-    GamePolicy, Group, Loader, LoaderPolicy, LoaderSpec, Lock, PackPolicy, PackSpec, Side, Spec,
+    GamePolicy, Group, LoaderPolicy, LoaderSpec, Lock, PackPolicy, PackSpec, Side, Spec,
     VersionPolicy,
 };
 
@@ -21,16 +21,15 @@ use crate::Launcher;
 use crate::add::eula;
 use crate::catalog::Known;
 use crate::jobs::{EventKind, JobCtx, Step};
-use crate::launch::{self, LaunchError};
+use crate::launch::LaunchError;
+use crate::standalone::{self, about};
 use crate::update::{self, UpdateError};
 
 /// What the launcher puts at the top of a folder it starts, so the instance's
 /// are left out. Its `eula.txt` is accepted for whoever runs the server only if
-/// the export says so. A portable server's own files are in `sunset/`.
+/// the export says so. A portable server's own files are in `sunset/`. A
+/// standalone one has its jars there too, [`sunset_launch::JARS`].
 const OURS: [&str; 4] = ["start.sh", "start.bat", "eula.txt", sunset_instance::OURS];
-/// The same for a standalone folder, which has the jars too.
-const OURS_STANDALONE: [&str; 6] =
-    ["libraries", "versions", "start.sh", "start.bat", "eula.txt", sunset_instance::OURS];
 /// What a server writes for itself, which isn't copied: what it printed, and
 /// what Fabric works out when it starts.
 const ITS_OWN: [&str; 3] = ["logs", "crash-reports", ".fabric"];
@@ -60,7 +59,7 @@ pub struct ExportOptions {
     pub config: bool,
     /// Pin the game, the loader, the pack and the mods in the folder's
     /// `instance.toml` to the versions the instance has installed. Without it,
-    /// it follows what the instance does. Not for a standalone export yet.
+    /// it follows what the instance does.
     pub pin: bool,
 }
 
@@ -76,7 +75,9 @@ pub enum ExportKind {
     /// launcher first starts it, online, as a new instance is: with what is
     /// newest then, as the instance's policies allow, unless it's pinned.
     Online,
-    /// A folder that runs with Java alone, without the launcher.
+    /// A portable server that runs with Java alone, without the launcher, as
+    /// well as with it: its jars and start scripts are in it too, which the
+    /// launcher keeps as its lock has it (`standalone = true`).
     Standalone,
 }
 
@@ -158,9 +159,6 @@ pub(crate) fn export(
         ExportKind::Standalone if options.binary.is_some() => {
             return Err(ExportError::Unfit("a standalone export runs without the launcher"));
         }
-        ExportKind::Standalone if options.pin => {
-            return Err(ExportError::Unfit("a standalone export has no instance.toml to pin yet"));
-        }
         ExportKind::Online if options.accept_eula || options.config => {
             return Err(ExportError::Unfit(
                 "an online export has nothing but sunset/: no eula.txt, and no config/",
@@ -184,7 +182,7 @@ pub(crate) fn export(
         (true, Some(lock)) => pinned(&spec, lock),
         (true, None) => return Err(ExportError::NotInstalled),
     };
-    let written = portable(written);
+    let written = portable(written, kind == ExportKind::Standalone);
     if kind == ExportKind::Online {
         ctx.send(EventKind::Step(Step::Exporting));
         let part = Part::beside(to)?;
@@ -206,20 +204,14 @@ pub(crate) fn export(
         Side::Client => for_server(launcher, &spec, &installed, ctx)?,
     };
 
-    let mut standalone = None;
+    let mut server = None;
     if kind == ExportKind::Standalone {
         ctx.send(EventKind::Step(Step::Preparing));
-        let files = launch::game_files(launcher, &spec, &lock)?;
-        let java = launcher.settings().java(&spec);
-        standalone = Some(launch::prepare(launcher, ctx, |c| files.server_folder(&java, c))?);
+        let folder = standalone::server_folder(launcher, &spec, &lock, ctx)?;
+        // Before anything is copied, as it can fail.
+        folder.start_bat(&about(&lock)).map_err(LaunchError::Prepare)?;
+        server = Some(folder);
     }
-    let about = about(&lock);
-    let (start_sh, start_bat) = match &standalone {
-        Some(server) => {
-            (server.start_sh(&about), server.start_bat(&about).map_err(LaunchError::Prepare)?)
-        }
-        None => (launcher_sh(&about), launcher_bat(&about)),
-    };
 
     ctx.send(EventKind::Step(Step::Exporting));
     let part = Part::beside(to)?;
@@ -229,11 +221,13 @@ pub(crate) fn export(
         let top = path.split('/').next().unwrap_or(path);
         names.iter().any(|n| top.eq_ignore_ascii_case(n))
     };
-    let ours: &[&str] = match kind {
-        ExportKind::Standalone => &OURS_STANDALONE,
-        _ => &OURS,
+    // A standalone server's jars are either placed afresh, or not wanted.
+    let jars: &[&str] = match kind == ExportKind::Standalone || standalone::is_standalone(&spec) {
+        true => &sunset_launch::JARS,
+        false => &[],
     };
-    let leave_out = |path: &str| top_is(ours, path) || top_is(&ITS_OWN, path);
+    let leave_out =
+        |path: &str| top_is(&OURS, path) || top_is(jars, path) || top_is(&ITS_OWN, path);
     let left_out = match side {
         Side::Server => {
             claim.assemble(launcher.store())?;
@@ -256,48 +250,42 @@ pub(crate) fn export(
         }
     };
 
-    if let Some(server) = &standalone {
-        let of = server.files.len();
-        ctx.send(EventKind::Progress { done: 0, of });
-        for (done, (from, inside)) in server.files.iter().enumerate() {
-            if !go_on() {
-                return Err(ExportError::Cancelled);
-            }
-            let mut path = part.0.clone();
-            path.extend(inside.split('/'));
-            if let Some(folder) = path.parent() {
-                fs::create_dir_all(folder).map_err(file_error(folder))?;
-            }
-            // A reflink where the file system has them.
-            fs::copy(from, &path).map_err(file_error(from))?;
-            ctx.send(EventKind::Progress { done: done + 1, of });
-        }
-    }
-    let sh = part.0.join("start.sh");
-    fs::write(&sh, start_sh).map_err(file_error(&sh))?;
-    executable(&sh)?;
-    let bat = part.0.join("start.bat");
-    fs::write(&bat, start_bat).map_err(file_error(&bat))?;
     if options.accept_eula {
         let path = part.0.join("eula.txt");
         fs::write(&path, eula("when this server was exported")).map_err(file_error(&path))?;
     }
-    if standalone.is_none() {
-        make_portable(&part.0, &written, Some(&**claim), Some(&lock))?;
-        copy_binary(&part.0, options.binary.as_deref())?;
+    make_portable(&part.0, &written, Some(&**claim), Some(&lock))?;
+    match &server {
+        Some(server) => {
+            if !go_on() {
+                return Err(ExportError::Cancelled);
+            }
+            let own = part.0.join(sunset_instance::OURS);
+            standalone::place(server, &lock, &part.0, &own)?;
+        }
+        None => {
+            let about = about(&lock);
+            let sh = part.0.join("start.sh");
+            fs::write(&sh, launcher_sh(&about)).map_err(file_error(&sh))?;
+            executable(&sh)?;
+            let bat = part.0.join("start.bat");
+            fs::write(&bat, launcher_bat(&about)).map_err(file_error(&bat))?;
+            copy_binary(&part.0, options.binary.as_deref())?;
+        }
     }
     if !go_on() {
         return Err(ExportError::Cancelled);
     }
     part.finish(to)?;
-    let java = standalone.map(|server| server.java);
+    let java = server.map(|server| server.java.major_version);
     Ok(Exported { folder: to.to_owned(), kind, lock: Some(lock), java, left_out })
 }
 
 /// The spec as it goes to another computer, where the user's own Java may not
-/// be.
-fn portable(mut spec: Spec) -> Spec {
+/// be, standalone or not.
+fn portable(mut spec: Spec, standalone: bool) -> Spec {
     spec.java.path = None;
+    spec.game.standalone = standalone;
     spec
 }
 
@@ -446,21 +434,6 @@ fn inside(path: &Path, folder: &Path) -> bool {
         false => above.canonicalize().ok(),
     });
     there.is_some_and(|there| there.starts_with(folder))
-}
-
-/// What the server is, for the start scripts.
-fn about(lock: &Lock) -> String {
-    let game = format!("Minecraft {} server", lock.game.version);
-    match &lock.loader {
-        None => game,
-        Some(loader) => {
-            let kind = match loader.kind {
-                Loader::Fabric => "Fabric Loader",
-                Loader::NeoForge => "NeoForge",
-            };
-            format!("{game} with {kind} {}", loader.version)
-        }
-    }
 }
 
 #[cfg(unix)]

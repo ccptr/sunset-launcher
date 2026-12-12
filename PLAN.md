@@ -77,14 +77,18 @@ with exactly that instance's versions.
     `COPYING` and where to get its source, since passing the folder on passes
     on a GPL program.
   - **Standalone**, with `--standalone`. The folder runs without the launcher and without a
-    network. It has Mojang's server jar as Mojang serves it (the bundler, since
-    1.18), and the start scripts run that jar directly with `java -jar`; it
-    unpacks itself into `versions/` and `libraries/` on its first start. With
-    Fabric, Fabric's own server launcher goes in as well, as Fabric's installer
-    sets it up (`fabric-server-launch.jar`, with its libraries and
+    network. It has Mojang's server jar as Mojang serves it, as `server.jar`
+    (the bundler, since 1.18), and the start scripts run that jar directly with
+    `java -jar`; it unpacks itself into `versions/` and `libraries/` on its
+    first start. With Fabric, Fabric's own server launcher goes in as well, as
+    Fabric's installer sets it up (`fabric-server-launch.jar`, with its
+    libraries in `libraries/`, or inside it up to loader 0.12.5, and
     `fabric-server-launcher.properties` naming Mojang's jar), and the scripts run
-    that instead. `sunset launch` on a standalone export runs these jars of
-    its own too, as the scripts do, not copies in the data folder.
+    that instead. Its `instance.toml` says `standalone = true`, so `sunset
+    launch` on it runs these jars of its own too, as the scripts do, not copies
+    in the data folder, and `sunset update` keeps them current (see Portable
+    servers). `--with-binary` is refused with it, as its scripts don't run
+    `sunset`.
 
   - **Online**, with `--online`: a folder for the launcher with nothing in it
     but `sunset/instance.toml` (and `sunset/bin/` with `--with-binary`). The
@@ -104,9 +108,8 @@ with exactly that instance's versions.
   updates can take newer versions. With `--pin`, its game, loader, pack and mods
   are pinned to the versions the instance has installed. A full export of a
   client still has the client's versions in it, as installed, whatever its
-  `instance.toml` says. In every kind but
-  the standalone one, the spec leaves out the user's `java.path`, which is a
-  path on the exporting computer.
+  `instance.toml` says. In every kind, the spec leaves out the user's
+  `java.path`, which is a path on the exporting computer.
 - **Running an export** with the launcher, as well as with its scripts: an
   export writes `sunset/` too (see Portable servers below), so the exported
   folder is a portable server, and `sunset launch` runs it in the foreground
@@ -122,6 +125,7 @@ with exactly that instance's versions.
   │   ├── instance.toml
   │   ├── instance.lock, instance.lock.prev
   │   ├── instance.journal, .placed, .busy, .restore   (only while needed)
+  │   ├── instance.standalone   (a standalone one's: what its jars are for)
   │   ├── logs/<UTC time>.log
   │   └── backups/          (world backups)
   ├── server.properties
@@ -159,15 +163,16 @@ with exactly that instance's versions.
     another computer, whose store doesn't have those jars yet, the first launch
     copies them into its store from there. Its `instance.toml` isn't pinned
     unless `--pin` says so (see Export).
-  - In a standalone export, Mojang's server jar, Fabric's server launcher and
-    its libraries, and the start scripts are the launcher's to keep current: an
-    update or rollback that changes the game or loader replaces them, so the
-    folder still runs with its scripts and without a network. What Mojang's jar
-    unpacked for an older version is removed then too.
+  - A server whose `instance.toml` has `standalone = true` under `[game]`, as a
+    standalone export's does, keeps its jars in its folder: Mojang's server jar,
+    Fabric's server launcher and its libraries, and the start scripts are the
+    launcher's to keep current. An update or rollback that changes the game or
+    loader replaces them, so the folder still runs with its scripts and without
+    a network, and a launch puts back what is missing. What Mojang's jar
+    unpacked for an older version is removed then too: `libraries/` and
+    `versions/` are the launcher's in such a folder. `sunset/instance.standalone`
+    says which game and loader the jars are for.
   - Not decided yet: whether clients can be portable too.
-  - To check before building the standalone kind: how Fabric's server launcher
-    finds Mojang's jar and handles the bundler, for every Fabric version back to
-    the oldest one 1.14 runs on.
 
 ## Core idea: "track latest, drop what doesn't fit"
 

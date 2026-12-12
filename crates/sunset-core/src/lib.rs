@@ -16,6 +16,7 @@ mod question;
 mod rollback;
 mod settings;
 mod sources;
+mod standalone;
 mod update;
 
 use std::io;

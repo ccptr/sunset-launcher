@@ -20,6 +20,7 @@ use sunset_net::Event as NetEvent;
 use sunset_types::{AtLaunch, GameVersionId, Loader, Lock, LockedLoader, Side, Spec};
 
 use crate::jobs::{EventKind, JobCtx, Step};
+use crate::standalone;
 use crate::update::{self, Outcome, Planned, UpdateError, Updated};
 use crate::{Launcher, Question};
 
@@ -189,8 +190,20 @@ pub(crate) fn launch(
     ctx.send(EventKind::Step(Step::Assembling));
     claim.assemble(launcher.store())?;
     ctx.send(EventKind::Step(Step::Preparing));
-    let runtime = runtime(launcher, claim, &spec, &lock)?;
-    let prepared = prepare(launcher, ctx, |launch_ctx| runtime.prepare(launch_ctx))?;
+    let prepared = match standalone::is_standalone(&spec) {
+        // Its own jars, as its scripts run them, once they're as the lock has it.
+        true => {
+            let server = standalone::keep(launcher, claim, &spec, &lock, ctx)?;
+            let java = java(launcher, &spec)?;
+            let platform = Platform::current().ok_or(LaunchError::Platform)?;
+            let folder = claim.game();
+            prepare(launcher, ctx, |c| server.prepared(&java, &platform, &folder, c))?
+        }
+        false => {
+            let runtime = runtime(launcher, claim, &spec, &lock)?;
+            prepare(launcher, ctx, |launch_ctx| runtime.prepare(launch_ctx))?
+        }
+    };
 
     let log = log_path(&claim.own().join("logs"));
     let send = ctx.sender();
@@ -278,19 +291,23 @@ fn runtime(
 ) -> Result<JavaRuntime, LaunchError> {
     let files = game_files(launcher, spec, lock)?;
     let options = launcher.settings().java(spec);
-    let java = match &options.path {
+    Ok(JavaRuntime {
+        files,
+        java: java(launcher, spec)?,
+        options,
+        game_dir: claim.game(),
+        natives: claim.own().join("natives"),
+    })
+}
+
+/// Which Java runs the game: the user's, or else the one Mojang provides.
+fn java(launcher: &Launcher, spec: &Spec) -> Result<Java, LaunchError> {
+    Ok(match launcher.settings().java(spec).path {
         Some(path) => Java::Own(path.into()),
         None => {
             let folder = launcher.dirs().data.join("runtimes/java");
             Java::Mojang { folder, index: launcher.sources().java()? }
         }
-    };
-    Ok(JavaRuntime {
-        files,
-        java,
-        options,
-        game_dir: claim.game(),
-        natives: claim.own().join("natives"),
     })
 }
 

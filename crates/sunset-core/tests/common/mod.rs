@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
 use sunset_core::*;
 use sunset_instance::{Instance, InstanceId};
-use sunset_loader::{FabricVersions, LoaderError, Profile};
+use sunset_loader::{FabricVersions, LoaderError, Profile, ProfileLibrary};
 use sunset_modrinth::{Kind, Project, RemoteFile};
 use sunset_mojang::{Entry, JavaIndex};
 use sunset_net::{BatchError, Cancel, Client, Config, Download, Error, Event as NetEvent};
@@ -41,6 +41,9 @@ pub struct Platforms {
     pub packs: BTreeMap<ModKey, Vec<RemotePack>>,
     /// Pack versions only found by their id.
     pub unlisted_packs: Vec<RemotePack>,
+    /// Fabric's loader jar for servers, from where it's served, in every
+    /// version.
+    pub loader_jar: Option<(String, Vec<u8>)>,
 }
 
 #[derive(Default)]
@@ -100,14 +103,22 @@ impl Sources for Fake {
     fn fabric_profile(
         &self,
         _: &GameVersionId,
-        _: &str,
-        _: Side,
+        loader: &str,
+        side: Side,
     ) -> Result<Option<Profile>, LoaderError> {
+        // A server's folder of its own needs the loader's jar.
+        let jar = self.now().loader_jar.clone().filter(|_| side == Side::Server);
+        let libraries = jar.into_iter().map(|(url, jar)| ProfileLibrary {
+            name: format!("net.fabricmc:fabric-loader:{loader}").parse().unwrap(),
+            url,
+            checksum: sunset_net::Checksum::Sha1(sha1(&jar)),
+            size: Some(jar.len() as u64),
+        });
         Ok(Some(Profile {
             main_class: "fabric.Main".into(),
             game_arguments: Vec::new(),
             jvm_arguments: Vec::new(),
-            libraries: Vec::new(),
+            libraries: libraries.collect(),
         }))
     }
 
@@ -394,6 +405,7 @@ impl Test {
                 policy: GamePolicy::LatestRelease,
                 version: None,
                 april_fools: false,
+                standalone: false,
             },
             loader: Some(LoaderSpec {
                 kind: Loader::Fabric,
@@ -570,6 +582,9 @@ pub fn sha1(bytes: &[u8]) -> Sha1Hash {
 
 /// Mojang's 26.1 and 26.2, each with what a launch needs, from `server`.
 pub fn serve_games(t: &Test, server: &Server) {
+    let loader = loader_jar();
+    server.file("/fabric-loader.jar", &loader);
+    t.fake.now().loader_jar = Some((format!("{}/fabric-loader.jar", server.base), loader));
     for id in ["26.1", "26.2"] {
         let client = server.file(&format!("/{id}/client.jar"), id.as_bytes());
         let mut index = server.file("/index.json", b"{\"objects\": {}}");
@@ -614,6 +629,14 @@ pub fn serve_games(t: &Test, server: &Server) {
             release_time: Timestamp::UNIX_EPOCH,
         });
     }
+}
+
+/// Fabric's loader, which says what starts a server with it.
+pub fn loader_jar() -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("META-INF/MANIFEST.MF", SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"Main-Class: fabric.ServerLauncher\r\n").unwrap();
+    zip.finish().unwrap().into_inner()
 }
 
 /// A server as it was before 1.18, with everything in it.

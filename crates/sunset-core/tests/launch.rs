@@ -294,6 +294,45 @@ fn a_server_plays_as_nobody() {
 }
 
 #[test]
+fn a_standalone_server_runs_its_own_jars() {
+    let (t, _server) = playable();
+    let claim = t.instance.claim(t.launcher.store()).unwrap();
+    claim
+        .edit(|spec| {
+            spec.game.side = Side::Server;
+            spec.game.standalone = true;
+        })
+        .unwrap();
+    drop(claim);
+    let (result, events) = launch(&t, None);
+    assert_eq!(exited(&result.unwrap()), Some(3));
+    let lines = lines(&events);
+    let line = lines.iter().find(|l| l.contains("-jar")).expect("no arguments printed");
+    assert!(line.ends_with(" -jar fabric-server-launch.jar nogui"), "{line}");
+    let game = t.instance.game();
+    for path in ["server.jar", "fabric-server-launch.jar", "start.sh", "start.bat"] {
+        assert!(game.join(path).is_file(), "{path}");
+    }
+    let record = fs::read_to_string(t.instance.folder().join("instance.standalone")).unwrap();
+    assert!(record.contains("game = \"26.1\""), "{record}");
+
+    // What Mojang's jar unpacked is left alone, until the version changes.
+    fs::create_dir_all(game.join("versions/26.1")).unwrap();
+    launch(&t, Some(WhenToUpdate::Skip)).0.unwrap();
+    assert!(game.join("versions/26.1").is_dir());
+    bump(&t);
+    let (result, _) = launch(&t, Some(WhenToUpdate::Before));
+    let Some(Ok(Updated { outcome: Outcome::Changed(changed), .. })) = &result.unwrap().update
+    else {
+        panic!("not updated");
+    };
+    assert!(changed.unplaced.is_none());
+    assert!(!game.join("versions").exists());
+    let record = fs::read_to_string(t.instance.folder().join("instance.standalone")).unwrap();
+    assert!(record.contains("game = \"26.2\""), "{record}");
+}
+
+#[test]
 #[cfg(unix)]
 fn cancelling_stops_a_server() {
     let (t, _server) = playable();

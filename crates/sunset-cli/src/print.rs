@@ -208,6 +208,13 @@ fn changed(changed: &Changed) -> String {
         let n = count(changed.pruned.len(), "old backup was", "old backups were");
         let _ = writeln!(text, "  {n} deleted.");
     }
+    if let Some(why) = &changed.unplaced {
+        let _ = writeln!(
+            text,
+            "  Warning: its jars and start scripts aren't updated yet ({why}): the next launch \
+             does it, and until then, start.sh and start.bat may not start it."
+        );
+    }
     text.trim_end().to_owned()
 }
 
@@ -340,7 +347,9 @@ pub fn exported(id: &str, folder: &str, exported: &Exported, accepted_eula: bool
         (ExportKind::Standalone, Some(java)) => write!(
             text,
             "\nIt runs on Java {java} or newer, with start.sh, or start.bat on Windows. \
-             JAVA can say which java that is, and what is given to a script goes to the server."
+             JAVA can say which java that is, and what is given to a script goes to the server. \
+             `sunset launch {folder}` runs it too, and `sunset update {folder}` keeps its jars \
+             and scripts up to date."
         ),
         (ExportKind::Online, _) => Ok(()),
         _ => write!(

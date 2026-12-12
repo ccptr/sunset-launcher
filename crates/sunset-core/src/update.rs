@@ -14,6 +14,8 @@ use sunset_types::{FileHash, Group, Lock, ModKey, PackStatus, Spec, Status};
 
 use crate::catalog::Known;
 use crate::jobs::{EventKind, JobCtx, Step};
+use crate::launch::LaunchError;
+use crate::standalone;
 use crate::{Launcher, OptionalFile, Question};
 
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +36,9 @@ pub enum UpdateError {
     /// A bug in resolving.
     #[error("resolving asks for files again that it has been given")]
     AskedAgain,
+    /// A standalone server's jars, for its folder. Nothing has changed.
+    #[error("the server's jars can't be got: {0}")]
+    Jars(Box<LaunchError>),
 }
 
 /// A pack version whose file can't be read. The update goes on without it, so
@@ -89,6 +94,9 @@ pub struct Changed {
     pub kept: Vec<Kept>,
     /// Old backups, deleted afterwards.
     pub pruned: Vec<Backup>,
+    /// Why a standalone server's jars and start scripts couldn't be made what
+    /// the change has. They are at its next launch.
+    pub unplaced: Option<Box<LaunchError>>,
 }
 
 pub(crate) fn update(
@@ -120,6 +128,8 @@ pub(crate) struct Pending {
     /// Added to `[pack] disabled` with the change.
     turned_off: Vec<String>,
     left_out: Vec<String>,
+    /// The instance's, which keeps its jars in its folder if it's standalone.
+    spec: Spec,
 }
 
 /// Takes in the user's jars, and works out what changes.
@@ -189,7 +199,7 @@ pub(crate) fn plan(
         }
         _ => Vec::new(),
     };
-    let pending = Pending { imported, recovered, known, change, turned_off, left_out };
+    let pending = Pending { imported, recovered, known, change, turned_off, left_out, spec };
     Ok(Planned::Pending(Box::new(pending)))
 }
 
@@ -274,7 +284,15 @@ impl Pending {
     /// Gets the new files into the store. The instance doesn't change, so a game
     /// may be running.
     pub fn download(&self, launcher: &Launcher, ctx: &JobCtx) -> Result<(), UpdateError> {
-        download(launcher, &self.known, &files(&self.change.lock), ctx)
+        download(launcher, &self.known, &files(&self.change.lock), ctx)?;
+        if standalone::is_standalone(&self.spec) {
+            let jars = standalone::server_folder(launcher, &self.spec, &self.change.lock, ctx);
+            jars.map_err(|e| match e {
+                LaunchError::Cancelled => UpdateError::Cancelled,
+                e => UpdateError::Jars(Box::new(e)),
+            })?;
+        }
+        Ok(())
     }
 
     /// Backs up worlds if the game version changes, and makes the change. Not
@@ -285,7 +303,7 @@ impl Pending {
         claim: &Claim,
         ctx: &JobCtx,
     ) -> Result<Updated, UpdateError> {
-        let Self { imported, recovered, change, turned_off, left_out, .. } = self;
+        let Self { imported, recovered, change, turned_off, left_out, spec, .. } = self;
         let mut backups = Vec::new();
         if change.diff.game.is_some() {
             match back_up(claim, ctx)? {
@@ -302,10 +320,27 @@ impl Pending {
         let store = launcher.store();
         let kept = claim.commit(store, change.lock.clone())?;
         let pruned = prune(launcher, claim, &backups)?;
+        let unplaced = place(launcher, claim, &spec, &change.lock, ctx);
         let change = *change;
-        let changed = Changed { change, turned_off, left_out, backups, kept, pruned };
+        let changed = Changed { change, turned_off, left_out, backups, kept, pruned, unplaced };
         Ok(Updated { imported, recovered, outcome: Outcome::Changed(Box::new(changed)) })
     }
+}
+
+/// Brings a standalone server's jars to `lock`, once it's committed: why
+/// not, if they couldn't be.
+pub(crate) fn place(
+    launcher: &Launcher,
+    claim: &Claim,
+    spec: &Spec,
+    lock: &Lock,
+    ctx: &JobCtx,
+) -> Option<Box<LaunchError>> {
+    if !standalone::is_standalone(spec) {
+        return None;
+    }
+    ctx.send(EventKind::Step(Step::Preparing));
+    standalone::keep(launcher, claim, spec, lock, ctx).err().map(Box::new)
 }
 
 /// Adds what the user turned off to `[pack] disabled`.

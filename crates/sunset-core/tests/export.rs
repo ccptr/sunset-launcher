@@ -21,6 +21,27 @@ fn standalone(t: &Test, to: &Path, accept_eula: bool) -> Result<Exported, Export
     export_with(t, to, ExportOptions { kind, accept_eula, ..ExportOptions::default() })
 }
 
+/// What a standalone folder has of the launcher's, with Fabric 0.19.0 and mods.
+const STANDALONE: [&str; 10] = [
+    "fabric-server-launch.jar",
+    "fabric-server-launcher.properties",
+    "libraries/net/fabricmc/fabric-loader/0.19.0/fabric-loader-0.19.0.jar",
+    "server.jar",
+    "start.bat",
+    "start.sh",
+    "sunset/instance.lock",
+    "sunset/instance.placed",
+    "sunset/instance.standalone",
+    "sunset/instance.toml",
+];
+
+/// These and [`STANDALONE`], in order.
+fn and_standalone(paths: &[&str]) -> Vec<String> {
+    let mut all: Vec<String> = paths.iter().chain(&STANDALONE).map(|p| (*p).to_owned()).collect();
+    all.sort();
+    all
+}
+
 fn export_with(t: &Test, to: &Path, options: ExportOptions) -> Result<Exported, ExportError> {
     t.launcher.export(t.id(), to.to_owned(), options, |_| {}).wait().unwrap()
 }
@@ -92,16 +113,19 @@ fn a_client_is_exported_as_a_server() {
     assert_eq!((status(&lock, "hud"), status(&lock, "perf")), (Status::Active, Status::OtherSide));
     let to = t.folder.join("exports/server");
     let exported = standalone(&t, &to, false).unwrap();
-    let expected = [
-        "mods/lib-1.jar",
-        "mods/perf-1.jar",
-        "mods/zoom-1.jar",
-        "start.bat",
-        "start.sh",
-        "versions/26.1/server-26.1.jar",
-    ];
+    let expected = and_standalone(&["mods/lib-1.jar", "mods/perf-1.jar", "mods/zoom-1.jar"]);
     assert_eq!(files(&to), expected);
-    assert_eq!(fs::read(to.join("versions/26.1/server-26.1.jar")).unwrap(), server_jar());
+    assert_eq!(fs::read(to.join("server.jar")).unwrap(), server_jar(), "as Mojang serves it");
+    let loader = "libraries/net/fabricmc/fabric-loader/0.19.0/fabric-loader-0.19.0.jar";
+    assert_eq!(fs::read(to.join(loader)).unwrap(), loader_jar());
+    let launch_jar = fs::read(to.join("fabric-server-launch.jar")).unwrap();
+    let mut launch_jar = zip::ZipArchive::new(std::io::Cursor::new(launch_jar)).unwrap();
+    let mut manifest = String::new();
+    let entry = launch_jar.by_name("META-INF/MANIFEST.MF").unwrap();
+    std::io::Read::read_to_string(&mut { entry }, &mut manifest).unwrap();
+    assert!(manifest.contains("Main-Class: fabric.ServerLauncher\r\n"), "{manifest}");
+    assert!(manifest.replace("\r\n ", "").contains(&format!("Class-Path: {loader}\r\n")));
+    assert_eq!(read(&to.join("fabric-server-launcher.properties")), "serverJar=server.jar\n");
     assert_eq!(exported.folder, to);
     assert_eq!(exported.java, Some(25));
     assert!(exported.left_out.is_empty());
@@ -120,12 +144,19 @@ fn a_client_is_exported_as_a_server() {
         sh.starts_with("#!/bin/sh\n# Minecraft 26.1 server with Fabric Loader 0.19.0,"),
         "{sh}"
     );
-    assert!(sh.contains(" -Xmx4G -cp versions/26.1/server-26.1.jar fabric.Main nogui \"$@\"\n"));
+    assert!(sh.contains(" -Xmx4G -jar fabric-server-launch.jar nogui \"$@\"\n"), "{sh}");
     let bat = read(&to.join("start.bat"));
-    assert!(
-        bat.contains("\"%JAVA%\" -Xmx4G -cp versions/26.1/server-26.1.jar fabric.Main nogui %*")
-    );
+    assert!(bat.contains("\"%JAVA%\" -Xmx4G -jar fabric-server-launch.jar nogui %*"), "{bat}");
     assert!(!to.join("eula.txt").exists(), "accepted only when the export says so");
+
+    // A portable server, which the launcher keeps as it is.
+    let instance = portable(&t, &to);
+    assert!(instance.spec().unwrap().game.standalone);
+    assert_eq!(instance.lock().unwrap(), exported.lock);
+    let updated = update_portable(&t, &to);
+    assert!(matches!(updated.outcome, Outcome::UpToDate { .. }), "{:?}", updated.outcome);
+    let busy = |f: &String| f != "sunset/instance.busy";
+    assert_eq!(files(&to).into_iter().filter(busy).collect::<Vec<_>>(), expected);
 }
 
 #[test]
@@ -169,14 +200,7 @@ fn a_clients_pack_is_exported_with_its_server_files() {
 
     let to = t.folder.join("server");
     let exported = standalone(&t, &to, false).unwrap();
-    let expected = [
-        "config/a.toml",
-        "mods/lib-1.jar",
-        "mods/zoom-1.jar",
-        "start.bat",
-        "start.sh",
-        "versions/26.1/server-26.1.jar",
-    ];
+    let expected = and_standalone(&["config/a.toml", "mods/lib-1.jar", "mods/zoom-1.jar"]);
     assert_eq!(files(&to), expected);
     assert_eq!(read(&to.join("config/a.toml")), "server");
     assert_eq!(exported.left_out, ["start.sh"]);
@@ -249,16 +273,13 @@ fn a_server_is_exported_with_its_world() {
     }
     let to = t.folder.join("server");
     let exported = standalone(&t, &to, true).unwrap();
-    let expected = [
+    let expected = and_standalone(&[
         "eula.txt",
         "mods/lib-1.jar",
         "mods/zoom-1.jar",
         "server.properties",
-        "start.bat",
-        "start.sh",
-        "versions/26.1/server-26.1.jar",
         "world/level.dat",
-    ];
+    ]);
     assert_eq!(files(&to), expected);
     assert_eq!(exported.left_out, ["eula.txt", "versions"]);
     assert_eq!(exported.lock, Some(t.lock()));
@@ -276,14 +297,7 @@ fn a_portable_server_is_exported_without_its_launcher_files() {
     fs::write(game.join("world/level.dat"), "level").unwrap();
     let to = t.folder.join("exported");
     let exported = standalone(&t, &to, false).unwrap();
-    let expected = [
-        "mods/lib-1.jar",
-        "mods/zoom-1.jar",
-        "start.bat",
-        "start.sh",
-        "versions/26.1/server-26.1.jar",
-        "world/level.dat",
-    ];
+    let expected = and_standalone(&["mods/lib-1.jar", "mods/zoom-1.jar", "world/level.dat"]);
     assert_eq!(files(&to), expected);
     assert_eq!(exported.left_out, ["eula.txt", "sunset"]);
 
@@ -342,7 +356,7 @@ fn the_folder_starts_by_itself() {
     let out = String::from_utf8(out.stdout).unwrap();
     let lines: Vec<&str> = out.lines().collect();
     let to = fs::canonicalize(&to).unwrap();
-    let arguments = "-Xmx4G -cp versions/26.1/server-26.1.jar fabric.Main nogui --port 25566";
+    let arguments = "-Xmx4G -jar fabric-server-launch.jar nogui --port 25566";
     assert_eq!(lines, [to.to_str().unwrap(), arguments]);
 }
 
@@ -563,8 +577,10 @@ fn an_export_is_pinned_if_asked() {
     export_with(&t, &online, options).unwrap();
     assert_eq!(portable(&t, &online).spec().unwrap().game.policy, GamePolicy::Exact);
     let options = ExportOptions { kind: ExportKind::Standalone, pin: true, ..Default::default() };
-    let error = export_with(&t, &t.folder.join("unfit"), options).unwrap_err();
-    assert!(matches!(error, ExportError::Unfit(_)), "{error}");
+    let to = t.folder.join("standalone");
+    export_with(&t, &to, options).unwrap();
+    let spec = portable(&t, &to).spec().unwrap();
+    assert_eq!((spec.game.policy, spec.game.standalone), (GamePolicy::Exact, true));
 
     // Without the lock, there is nothing to pin to.
     let t = on_26_1();
@@ -607,4 +623,76 @@ fn another_computer_takes_the_mods_from_the_folder() {
     let claim = portable(&elsewhere, &to).claim(store).unwrap();
     let error = claim.assemble(store).unwrap_err();
     assert!(matches!(&error, sunset_instance::Error::BadFiles(bad) if bad.len() == 1), "{error}");
+}
+
+#[test]
+fn a_standalone_servers_jars_are_kept_up_to_date() {
+    let (t, _server) = client();
+    let to = t.folder.join("server");
+    standalone(&t, &to, false).unwrap();
+    // What Mojang's jar unpacked when it was started.
+    fs::create_dir_all(to.join("versions/26.1")).unwrap();
+    fs::write(to.join("versions/26.1/server-26.1.jar"), "unpacked").unwrap();
+    fs::write(to.join("libraries/unpacked.jar"), "unpacked").unwrap();
+
+    bump(&t);
+    t.fake.now().add("perf", 2, "26.2", &[]);
+    let updated = update_portable(&t, &to);
+    let Outcome::Changed(changed) = &updated.outcome else { panic!("{:?}", updated.outcome) };
+    assert!(changed.unplaced.is_none(), "{:?}", changed.unplaced);
+    assert!(!to.join("versions").exists(), "an older version's is gone");
+    assert!(!to.join("libraries/unpacked.jar").exists());
+    // mods/ is assembled when it's launched.
+    let expected = and_standalone(&["sunset/instance.lock.prev"]);
+    let ours = |f: &String| f != "sunset/instance.busy" && !f.starts_with("mods/");
+    assert_eq!(files(&to).into_iter().filter(ours).collect::<Vec<_>>(), expected);
+    assert!(read(&to.join("sunset/instance.standalone")).contains("game = \"26.2\""));
+    let sh = read(&to.join("start.sh"));
+    assert!(sh.starts_with("#!/bin/sh\n# Minecraft 26.2 server with Fabric Loader 0.19.0,"));
+
+    // Back again.
+    let id = sunset_instance::InstanceId::portable(&to).unwrap();
+    let rolled_back = t.launcher.rollback(id, |_| {}).wait().unwrap().unwrap();
+    let RolledBack::Done(changed) = rolled_back else { panic!("{rolled_back:?}") };
+    assert!(changed.unplaced.is_none(), "{:?}", changed.unplaced);
+    assert!(read(&to.join("sunset/instance.standalone")).contains("game = \"26.1\""));
+    assert!(read(&to.join("start.sh")).starts_with("#!/bin/sh\n# Minecraft 26.1 server"));
+}
+
+#[test]
+fn a_standalone_servers_jars_are_left_out_of_another_kind() {
+    let (mut t, server) = (on_26_1(), Server::new());
+    serve_games(&t, &server);
+    make_server(&t);
+    t.changed();
+    let to = t.folder.join("standalone");
+    standalone(&t, &to, false).unwrap();
+    t.instance = portable(&t, &to);
+    let again = t.folder.join("again");
+    let exported = export(&t, &again, false).unwrap();
+    let expected = [
+        "mods/lib-1.jar",
+        "mods/zoom-1.jar",
+        "start.bat",
+        "start.sh",
+        "sunset/instance.lock",
+        "sunset/instance.placed",
+        "sunset/instance.toml",
+    ];
+    assert_eq!(files(&again), expected);
+    assert!(!portable(&t, &again).spec().unwrap().game.standalone);
+    let mut left_out = exported.left_out.clone();
+    left_out.sort();
+    assert_eq!(
+        left_out,
+        [
+            "fabric-server-launch.jar",
+            "fabric-server-launcher.properties",
+            "libraries",
+            "server.jar",
+            "start.bat",
+            "start.sh",
+            "sunset",
+        ]
+    );
 }

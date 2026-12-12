@@ -95,17 +95,29 @@ fn an_older_server_has_everything_in_it() {
 }
 
 /// Fabric's loader, from `t`'s server.
+const LAUNCHER: &str = "net.fabricmc.loader.impl.launch.server.FabricServerLauncher";
+
 fn fabric(t: &Test) -> Profile {
-    t.server.file("/loader.jar", b"loader");
+    fabric_version(t, "0.20.1")
+}
+
+/// Fabric's server profile, with a loader jar that names its server launcher.
+fn fabric_version(t: &Test, version: &str) -> Profile {
+    let manifest = format!("Manifest-Version: 1.0\r\nMain-Class: {LAUNCHER}\r\n");
+    let jar = zip(&[
+        ("META-INF/MANIFEST.MF", manifest.as_bytes()),
+        ("net/fabricmc/loader/Loader.class", b"loader"),
+    ]);
+    t.server.file("/loader.jar", &jar);
     Profile {
         main_class: "net.fabricmc.loader.impl.launch.knot.KnotServer".into(),
         game_arguments: Vec::new(),
         jvm_arguments: vec!["-XX:-UseBASE64Intrinsics".into()],
         libraries: vec![ProfileLibrary {
-            name: "net.fabricmc:fabric-loader:0.20.1".parse().unwrap(),
+            name: format!("net.fabricmc:fabric-loader:{version}").parse().unwrap(),
             url: format!("{}/loader.jar", t.server.base),
-            checksum: Checksum::Sha1(sha1(b"loader")),
-            size: Some(6),
+            checksum: Checksum::Sha1(sha1(&jar)),
+            size: Some(jar.len() as u64),
         }],
     }
 }
@@ -224,6 +236,18 @@ fn a_server_reads_its_console() {
     assert!(console.send("stop").is_err(), "it has ended");
 }
 
+fn entry(jar: &[u8], name: &str) -> String {
+    let mut zip = zip::ZipArchive::new(Cursor::new(jar)).unwrap();
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name(name).unwrap(), &mut text).unwrap();
+    text
+}
+
+fn made<'a>(folder: &'a ServerFolder, name: &str) -> &'a [u8] {
+    let found = folder.made.iter().find(|(path, _)| path == name);
+    &found.unwrap_or_else(|| panic!("{name} isn't made")).1
+}
+
 #[test]
 fn a_server_in_a_folder_of_its_own() {
     let mut t = Test::new();
@@ -233,25 +257,68 @@ fn a_server_in_a_folder_of_its_own() {
         ..Default::default()
     };
     let folder = prepare(|ctx| files.server_folder(&options, ctx)).0.unwrap();
-    let unbundled = t.folder.unbundled(&"26.9".parse().unwrap());
-    let loader =
-        t.dir.0.join("mojang/libraries/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar");
+    let loader_path = "libraries/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar";
     let expected = [
-        (loader, "libraries/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar"),
-        (unbundled.join("versions/26.9/server-26.9.jar"), "versions/26.9/server-26.9.jar"),
-        (unbundled.join("libraries").join(LIBRARY), &format!("libraries/{LIBRARY}")),
+        (t.folder.server(&"26.9".parse().unwrap()), SERVER_JAR.to_owned()),
+        (t.dir.0.join("mojang").join(loader_path), loader_path.to_owned()),
     ];
-    let expected: Vec<(PathBuf, String)> =
-        expected.into_iter().map(|(from, to)| (from, to.to_owned())).collect();
-    assert_eq!(folder.files, expected);
-    for (from, _) in &folder.files {
-        assert!(from.is_file(), "{}", from.display());
-    }
+    assert_eq!(folder.files, expected, "Mojang's jar as it is served");
+    assert_eq!(folder.jar, FABRIC_JAR);
+    let launch_jar = made(&folder, FABRIC_JAR);
+    assert_eq!(
+        entry(launch_jar, "META-INF/MANIFEST.MF").replace("\r\n ", ""),
+        format!(
+            "Manifest-Version: 1.0\r\nMain-Class: {LAUNCHER}\r\nClass-Path: {loader_path}\r\n\r\n"
+        )
+    );
+    assert_eq!(
+        entry(launch_jar, "fabric-server-launch.properties"),
+        "launch.mainClass=net.fabricmc.loader.impl.launch.knot.KnotServer\n"
+    );
+    assert_eq!(made(&folder, FABRIC_PROPERTIES), b"serverJar=server.jar\n");
     assert_eq!(folder.jvm, ["-Xmx2048M", "-XX:-UseBASE64Intrinsics"]);
-    assert_eq!(folder.main_class, "net.fabricmc.loader.impl.launch.knot.KnotServer");
     assert_eq!(folder.game, ["nogui"]);
-    let script = folder.start_sh("Minecraft 26.9");
-    assert!(script.contains(" -cp libraries/net/fabricmc/"), "{script}");
+    assert_eq!(folder.java.major_version, 25);
+
+    let to = t.dir.0.join("folder");
+    fs::create_dir_all(to.join("versions/26.8")).unwrap();
+    fs::write(to.join("versions/26.8/server-26.8.jar"), "unpacked by an older one").unwrap();
+    fs::write(to.join("world.txt"), "the server's").unwrap();
+    folder.place(&to, "Minecraft 26.9", true).unwrap();
+    assert!(!to.join("versions").exists(), "what an older jar unpacked is gone");
+    assert_eq!(fs::read_to_string(to.join("world.txt")).unwrap(), "the server's");
+    assert_eq!(fs::read(to.join(SERVER_JAR)).unwrap(), bundle(LIBRARY));
+    assert_eq!(fs::read(to.join(FABRIC_JAR)).unwrap(), launch_jar);
+    assert!(to.join(loader_path).is_file());
+    let script = fs::read_to_string(to.join("start.sh")).unwrap();
+    assert!(script.contains(" -jar fabric-server-launch.jar nogui \"$@\""), "{script}");
+    assert!(
+        fs::read_to_string(to.join("start.bat"))
+            .unwrap()
+            .contains(" -jar fabric-server-launch.jar nogui %*")
+    );
+
+    // What is there as it should be is left alone; what isn't, is put back.
+    fs::create_dir_all(to.join("versions/26.9")).unwrap();
+    fs::remove_file(to.join(loader_path)).unwrap();
+    folder.place(&to, "Minecraft 26.9", false).unwrap();
+    assert!(to.join("versions/26.9").is_dir());
+    assert!(to.join(loader_path).is_file());
+}
+
+#[test]
+fn an_older_loader_has_its_libraries_inside() {
+    let mut t = Test::new();
+    let files = GameFiles {
+        profile: Some(fabric_version(&t, "0.12.5")),
+        ..server(&mut t, &bundle(LIBRARY))
+    };
+    let folder = prepare(|ctx| files.server_folder(&Default::default(), ctx)).0.unwrap();
+    let jar = t.folder.server(&"26.9".parse().unwrap());
+    assert_eq!(folder.files, [(jar, SERVER_JAR.to_owned())]);
+    let launch_jar = made(&folder, FABRIC_JAR);
+    assert!(!entry(launch_jar, "META-INF/MANIFEST.MF").contains("Class-Path"));
+    assert_eq!(entry(launch_jar, "net/fabricmc/loader/Loader.class"), "loader");
 }
 
 #[test]
@@ -261,8 +328,9 @@ fn an_older_server_in_a_folder_of_its_own() {
     let files = server(&mut t, &jar);
     let folder = prepare(|ctx| files.server_folder(&Default::default(), ctx)).0.unwrap();
     let jar = t.folder.server(&"26.9".parse().unwrap());
-    assert_eq!(folder.files, [(jar, "versions/26.9/server-26.9.jar".to_owned())]);
-    assert_eq!(folder.main_class, "net.minecraft.server.Main");
+    assert_eq!(folder.files, [(jar, SERVER_JAR.to_owned())]);
+    assert_eq!(folder.jar, SERVER_JAR);
+    assert!(folder.made.is_empty());
 
     let client = t.game();
     let error = prepare(|ctx| client.server_folder(&Default::default(), ctx)).0.unwrap_err();

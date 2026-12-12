@@ -39,7 +39,7 @@ pub enum Command {
     /// afterwards as `at-launch` says.
     Launch(Launch),
     /// Put a server into a folder of its own, with start scripts that run `sunset
-    /// launch` on it, or with --standalone, Java. A client instance gives the
+    /// launch` on it, or with --standalone, its own jars with Java. A client instance gives the
     /// server that fits it: its mods that run on servers, and its pack's server
     /// files.
     Export(Export),
@@ -256,14 +256,16 @@ pub struct Export {
     /// client's follows what the client follows.
     #[arg(long, conflicts_with_all = ["standalone", "accept_eula", "config"])]
     pub online: bool,
-    /// Make a folder that runs with Java alone, without the launcher: the jars
-    /// go in it too.
+    /// Make a folder that runs with Java alone, without the launcher, as well as
+    /// with it: Mojang's server jar and the loader's go in it too, and its start
+    /// scripts run them. The launcher keeps them up to date when it updates the
+    /// server.
     #[arg(long)]
     pub standalone: bool,
     /// Pin the game, loader, pack and mods in the folder's instance.toml to the
     /// versions the instance has installed. Without this, the server follows
     /// what the instance follows, and its updates can take newer versions.
-    #[arg(long, conflicts_with = "standalone")]
+    #[arg(long)]
     pub pin: bool,
 }
 

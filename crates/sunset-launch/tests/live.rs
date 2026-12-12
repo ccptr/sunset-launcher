@@ -7,7 +7,8 @@
 //! ```
 //!
 //! What is downloaded stays there. The version is the latest release if it isn't
-//! given. With `SUNSET_LIVE_LOADER=fabric` it has Fabric's newest loader.
+//! given. With `SUNSET_LIVE_LOADER=fabric` it has Fabric's newest loader, or
+//! the one `SUNSET_LIVE_LOADER_VERSION` names.
 //!
 //! The server isn't given Minecraft's EULA, so it stops where it asks for it. So
 //! does the one put in a folder of its own, started by its script.
@@ -43,9 +44,15 @@ fn runtime(side: Side, instance: &str) -> (JavaRuntime, PathBuf, Client) {
     let profile = variable("SUNSET_LIVE_LOADER").map(|loader| {
         assert_eq!(loader, "fabric");
         let fabric = Fabric::new(net.clone());
-        let versions = fabric.versions().unwrap();
-        let newest = versions.for_game(&entry.game_id()).first().expect("no loader").clone();
-        fabric.profile(&entry.game_id(), &newest.version, side).unwrap().expect("no profile")
+        let version = match variable("SUNSET_LIVE_LOADER_VERSION") {
+            Some(version) => version,
+            None => {
+                let versions = fabric.versions().unwrap();
+                let newest = versions.for_game(&entry.game_id()).first().expect("no loader");
+                newest.version.clone()
+            }
+        };
+        fabric.profile(&entry.game_id(), &version, side).unwrap().expect("no profile")
     });
     let instance = root.join(instance);
     let runtime = JavaRuntime {
@@ -148,7 +155,7 @@ fn starts_a_server() {
     while !eula {
         match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
             Ok(line) => {
-                loader |= line.contains("with Fabric Loader");
+                loader |= fabric_said(&line);
                 eula = line.contains("You need to agree to the EULA");
             }
             Err(_) => break,
@@ -181,19 +188,12 @@ fn starts_a_server_folder() {
     let java = runtime.java.prepare(&mut ctx, platform, &version.java_version).unwrap();
 
     let _ = fs::remove_dir_all(&folder);
-    for (from, to) in &server.files {
-        let to = folder.join(to);
-        fs::create_dir_all(to.parent().unwrap()).unwrap();
-        fs::copy(from, to).unwrap();
-    }
-    let about = format!("Minecraft {}", version.id);
+    server.place(&folder, &format!("Minecraft {}", version.id), true).unwrap();
     let mut command = if cfg!(windows) {
-        fs::write(folder.join("start.bat"), server.start_bat(&about).unwrap()).unwrap();
         let mut command = Command::new("cmd");
         command.arg("/c").arg(folder.join("start.bat"));
         command
     } else {
-        fs::write(folder.join("start.sh"), server.start_sh(&about)).unwrap();
         let mut command = Command::new("sh");
         command.arg(folder.join("start.sh"));
         command
@@ -203,6 +203,11 @@ fn starts_a_server_folder() {
     let out = String::from_utf8_lossy(&out.stdout);
     println!("{out}");
     assert!(out.contains("You need to agree to the EULA"), "it didn't get to the EULA");
-    assert_eq!(out.contains("with Fabric Loader"), fabric);
+    assert_eq!(fabric_said(&out), fabric);
     assert!(fs::read_to_string(folder.join("eula.txt")).unwrap().contains("eula=false"));
+}
+
+/// Whether Fabric's loader said it loaded, as a newer or an older one says it.
+fn fabric_said(text: &str) -> bool {
+    text.contains("with Fabric Loader") || text.contains("- fabricloader ")
 }

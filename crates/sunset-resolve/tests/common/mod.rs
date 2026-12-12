@@ -138,6 +138,7 @@ pub fn spec(policy: GamePolicy, mods: &[&str]) -> Spec {
             policy,
             version: None,
             april_fools: false,
+            standalone: false,
         },
         loader: Some(LoaderSpec {
             kind: Loader::Fabric,

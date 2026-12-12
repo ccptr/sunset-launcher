@@ -41,6 +41,10 @@ pub struct GameSpec {
     pub version: Option<GameVersionId>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub april_fools: bool,
+    /// For a server: its jars and start scripts are kept in its folder, so that
+    /// it runs with Java alone, without the launcher.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub standalone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +181,8 @@ pub enum SpecError {
     ServerAccount,
     #[error("a server has no resource or shader packs")]
     ServerContent,
+    #[error("only a server can be standalone")]
+    ClientStandalone,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -223,6 +229,9 @@ impl TryFrom<RawSpec> for Spec {
             && loader.version.is_none()
         {
             return Err(SpecError::NoLoaderVersion);
+        }
+        if raw.game.side == Side::Client && raw.game.standalone {
+            return Err(SpecError::ClientStandalone);
         }
         if raw.game.side == Side::Server {
             if raw.account.is_some() {

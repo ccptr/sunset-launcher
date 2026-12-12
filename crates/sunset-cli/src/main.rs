@@ -93,6 +93,7 @@ fn make(launcher: &Launcher, new: args::New) -> Result<ExitCode, Fail> {
             policy,
             version,
             april_fools: false,
+            standalone: false,
         },
         loader,
         pack: None,
@@ -386,7 +387,7 @@ fn export(launcher: &Launcher, export: args::Export) -> Result<ExitCode, Fail> {
     };
     // As it can be given to `sunset launch`.
     let folder = match InstanceId::portable(&exported.folder) {
-        Ok(portable) if exported.kind != ExportKind::Standalone => typed(&portable),
+        Ok(portable) => typed(&portable),
         _ => exported.folder.display().to_string(),
     };
     println!("{}", print::exported(&id, &folder, &exported, export.accept_eula));

@@ -220,6 +220,8 @@ runtime = "java"                 # later: a Rust rewrite's id (see Rust rewrites
 policy = "latest-release"        # latest-release | latest-snapshot | exact | follow-pack
 version = "26.1.2"               # only read when policy = "exact"
 april-fools = false
+# standalone = true              # a server only: its jars and start scripts are kept
+                                 # in its folder, so it runs with Java alone
 
 [loader]
 kind = "fabric"                  # absent = vanilla
@@ -906,22 +908,46 @@ three kinds:
   installed when the launcher first starts it, as a new instance is, with what
   is newest then as its spec allows. Nothing else goes in, so neither `eula.txt`
   nor `config/` can, and the instance needn't be installed unless it's pinned.
-- **Standalone** (`--standalone`): runs on a computer without the launcher and
-  without a network, laid out as below. It has no `sunset/` yet.
+- **Standalone** (`--standalone`): a portable server, as for the launcher, that
+  also runs on a computer without the launcher and without a network, laid out
+  as below. Its spec says `standalone = true`, and `sunset/instance.standalone`
+  which game and loader its jars are for. No binary goes with it, as its scripts
+  don't run the launcher.
 
-The spec written for the first two is the instance's (comments and all), a
+The spec written for every kind is the instance's (comments and all), a
 client's made a server's, without `java.path`, which is a path on this computer.
 It's never pinned unless the export is told to (`--pin`), which pins the game,
 loader, pack and mods to the versions installed.
 
-- **Standalone layout.** The jars go where a server since 1.18 unpacks itself: the loader's
-  libraries and the server's in `libraries/`, the server in
-  `versions/<id>/server-<id>.jar` (an older one is that file whole). Next to them,
-  `mods/` and the server's other files, and `start.sh` and `start.bat`, which go to
-  the folder they're in and start the server as the launcher would, but with paths
-  in the folder: the user's memory and JVM arguments, `-cp`, the class to start,
-  `nogui`, then what the script is given. An argument `start.bat` can't pass on
-  (with a quote or a line break) stops the export.
+- **Standalone layout.** Mojang's server jar as Mojang serves it, as
+  `server.jar`: since 1.18 the bundler, which unpacks the server and its
+  libraries into `versions/` and `libraries/` when it's first started. With
+  Fabric, what Fabric's installer makes: `fabric-server-launch.jar`, whose
+  manifest starts the loader's server launcher (the class the loader jar's own
+  manifest names) and whose `fabric-server-launch.properties` names the class
+  it starts in turn (the profile's, `KnotServer`); the profile's libraries in
+  `libraries/`, named in its manifest's `Class-Path`, or up to loader 0.12.5,
+  whose launcher needs them inside it, copied into it as the installer does
+  (the first file of each name, `META-INF/services/` put together, signatures
+  left out). It's made the same each time, so it's only written again when it
+  changes. `fabric-server-launcher.properties` names `server.jar`, as the loader
+  would write on the first start. Fabric loaders before 0.4.4, which have no
+  server launcher, aren't handled. Next to them, `mods/` and the server's other
+  files, and `start.sh` and `start.bat`, which go to the folder they're in and run
+  `java` with the user's memory and JVM arguments, `-jar` and the jar, `nogui`,
+  then what the script is given. An argument `start.bat` can't pass on (with a
+  quote or a line break) stops the export.
+- **Keeping a standalone server** (any server with `standalone = true`): a
+  launch puts its jars and scripts in its folder as its lock has them, from the
+  data folder (downloading them there if needed), and runs `java -jar` on its
+  own jar there, with the Java the launcher chooses, as the scripts would. An
+  update gets the new jars into the data folder before it commits, and puts them
+  in the folder after; so does a rollback, which may have to download them. If
+  that fails, the change stays made and the launch after tries again. Files that
+  are there with the right size are left alone. When the game or loader isn't
+  the one `instance.standalone` names (or nothing does), `libraries/`,
+  `versions/` and Fabric's files are removed first, and the record is written
+  once all is in place.
 - **Java** isn't in a standalone folder, as it may go to another kind of computer. The
   scripts run `java`, or the one `JAVA` names, and say which version it needs.
 - **A server** is copied as it is, once assembled: its world, `server.properties`
@@ -940,7 +966,9 @@ loader, pack and mods to the versions installed.
   instance doesn't change.
 - **Left out and reported:** what the instance (or its pack) has where the
   launcher's own files go (`start.sh`, `start.bat` and `sunset`, and in a
-  standalone export `libraries` and `versions` too) and `eula.txt`. Whoever runs the server accepts the EULA there, unless the export is
+  standalone export, or from a standalone server, `server.jar`, Fabric's
+  `fabric-server-launch.jar` and `fabric-server-launcher.properties`,
+  `libraries` and `versions` too) and `eula.txt`. Whoever runs the server accepts the EULA there, unless the export is
   told to accept it, and then it writes one that says so and when.
 - **All or nothing.** The folder can't be there already, nor be inside the
   instance's game directory, which would be copied into itself. It's made beside where it

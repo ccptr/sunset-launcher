@@ -186,6 +186,7 @@ mod tests {
                 policy,
                 version: None,
                 april_fools: false,
+                standalone: false,
             },
             loader: None,
             pack: None,

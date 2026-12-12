@@ -29,7 +29,7 @@ pub use log::{Line, LogEvent};
 pub use process::{Console, RunningGame};
 pub use runtime::{GameCommand, Prepared, Runtime};
 pub use server::ServerJars;
-pub use standalone::ServerFolder;
+pub use standalone::{FABRIC_JAR, FABRIC_PROPERTIES, JARS, SERVER_JAR, ServerFolder};
 pub use sunset_types::{Session, Token};
 
 #[derive(Debug, thiserror::Error)]
@@ -62,6 +62,8 @@ pub enum LaunchError {
     Server { jar: PathBuf, problem: String },
     #[error("only a server runs from a folder of its own")]
     NotAServer,
+    #[error("Fabric's server profile names no fabric-loader jar")]
+    NoLoaderJar,
     #[error("start.bat can't give Java {0:?}, as it has a quote or a line break in it")]
     Unquotable(String),
 }
