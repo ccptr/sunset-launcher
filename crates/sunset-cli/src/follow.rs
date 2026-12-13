@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use sunset_core::{
-    Event, EventKind, JobHandle, OptionalFile, Panicked, Question, Step, WhenToUpdate,
+    Ask, Event, EventKind, JobHandle, OptionalFile, Panicked, Question, Step, Wanted, WhenToUpdate,
 };
 use sunset_instance::{NotBackedUp, World};
 use sunset_launch::Console;
@@ -52,6 +52,7 @@ pub fn follow<T>(
 ) -> Result<T, Panicked> {
     let _following = interrupt::following(job.canceller());
     let mut screen = Screen::new();
+    let mut waiting = None;
     for event in events {
         match event.kind {
             EventKind::Finished => break,
@@ -59,7 +60,16 @@ pub fn follow<T>(
             EventKind::Started => {}
             EventKind::Step(step) => screen.step(step),
             EventKind::Progress { done, of } => screen.progress(done, of),
+            EventKind::Question(Question::Downloads(ask)) => {
+                waiting = wait_for_downloads(&mut screen, ask);
+            }
             EventKind::Question(question) => ask(&mut screen, question, answers),
+            EventKind::PickedUp { name, from, left } => {
+                screen.say(&format!("Picked up {name} from {}.", from.display()));
+                if left == 0 {
+                    waiting = None;
+                }
+            }
             EventKind::UnreadablePack(u) => screen.say(&format!(
                 "Version {} of the pack {} can't be read, so it isn't installed: {}.",
                 u.version, u.pack, u.why
@@ -85,8 +95,38 @@ pub fn follow<T>(
             }),
         }
     }
+    drop(waiting);
     screen.clear();
     job.wait()
+}
+
+/// Lists the files only a person can download, which the job waits for until
+/// Ctrl-C stops it. Without a terminal, there is nobody to download them, and
+/// it stops at once.
+fn wait_for_downloads(screen: &mut Screen, ask: Ask<Wanted, ()>) -> Option<interrupt::Waiting> {
+    if !choose::can_ask() {
+        return None;
+    }
+    let Wanted { files, folder } = ask.about();
+    let mut text = match files.len() {
+        1 => {
+            "This file's author only lets people download it. Download it from its page in a \
+              browser, and it's picked up from"
+        }
+        _ => {
+            "These files' authors only let people download them. Download each from its page \
+              in a browser, and it's picked up from"
+        }
+    }
+    .to_owned();
+    text += &format!(" {}:", folder.display());
+    for file in files {
+        text += &format!("\n  {}: {}", file.name, file.page);
+    }
+    screen.say(&text);
+    let them = if files.len() == 1 { "it" } else { "them" };
+    screen.say(&format!("Waiting for {them}. Ctrl-C stops waiting, and then nothing changes."));
+    Some(interrupt::waiting(move || ask.answer(())))
 }
 
 /// stderr, with a progress line that is rewritten if it's a terminal.
@@ -215,6 +255,7 @@ fn ask(screen: &mut Screen, question: Question, answers: &Answers) {
                 }
             }
         }
+        Question::Downloads(_) => unreachable!("waited for in `follow`"),
         Question::Update(ask) => {
             screen.say(&format!("There is an update:\n{}", print::change(ask.about())));
             if let Some(when) = answers.update {

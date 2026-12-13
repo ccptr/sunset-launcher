@@ -492,7 +492,13 @@ impl Test {
         let name = format!("sunset-core-{}-{count}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         let _ = fs::remove_dir_all(&folder);
-        let dirs = Dirs { data: folder.join("data"), config: folder.join("config") };
+        let downloads = folder.join("downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        let dirs = Dirs {
+            data: folder.join("data"),
+            config: folder.join("config"),
+            downloads: Some(downloads),
+        };
         let fake = Arc::new(Fake::default());
         // The game's files come from a local server.
         let config = Config { https_only: false, retry_delay: Duration::ZERO, ..Config::default() };
@@ -530,6 +536,11 @@ impl Test {
         };
         let instance = instance.unwrap();
         Self { folder, fake, launcher, instance }
+    }
+
+    /// Where files only a person can download are looked for.
+    pub fn downloads(&self) -> PathBuf {
+        self.folder.join("downloads")
     }
 
     pub fn id(&self) -> InstanceId {

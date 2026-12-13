@@ -50,6 +50,14 @@ pub enum EventKind {
     },
     /// A pack version can't be read, and the update goes on without it.
     UnreadablePack(UnreadablePack),
+    /// A file only a person can download was found where it was downloaded to,
+    /// and copied into the store. `left` are still wanted; when none are, the
+    /// job no longer waits for an answer to [`Question::Downloads`].
+    PickedUp {
+        name: String,
+        from: PathBuf,
+        left: usize,
+    },
     /// It waits for an answer. A copy that is kept, in a log of events say,
     /// keeps it waiting until it is answered or the job is cancelled.
     Question(Question),
@@ -258,7 +266,7 @@ impl JobCtx {
 
     /// Asks whoever started the job, and waits. `None` if they didn't answer, or
     /// the job was cancelled.
-    pub(crate) fn ask<T, A>(
+    pub(crate) fn ask<T, A: Send + 'static>(
         &self,
         about: impl Into<Arc<T>>,
         question: fn(Ask<T, A>) -> Question,

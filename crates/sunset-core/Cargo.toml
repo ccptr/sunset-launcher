@@ -10,8 +10,10 @@ publish.workspace = true
 
 [dependencies]
 jiff.workspace = true
+notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
 sunset-auth.workspace = true
 sunset-curseforge.workspace = true
 sunset-instance.workspace = true
@@ -27,8 +29,10 @@ sunset-types.workspace = true
 thiserror.workspace = true
 toml = { workspace = true, features = ["serde"] }
 
+[target.'cfg(windows)'.dependencies]
+known-folders.workspace = true
+
 [dev-dependencies]
-sha1.workspace = true
 sha2.workspace = true
 zip.workspace = true
 

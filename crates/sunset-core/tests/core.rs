@@ -22,7 +22,7 @@ impl Dir {
     }
 
     fn dirs(&self) -> Dirs {
-        Dirs { data: self.0.join("data"), config: self.0.join("config") }
+        Dirs { data: self.0.join("data"), config: self.0.join("config"), downloads: None }
     }
 
     fn write_settings(&self, text: &str) {

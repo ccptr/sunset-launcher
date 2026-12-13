@@ -2,7 +2,9 @@
 //! Ctrl-C. The first cancels the job being followed, which then stops as it
 //! would on its own: a server is sent `stop` and saves its world, and what it
 //! prints until then is still logged. A second one, or one while a question
-//! waits in the terminal and nothing has changed yet, leaves at once.
+//! waits in the terminal and nothing has changed yet, leaves at once. While the
+//! job waits for files to be downloaded, the first stops it waiting instead,
+//! and the next counts as the first.
 
 use std::io::{self, IsTerminal};
 use std::process;
@@ -19,9 +21,12 @@ struct State {
     job: Option<Cancel>,
     /// A question waits for a line in the terminal.
     asking: bool,
+    /// Stops the job waiting for downloads.
+    waiting: Option<Box<dyn FnOnce() + Send>>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { pressed: false, job: None, asking: false });
+static STATE: Mutex<State> =
+    Mutex::new(State { pressed: false, job: None, asking: false, waiting: None });
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -31,12 +36,17 @@ fn state() -> MutexGuard<'static, State> {
 pub fn catch() -> Result<(), ctrlc::Error> {
     ctrlc::set_handler(|| {
         let mut state = state();
+        // Over a progress line, if there is one.
+        let clear = if io::stderr().is_terminal() { "\r\x1b[K" } else { "" };
+        if let Some(stop) = state.waiting.take().filter(|_| !state.pressed && !state.asking) {
+            stop();
+            eprintln!("{clear}Stopped waiting for the downloads.");
+            return;
+        }
         let job = state.job.clone().filter(|_| !state.pressed && !state.asking);
         state.pressed = true;
         let Some(job) = job else { process::exit(EXIT.into()) };
         job.cancel();
-        // Over a progress line, if there is one.
-        let clear = if io::stderr().is_terminal() { "\r\x1b[K" } else { "" };
         eprintln!("{clear}Stopping. Ctrl-C again leaves at once.");
     })
 }
@@ -71,5 +81,22 @@ pub struct Asking;
 impl Drop for Asking {
     fn drop(&mut self) {
         state().asking = false;
+    }
+}
+
+/// While it's kept, the first Ctrl-C calls `stop`, instead of cancelling the
+/// job.
+pub fn waiting(stop: impl FnOnce() + Send + 'static) -> Waiting {
+    state().waiting = Some(Box::new(stop));
+    Waiting
+}
+
+pub struct Waiting;
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        // Outside the lock, as `stop` may drop what it holds.
+        let stop = state().waiting.take();
+        drop(stop);
     }
 }

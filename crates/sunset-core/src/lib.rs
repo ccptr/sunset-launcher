@@ -12,6 +12,7 @@ mod loader;
 mod meta;
 mod pack;
 mod pack_edit;
+mod pick_up;
 mod question;
 mod rollback;
 mod settings;
@@ -30,7 +31,7 @@ pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panick
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use loader::{LoaderSet, SetLoaderError};
 pub use pack_edit::{Chosen, PackError, Removed};
-pub use question::{Ask, OptionalFile, Question};
+pub use question::{Ask, OptionalFile, Question, Wanted};
 pub use rollback::RolledBack;
 pub use settings::{Backups, CurseForgeSettings, Settings};
 pub use sources::{Kind, Online, Project, Remote, RemoteFile, RemotePack, Sources};

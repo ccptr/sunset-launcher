@@ -317,18 +317,6 @@ impl Known {
         self.unhashed.get(&(key.clone(), id.clone()))
     }
 
-    /// The file of a version, or where it can be got: whoever has to.
-    pub fn manual(&self, key: &ModKey, id: &VersionId) -> ManualDownload {
-        let fetch = self.version_file(key, id).and_then(|hash| self.file(&hash));
-        let fetch = fetch.or_else(|| self.unhashed(key, id));
-        let unknown = || ManualDownload { name: key.to_string(), page: String::new() };
-        let page = fetch.map(|f| ManualDownload {
-            name: f.name.clone(),
-            page: f.page.clone().unwrap_or_default(),
-        });
-        page.unwrap_or_else(unknown)
-    }
-
     /// Now that the file of a version is downloaded, its SHA-512 is known.
     pub fn hashed(&mut self, key: &ModKey, id: &VersionId, hash: FileHash) {
         if let Some(fetch) = self.unhashed.remove(&(key.clone(), id.clone())) {

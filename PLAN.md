@@ -344,7 +344,8 @@ Supported from v0.1, alongside Modrinth.
   author's wish and never uses it, nor builds one. It lists the files the user
   has to download in a browser, watches the downloads folder (it is told of
   changes rather than looking again and again), and picks each file up by its
-  SHA-1 and size, as Prism Launcher does.
+  SHA-1 and size, as Prism Launcher does. A file is copied into the store, not
+  moved. Stopping the wait (Ctrl-C in the CLI) changes nothing.
 - **Listing files.** A project's files come 50 at a time, newest first, and no
   deeper than the 10,000th. Fabric API has over 1,200 for Fabric alone, so a
   mod's list stops at the release before the oldest game version the instance

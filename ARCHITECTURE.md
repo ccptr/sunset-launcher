@@ -544,6 +544,22 @@ for while resolving, like a jar to read: a mod's because it has to be read, a
 resource or shader pack's because the lock holds its SHA-512, which CurseForge
 doesn't give. So by the time there is a `Change`, every file in it is known.
 
+Such a file is picked up from the downloads folder: `XDG_DOWNLOAD_DIR` (from the
+environment or `user-dirs.dirs`), Windows' known folder (through
+`known-folders`), otherwise `Downloads` in the home folder, as on macOS; a front
+end can name another (`Dirs::downloads`). The folder
+is watched (inotify, ReadDirectoryChangesW or FSEvents, through `notify`) before
+it is looked in, so nothing comes in between unseen. A file whose size is one
+wanted is copied into the store's `incoming/`, and the copy is checked by the
+platform's checksum, so a file still being written, or changed meanwhile, is
+never taken; it stays in the downloads folder. Those there already are taken
+without asking. For the rest, the job asks `Question::Downloads` with their pages
+and the folder, says `PickedUp` for each as it comes, and goes on once it has
+them all. An answer, or every copy of the question dropped, stops the wait, and
+the update fails with the files still missing; nothing has changed. A folder
+that can't be watched fails the update the same way, saying why. Files that can
+be downloaded are downloaded before the wait starts.
+
 ### Guessing droppable
 
 `droppable = "auto"` is decided from the signals available, most specific
@@ -1042,7 +1058,10 @@ callback the front end gives:
   the job, which stops as it would on its own, so a server saves its world and
   what it prints until then is logged; a second one, or one while a question
   waits in the terminal (when nothing has changed yet), leaves at once. Either
-  way it exits with 130.
+  way it exits with 130. While a job waits for files to be downloaded, the first
+  Ctrl-C answers that question instead, and the next counts as the first:
+  nothing reads the terminal then, so a list shown afterwards gets every key.
+  `--downloads <folder>` names where those files are looked for.
 
 A question comes in an event, and the job waits for its answer, which any copy
 of the event can give. Once every copy is dropped unanswered, or the job is

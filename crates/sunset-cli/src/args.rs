@@ -15,6 +15,11 @@ use crate::target::Target;
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
+    /// Where files that only a person can download (as some CurseForge authors
+    /// wish) are looked for once they're downloaded, instead of the folder a
+    /// browser saves to.
+    #[arg(long, global = true, value_name = "FOLDER")]
+    pub downloads: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]

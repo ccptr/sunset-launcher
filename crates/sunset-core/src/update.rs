@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sunset_instance::{Backup, Claim, Import, Kept, NotBackedUp};
@@ -16,6 +16,7 @@ use sunset_types::{FileHash, Group, Lock, ModKey, PackStatus, Spec, Status, Vers
 use crate::catalog::Known;
 use crate::jobs::{EventKind, JobCtx, Step};
 use crate::launch::LaunchError;
+use crate::pick_up;
 use crate::standalone;
 use crate::{Launcher, OptionalFile, Question};
 
@@ -39,10 +40,15 @@ pub enum UpdateError {
         .0.display()
     )]
     NoKey(PathBuf),
-    /// Their authors only let people download them, from CurseForge's site.
-    /// Nothing has changed.
+    /// Their authors only let people download them, from CurseForge's site,
+    /// and they weren't: the wait for them was stopped, or there was nobody to
+    /// ask. Nothing has changed.
     #[error("{}", manual_list(.0))]
     ManualDownloads(Vec<ManualDownload>),
+    /// The folder downloads go to can't be watched for files only people can
+    /// download, or there's none. Nothing has changed.
+    #[error("{}", unwatched(.folder.as_deref(), .why, .files))]
+    Unwatched { folder: Option<PathBuf>, why: String, files: Vec<ManualDownload> },
     #[error("the update was cancelled")]
     Cancelled,
     /// A bug in resolving.
@@ -62,14 +68,27 @@ pub struct ManualDownload {
 }
 
 fn manual_list(files: &[ManualDownload]) -> String {
-    let mut text = String::from(
-        "these files' authors only let people download them, which the launcher can't wait \
-         for yet:",
-    );
-    for file in files {
-        text += &format!("\n  {} from {}", file.name, file.page);
-    }
-    text
+    let text = match files.len() {
+        1 => "this file's author only lets people download it, and it wasn't:",
+        _ => "these files' authors only let people download them, and they weren't:",
+    };
+    text.to_owned() + &pages(files)
+}
+
+fn unwatched(folder: Option<&Path>, why: &str, files: &[ManualDownload]) -> String {
+    let (text, them) = match files.len() {
+        1 => ("this file's author only lets people download it", "it"),
+        _ => ("these files' authors only let people download them", "them"),
+    };
+    let folder = match folder {
+        Some(folder) => format!("{} can't be watched for {them} ({why})", folder.display()),
+        None => why.to_owned(),
+    };
+    format!("{text}, and {folder}:{}", pages(files))
+}
+
+fn pages(files: &[ManualDownload]) -> String {
+    files.iter().map(|file| format!("\n  {} from {}", file.name, file.page)).collect()
 }
 
 /// A pack version whose file can't be read. The update goes on without it, so
@@ -244,11 +263,6 @@ pub(crate) fn give(
     ctx: &JobCtx,
 ) -> Result<(), UpdateError> {
     let (store, sources) = (launcher.store(), launcher.sources());
-    let manual: Vec<_> = files.iter().filter(|f| f.manual).collect();
-    if !manual.is_empty() {
-        let manual = manual.iter().map(|f| known.manual(&f.key, &f.version)).collect();
-        return Err(UpdateError::ManualDownloads(manual));
-    }
     if files.is_empty() || !files.iter().all(|f| given.insert((f.key.clone(), f.version.clone()))) {
         return Err(UpdateError::AskedAgain);
     }
@@ -426,8 +440,8 @@ pub(crate) fn download(
 
 /// As [`download`], and also the files of `unhashed`, whose SHA-512s aren't
 /// known: they are checked by what their platform gives, and their SHA-512s
-/// are given back, in order. Nothing is downloaded if any of them only a person
-/// can download.
+/// are given back, in order. Files only a person can download are waited for
+/// once the others are downloaded.
 pub(crate) fn download_with(
     launcher: &Launcher,
     known: &Known,
@@ -438,15 +452,16 @@ pub(crate) fn download_with(
     let store = launcher.store();
     let mut downloads: Vec<Download> = Vec::new();
     let mut names = Vec::new();
-    let mut manual = Vec::new();
+    let mut by_hand = Vec::new();
     for hash in hashes {
         let Some(file) = known.file(hash) else { continue };
-        if store.check(hash)? != Health::Good && downloads.iter().all(|d| d.to != store.path(hash))
-        {
+        let to = store.path(hash);
+        let queued = downloads.iter().any(|d| d.to == to) || by_hand.contains(&file);
+        if !queued && store.check(hash)? != Health::Good {
             match file.manual() {
-                Some(m) => manual.push(m),
+                Some(_) => by_hand.push(file),
                 None => {
-                    downloads.push(file.download(store.path(hash)));
+                    downloads.push(file.download(to));
                     names.push(file.name.clone());
                 }
             }
@@ -454,32 +469,38 @@ pub(crate) fn download_with(
     }
     // Downloaded where they can't be mistaken for anything before they are
     // checked.
-    let incoming: Vec<Incoming> = unhashed
-        .iter()
-        .filter_map(|(key, id)| known.unhashed(key, id))
-        .map(|file| Incoming(store.incoming(), file.checksum))
-        .collect();
-    for ((key, id), at) in unhashed.iter().zip(&incoming) {
-        let Some(file) = known.unhashed(key, id) else { continue };
-        match file.manual() {
-            Some(m) => manual.push(m),
+    let mut via = Vec::new();
+    for (key, id) in unhashed {
+        let file = known.unhashed(key, id).ok_or(UpdateError::AskedAgain)?;
+        via.push(match file.manual() {
+            Some(_) => {
+                by_hand.push(file);
+                Via::ByHand(by_hand.len() - 1)
+            }
             None => {
+                let at = Incoming(store.incoming(), file.checksum);
                 downloads.push(file.download(at.0.clone()));
                 names.push(file.name.clone());
+                Via::Incoming(at)
             }
-        }
-    }
-    if !manual.is_empty() {
-        return Err(UpdateError::ManualDownloads(manual));
-    }
-    if incoming.len() != unhashed.len() {
-        return Err(UpdateError::AskedAgain);
+        });
     }
     if !downloads.is_empty() {
         get(launcher, &downloads, &names, ctx)?;
     }
+    let picked = match by_hand.is_empty() {
+        true => Vec::new(),
+        false => pick_up::pick_up(launcher, &by_hand, ctx)?,
+    };
     let mut hashed = Vec::new();
-    for at in &incoming {
+    for via in &via {
+        let at = match via {
+            Via::ByHand(n) => {
+                hashed.push(picked[*n]);
+                continue;
+            }
+            Via::Incoming(at) => at,
+        };
         let hash = sunset_store::hash_file(&at.0)?;
         store.adopt(&at.0, &hash)?;
         if let Checksum::Sha1(sha1) = at.1 {
@@ -488,6 +509,13 @@ pub(crate) fn download_with(
         hashed.push(hash);
     }
     Ok(hashed)
+}
+
+/// How a file of unknown SHA-512 gets into the store.
+enum Via {
+    Incoming(Incoming),
+    /// The nth of those picked up.
+    ByHand(usize),
 }
 
 /// A file being downloaded into the store's `incoming/`, removed if it's left

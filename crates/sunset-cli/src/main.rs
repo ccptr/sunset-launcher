@@ -10,6 +10,7 @@ mod print;
 mod target;
 
 use std::error::Error;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -36,7 +37,7 @@ fn main() -> ExitCode {
     if let Err(error) = interrupt::catch() {
         eprintln!("Ctrl-C can't be caught, so it leaves at once: {error}");
     }
-    let code = match run(cli.command) {
+    let code = match run(cli.command, cli.downloads) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("error: {error}");
@@ -49,8 +50,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Command) -> Result<ExitCode, Fail> {
-    let launcher = Launcher::open(Dirs::from_env()?, Client::new(Config::default()))?;
+fn run(command: Command, downloads: Option<PathBuf>) -> Result<ExitCode, Fail> {
+    let mut dirs = Dirs::from_env()?;
+    if let Some(downloads) = downloads {
+        dirs.downloads = Some(std::path::absolute(downloads)?);
+    }
+    let launcher = Launcher::open(dirs, Client::new(Config::default()))?;
     match command {
         Command::New(new) => make(&launcher, new),
         Command::List => list(&launcher),
