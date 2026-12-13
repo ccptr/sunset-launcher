@@ -1,0 +1,45 @@
+{
+  "data": [
+    {
+      "id": 10144430,
+      "gameId": 432,
+      "modId": 448233,
+      "isAvailable": true,
+      "displayName": "1.12.3-26.4 - Fabric",
+      "fileName": "entityculling-fabric-1.12.3-mc26.4.jar",
+      "releaseType": 1,
+      "fileStatus": 4,
+      "hashes": [
+        {
+          "value": "e4125a71ac38e06a85d3bef9e2dc0f18558dbebb",
+          "algo": 1
+        },
+        {
+          "value": "5863fba318854a2efd2ba622487c3e46",
+          "algo": 2
+        }
+      ],
+      "fileDate": "2026-12-08T19:50:25.677Z",
+      "fileLength": 1525850,
+      "downloadUrl": "https://edge.forgecdn.net/files/10144/430/entityculling-fabric-1.12.3-mc26.4.jar",
+      "gameVersions": [
+        "Client",
+        "Fabric",
+        "26.4"
+      ],
+      "dependencies": [
+        {
+          "modId": 306612,
+          "relationType": 3
+        }
+      ],
+      "isServerPack": false
+    }
+  ],
+  "pagination": {
+    "index": 0,
+    "pageSize": 50,
+    "resultCount": 1,
+    "totalCount": 1
+  }
+}

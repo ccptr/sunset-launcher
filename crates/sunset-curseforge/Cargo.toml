@@ -1,0 +1,19 @@
+[package]
+name = "sunset-curseforge"
+description = "CurseForge API client for Sunset Launcher."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff = { workspace = true, features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+sunset-net.workspace = true
+sunset-types.workspace = true
+
+[lints]
+workspace = true

@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 sunset-auth = { path = "crates/sunset-auth" }
 sunset-core = { path = "crates/sunset-core" }
+sunset-curseforge = { path = "crates/sunset-curseforge" }
 sunset-instance = { path = "crates/sunset-instance" }
 sunset-launch = { path = "crates/sunset-launch" }
 sunset-loader = { path = "crates/sunset-loader" }

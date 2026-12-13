@@ -338,13 +338,24 @@ Supported from v0.1, alongside Modrinth.
     one accepts that. If it's revoked, users can still enter their own.
 - **Testing.** Live tests use a developer's key from the environment. It never
   goes in the repository or in recorded fixtures.
-- **Blocked downloads.** Mod authors can disallow third-party distribution.
-  For those files the API returns no download URL. The launcher then lists the
-  files the user has to download in a browser, watches the downloads folder,
-  and picks each file up by hash, as Prism Launcher does.
+- **Blocked downloads.** Mod authors can disallow third-party distribution
+  (`allowModDistribution: false` on the project). The API still gives a
+  download URL for such files (checked 2026-12-13), but the launcher goes by the
+  author's wish and never uses it, nor builds one. It lists the files the user
+  has to download in a browser, watches the downloads folder (it is told of
+  changes rather than looking again and again), and picks each file up by its
+  SHA-1 and size, as Prism Launcher does.
+- **Listing files.** A project's files come 50 at a time, newest first, and no
+  deeper than the 10,000th. Fabric API has over 1,200 for Fabric alone, so the
+  list can stop at a date, past which nothing could be chosen.
+- **Versions.** Files have no version number: the jar's is used once it's read.
+  Game versions are tags, and all of a release's snapshots share one
+  (`26.4-snapshot`), which isn't taken as any game version.
 - **Identifying files.** CurseForge identifies installed files by a Murmur2
   fingerprint (with whitespace stripped), not by SHA-1 or SHA-512 as Modrinth
-  does. The launcher computes both.
+  does. That's only needed to look up the user's own jars, which isn't built
+  for either platform yet; until then the launcher doesn't compute it. Files
+  are downloaded and checked by SHA-1, and stored by SHA-512 as all others.
 - **Packs.** CurseForge modpacks use a zip with `manifest.json` and an
   `overrides` folder, not `.mrpack`. Both formats feed the same pack-update
   logic.

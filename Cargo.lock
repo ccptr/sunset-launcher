@@ -1123,6 +1123,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sunset-curseforge"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "sunset-net",
+ "sunset-types",
+]
+
+[[package]]
 name = "sunset-instance"
 version = "0.1.0"
 dependencies = [

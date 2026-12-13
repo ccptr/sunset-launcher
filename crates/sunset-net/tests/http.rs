@@ -276,6 +276,25 @@ fn posts_json() {
 }
 
 #[test]
+fn sends_its_own_headers_but_never_says_them() {
+    let server = Server::new();
+    let url = server.answer("/a", &[status(502), ok(b"1")]);
+    let key = [("x-api-key", "$2a$10$secret")];
+    assert_eq!(client().get_with::<u32>(&url, &key).unwrap(), 1);
+    let posted = server.answer("/b", &[ok(b"true")]);
+    assert!(client().post_with::<Value, bool>(&posted, &json!([]), &key).unwrap());
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    for request in requests {
+        assert!(request.contains("x-api-key: $2a$10$secret\r\n"), "{request}");
+    }
+
+    let refused = server.answer("/c", &[Full(403, "", b"{\"errorMessage\": \"no\"}".to_vec())]);
+    let error = client().get_with::<u32>(&refused, &key).unwrap_err();
+    assert!(!format!("{error} {error:?}").contains("secret"), "{error:?}");
+}
+
+#[test]
 fn tries_again_when_the_server_has_trouble() {
     for code in [408, 429, 500, 502, 503, 504] {
         let server = Server::new();

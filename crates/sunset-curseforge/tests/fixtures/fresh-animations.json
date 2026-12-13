@@ -1,0 +1,19 @@
+{
+  "data": {
+    "id": 453763,
+    "gameId": 432,
+    "name": "Fresh Animations",
+    "slug": "fresh-animations",
+    "links": {
+      "websiteUrl": "https://www.curseforge.com/minecraft/texture-packs/fresh-animations"
+    },
+    "summary": "Make your game like the trailers! Dynamic animated entities to freshen your Minecraft experience.",
+    "status": 4,
+    "downloadCount": 107708058,
+    "classId": 12,
+    "mainFileId": 9394038,
+    "dateReleased": "2026-11-01T11:29:37.307Z",
+    "allowModDistribution": false,
+    "isAvailable": true
+  }
+}

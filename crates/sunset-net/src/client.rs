@@ -121,11 +121,22 @@ impl Client {
     /// GETs JSON with an access token, trying again like [`Client::get`]. The
     /// token goes only in the request's header, never in an error.
     pub fn get_authorized<T: DeserializeOwned>(&self, url: &str, token: &str) -> Result<T, Error> {
-        let authorization = format!("Bearer {token}");
+        self.get_with(url, &[("authorization", &format!("Bearer {token}"))])
+    }
+
+    /// GETs JSON with headers of its own, such as an API key, trying again like
+    /// [`Client::get`]. They go only in the request, never in an error.
+    pub fn get_with<T: DeserializeOwned>(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<T, Error> {
         let body = self.body(url, MAX_JSON, || {
-            let request = self.agent.get(url).header("authorization", &authorization);
-            let request = request.header("accept", "application/json").config();
-            request.timeout_global(Some(self.config.json_timeout)).build().call()
+            let mut request = self.agent.get(url).header("accept", "application/json");
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            request.config().timeout_global(Some(self.config.json_timeout)).build().call()
         })?;
         json(url, &body)
     }
@@ -138,10 +149,24 @@ impl Client {
     /// POSTs JSON and reads JSON back. It is tried again like a GET, so it's
     /// only for requests that change nothing.
     pub fn post<B: Serialize, T: DeserializeOwned>(&self, url: &str, body: &B) -> Result<T, Error> {
+        self.post_with(url, body, &[])
+    }
+
+    /// [`Client::post`] with headers of its own, as [`Client::get_with`].
+    pub fn post_with<B: Serialize, T: DeserializeOwned>(
+        &self,
+        url: &str,
+        body: &B,
+        headers: &[(&str, &str)],
+    ) -> Result<T, Error> {
         let body = serde_json::to_vec(body)
             .map_err(|source| Error::Json { url: url.to_owned(), source })?;
         let body = self.body(url, MAX_JSON, || {
-            let request = self.agent.post(url).content_type("application/json").config();
+            let mut request = self.agent.post(url).content_type("application/json");
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            let request = request.config();
             request.timeout_global(Some(self.config.json_timeout)).build().send(&body[..])
         })?;
         json(url, &body)

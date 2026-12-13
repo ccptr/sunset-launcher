@@ -1,0 +1,104 @@
+{
+  "data": [
+    {
+      "id": 10273171,
+      "gameId": 432,
+      "modId": 306612,
+      "isAvailable": true,
+      "displayName": "[26.4.1-rc-1] Fabric API 0.169.4+26.4.1",
+      "fileName": "fabric-api-0.169.4-26.4.1.jar",
+      "releaseType": 2,
+      "fileStatus": 4,
+      "hashes": [
+        {
+          "value": "c379e935b29226cbc2b2f60d9f9d025baaa2c52b",
+          "algo": 1
+        },
+        {
+          "value": "1e592c864e789f90402dffe04ea470e5",
+          "algo": 2
+        }
+      ],
+      "fileDate": "2026-12-13T12:20:32.05Z",
+      "fileLength": 1839490,
+      "downloadUrl": "https://edge.forgecdn.net/files/10273/171/fabric-api-0.169.4-26.4.1.jar",
+      "gameVersions": [
+        "Client",
+        "Fabric",
+        "Server",
+        "26.4-snapshot",
+        "26.4"
+      ],
+      "dependencies": [],
+      "isServerPack": false
+    },
+    {
+      "id": 10273003,
+      "gameId": 432,
+      "modId": 306612,
+      "isAvailable": true,
+      "displayName": "[26.4] Fabric API 0.169.4+26.4",
+      "fileName": "fabric-api-0.169.4-26.4.jar",
+      "releaseType": 1,
+      "fileStatus": 4,
+      "hashes": [
+        {
+          "value": "c2730283756428794d1f7c779139f44882f0bc78",
+          "algo": 1
+        },
+        {
+          "value": "ee5ace8f2d2b41eb18924437bdcd7689",
+          "algo": 2
+        }
+      ],
+      "fileDate": "2026-12-13T12:14:13.87Z",
+      "fileLength": 1839181,
+      "downloadUrl": "https://edge.forgecdn.net/files/10273/3/fabric-api-0.169.4-26.4.jar",
+      "gameVersions": [
+        "Client",
+        "Fabric",
+        "Server",
+        "26.4"
+      ],
+      "dependencies": [],
+      "isServerPack": false
+    },
+    {
+      "id": 10272921,
+      "gameId": 432,
+      "modId": 306612,
+      "isAvailable": true,
+      "displayName": "[26.3] Fabric API 0.169.4+26.3",
+      "fileName": "fabric-api-0.169.4-26.3.jar",
+      "releaseType": 1,
+      "fileStatus": 4,
+      "hashes": [
+        {
+          "value": "6f5c7266d20018659523cdc4e7a58a1474dcac74",
+          "algo": 1
+        },
+        {
+          "value": "6615fe11885a8a42f2e7396f0f8d49f8",
+          "algo": 2
+        }
+      ],
+      "fileDate": "2026-12-13T12:07:36.207Z",
+      "fileLength": 1831392,
+      "downloadUrl": "https://edge.forgecdn.net/files/10272/921/fabric-api-0.169.4-26.3.jar",
+      "gameVersions": [
+        "Client",
+        "Fabric",
+        "Server",
+        "26.3"
+      ],
+      "dependencies": [],
+      "isServerPack": false
+    }
+  ],
+  "pagination": {
+    "index": 0,
+    "pageSize": 50,
+    "resultCount": 3,
+    "totalCount": 3
+  }
+}

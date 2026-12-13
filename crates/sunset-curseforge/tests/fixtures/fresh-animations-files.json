@@ -1,0 +1,43 @@
+{
+  "data": [
+    {
+      "id": 9394038,
+      "gameId": 432,
+      "modId": 453763,
+      "isAvailable": true,
+      "displayName": "FA 1.11.2 - 26.1+",
+      "fileName": "FreshAnimations_v1.11.2_26.1.zip",
+      "releaseType": 1,
+      "fileStatus": 4,
+      "hashes": [
+        {
+          "value": "8176a3c13963aac2adc1f12214ceabfc45127ab2",
+          "algo": 1
+        },
+        {
+          "value": "97298f1a78e34ca985dc9ce63912c5e2",
+          "algo": 2
+        }
+      ],
+      "fileDate": "2026-11-01T11:29:37.307Z",
+      "fileLength": 778725,
+      "downloadUrl": "https://edge.forgecdn.net/files/9394/38/FreshAnimations_v1.11.2_26.1.zip",
+      "gameVersions": [
+        "26.1",
+        "26.1.1",
+        "26.1.2",
+        "26.2",
+        "26.3",
+        "26.4"
+      ],
+      "dependencies": [],
+      "isServerPack": false
+    }
+  ],
+  "pagination": {
+    "index": 0,
+    "pageSize": 50,
+    "resultCount": 1,
+    "totalCount": 1
+  }
+}

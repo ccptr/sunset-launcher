@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! CurseForge's API for Minecraft: looking up projects and their files, and
+//! searching. Reading only. Every request needs an API key.
+
+mod raw;
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use jiff::Timestamp;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+use sunset_net::{Checksum, Client, Download, Error, encode};
+use sunset_types::{FileName, GameVersionId, Loader, ModKey, ModVersion, Sha1Hash, VersionId};
+
+pub use raw::Kind;
+
+const API: &str = "https://api.curseforge.com/v1";
+/// Minecraft, to CurseForge.
+const GAME: u32 = 432;
+/// The most a page has.
+const PAGE: u64 = 50;
+/// How far into a list CurseForge goes: `index + pageSize` can't be more.
+const DEEPEST: u64 = 10_000;
+/// Ids in one request, which go in its body.
+const IDS_AT_ONCE: usize = 1000;
+
+/// An API key. It's never shown, and only goes in requests' headers.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Key(String);
+
+impl Key {
+    /// `None` if there's nothing in it.
+    pub fn new(key: &str) -> Option<Self> {
+        let key = key.trim();
+        (!key.is_empty()).then(|| Self(key.to_owned()))
+    }
+
+    /// The one this build was made with, from `SUNSET_CURSEFORGE_API_KEY` when
+    /// it was compiled.
+    pub fn built_in() -> Option<Self> {
+        option_env!("SUNSET_CURSEFORGE_API_KEY").and_then(Self::new)
+    }
+}
+
+impl fmt::Debug for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Key(…)")
+    }
+}
+
+/// CurseForge's API. Projects and files are known by number; slugs can change.
+#[derive(Debug, Clone)]
+pub struct CurseForge {
+    net: Client,
+    base: String,
+    key: Key,
+}
+
+/// Which of a project's files to list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filter {
+    /// Left empty for resource and shader packs, which have no loader.
+    pub loader: Option<Loader>,
+    /// Files from before this aren't needed. Files come newest first, so the
+    /// list stops at the page that reaches it; that page's older ones come too.
+    pub since: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Search {
+    pub query: String,
+    /// `Other` searches everything.
+    pub kind: Kind,
+    pub loader: Option<Loader>,
+    pub game: Option<GameVersionId>,
+    /// `offset + limit` can't be more than 10,000.
+    pub offset: u32,
+    /// CurseForge gives 50 at most.
+    pub limit: u32,
+}
+
+/// A mod, pack, resource pack or shader pack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub key: ModKey,
+    /// The readable name in its page's URL. Can change.
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub kind: Kind,
+    /// Its page on CurseForge.
+    pub page: String,
+    /// Its author lets other programs download its files. When they don't,
+    /// the user has to, from CurseForge's site.
+    pub distributable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    pub project: Project,
+    /// The first author it lists.
+    pub author: String,
+    pub downloads: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchResults {
+    pub hits: Vec<SearchHit>,
+    /// How many there are altogether.
+    pub total: u64,
+}
+
+/// A file of a mod, pack, resource pack or shader pack, as a version of it.
+/// CurseForge has no version numbers, so `version.number` is empty until the
+/// jar says, and it gives no SHA-512, so `version.file` is `None` until the
+/// file is downloaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    pub project: ModKey,
+    /// What its author called it.
+    pub title: String,
+    pub version: ModVersion,
+    pub file: RemoteFile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFile {
+    /// `None` if its author doesn't let other programs download it.
+    pub url: Option<String>,
+    /// Where on CurseForge's site a person can download it.
+    pub page: String,
+    pub name: FileName,
+    pub size: u64,
+    pub sha1: Sha1Hash,
+}
+
+impl RemoteFile {
+    /// `None` if the user has to download it.
+    pub fn download(&self, to: std::path::PathBuf) -> Option<Download> {
+        Some(Download {
+            urls: vec![self.url.clone()?],
+            to,
+            checksum: Some(Checksum::Sha1(self.sha1)),
+            size: Some(self.size),
+        })
+    }
+}
+
+impl CurseForge {
+    pub fn new(net: Client, key: Key) -> Self {
+        Self::with_base(net, API, key)
+    }
+
+    /// With the API somewhere else.
+    pub fn with_base(net: Client, base: &str, key: Key) -> Self {
+        Self { net, base: base.to_owned(), key }
+    }
+
+    /// `None` if there is no such project, or it isn't Minecraft's.
+    pub fn project(&self, id: &str) -> Result<Option<Project>, Error> {
+        let Some(id) = number(id) else { return Ok(None) };
+        let found: Option<raw::One<raw::Project>> =
+            self.get_or_none(&format!("{}/mods/{id}", self.base))?;
+        Ok(found.and_then(|one| one.data.read()))
+    }
+
+    /// By the slug in its page's URL, which is only unique for one kind.
+    /// `None` if there is no such project.
+    pub fn project_by_slug(&self, slug: &str, kind: Kind) -> Result<Option<Project>, Error> {
+        let mut url = format!("{}/mods/search?gameId={GAME}&slug={}", self.base, encode(slug));
+        if let Some(class) = kind.class() {
+            url += &format!("&classId={class}");
+        }
+        let found: raw::Page<raw::Project> = self.get(&url)?;
+        let mut found = found.data.into_iter().filter_map(raw::Project::read);
+        Ok(found.find(|p| p.slug == slug))
+    }
+
+    /// Those that exist, in any order.
+    pub fn projects(&self, ids: &[&str]) -> Result<Vec<Project>, Error> {
+        let ids: BTreeSet<u64> = ids.iter().filter_map(|id| number(id)).collect();
+        Ok(self.projects_by_number(ids)?.into_iter().filter_map(raw::Project::read).collect())
+    }
+
+    /// A project's files, newest first. `None` if there is no such project.
+    pub fn versions(&self, id: &str, filter: &Filter) -> Result<Option<Vec<Version>>, Error> {
+        let Some(project) = self.project(id)? else { return Ok(None) };
+        let id = number(id).unwrap_or_default();
+        let mut url = format!("{}/mods/{id}/files?pageSize={PAGE}", self.base);
+        if let Some(loader) = filter.loader {
+            url += &format!("&modLoaderType={}", raw::loader_type(loader));
+        }
+        let mut versions = Vec::new();
+        let mut index = 0;
+        while index + PAGE <= DEEPEST {
+            let page: raw::Page<raw::File> = self.get(&format!("{url}&index={index}"))?;
+            let got = page.data.len() as u64;
+            let reached = page.data.last().is_some_and(|f| filter.since > Some(f.date()));
+            versions.extend(page.data.into_iter().filter_map(|f| f.read(&project)));
+            index += got;
+            if got == 0 || index >= page.pagination.total_count || reached {
+                break;
+            }
+        }
+        Ok(Some(versions))
+    }
+
+    /// Those that exist, of any projects, in any order.
+    pub fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Version>, Error> {
+        let ids: BTreeSet<u64> = ids.iter().filter_map(|id| number(id.as_str())).collect();
+        let mut files: Vec<raw::File> = Vec::new();
+        for some in ids.into_iter().collect::<Vec<_>>().chunks(IDS_AT_ONCE) {
+            let url = format!("{}/mods/files", self.base);
+            let found: raw::Many<raw::File> = self.post(&url, &json!({ "fileIds": some }))?;
+            files.extend(found.data);
+        }
+        let projects: Vec<Project> = self
+            .projects_by_number(files.iter().map(|f| f.mod_id).collect())?
+            .into_iter()
+            .filter_map(raw::Project::read)
+            .collect();
+        let project_of = |f: &raw::File| {
+            projects.iter().find(|p| p.key == ModKey::CurseForge(f.mod_id.to_string()))
+        };
+        let read = |f: raw::File| {
+            let project = project_of(&f)?;
+            f.read(project)
+        };
+        Ok(files.into_iter().filter_map(read).collect())
+    }
+
+    pub fn search(&self, search: &Search) -> Result<SearchResults, Error> {
+        let mut url = format!(
+            "{}/mods/search?gameId={GAME}&searchFilter={}&sortField=2&sortOrder=desc",
+            self.base,
+            encode(&search.query),
+        );
+        if let Some(class) = search.kind.class() {
+            url += &format!("&classId={class}");
+        }
+        if let Some(loader) = search.loader {
+            url += &format!("&modLoaderType={}", raw::loader_type(loader));
+        }
+        if let Some(game) = &search.game {
+            url += &format!("&gameVersion={}", encode(game.as_str()));
+        }
+        let limit = u64::from(search.limit).min(PAGE);
+        let offset = u64::from(search.offset).min(DEEPEST - limit);
+        url += &format!("&index={offset}&pageSize={limit}");
+        let page: raw::Page<raw::Project> = self.get(&url)?;
+        let hits = page.data.into_iter().filter_map(raw::Project::hit).collect();
+        Ok(SearchResults { hits, total: page.pagination.total_count })
+    }
+
+    fn projects_by_number(&self, ids: BTreeSet<u64>) -> Result<Vec<raw::Project>, Error> {
+        let mut found = Vec::new();
+        for some in ids.into_iter().collect::<Vec<_>>().chunks(IDS_AT_ONCE) {
+            let url = format!("{}/mods", self.base);
+            let many: raw::Many<raw::Project> = self.post(&url, &json!({ "modIds": some }))?;
+            found.extend(many.data);
+        }
+        Ok(found)
+    }
+
+    fn get<T: DeserializeOwned>(&self, url: &str) -> Result<T, Error> {
+        self.net.get_with(url, &[("x-api-key", &self.key.0)])
+    }
+
+    fn post<B: Serialize, T: DeserializeOwned>(&self, url: &str, body: &B) -> Result<T, Error> {
+        self.net.post_with(url, body, &[("x-api-key", &self.key.0)])
+    }
+
+    fn get_or_none<T: DeserializeOwned>(&self, url: &str) -> Result<Option<T>, Error> {
+        match self.get(url) {
+            Ok(found) => Ok(Some(found)),
+            Err(e) if e.is_not_found() => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// A project's or file's number. Nothing else is put in a URL.
+fn number(id: &str) -> Option<u64> {
+    let digits = !id.is_empty() && id.len() <= 12 && id.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| id.parse().ok()).flatten()
+}

@@ -38,7 +38,7 @@ a dependency that only some of the tree needs.
 | `sunset-mojang` | Version manifest, version JSON, library rules, asset indexes, Java runtime manifest | types, net |
 | `sunset-auth` | Microsoft → Xbox Live → XSTS → Minecraft auth, device-code flow, refresh, token storage; Prism Launcher's accounts | types, net |
 | `sunset-modrinth` | Modrinth API v2 client | types, net |
-| `sunset-curseforge` | CurseForge API client, Murmur2 fingerprints, build-time key | types, net |
+| `sunset-curseforge` | CurseForge API client, build-time key (Murmur2 fingerprints once jars are looked up) | types, net |
 | `sunset-loader` | Loader installs as version-JSON patches: Fabric (v0.1), NeoForge (1.0) | types, net, mojang |
 | `sunset-store` | The hash-addressed file store, reading mod metadata out of jars (`fabric.mod.json`, `neoforge.mods.toml`) | types |
 | `sunset-pack` | Reading `.mrpack` and CurseForge pack zips into one pack model | types, store |

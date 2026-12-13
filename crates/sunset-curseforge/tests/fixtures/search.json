@@ -1,0 +1,76 @@
+{
+  "data": [
+    {
+      "id": 394468,
+      "gameId": 432,
+      "name": "Sodium",
+      "slug": "sodium",
+      "links": {
+        "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/sodium"
+      },
+      "summary": "The fastest and most compatible rendering optimization mod for Minecraft. Now available for both NeoForge and Fabric!",
+      "status": 4,
+      "downloadCount": 170956410,
+      "classId": 6,
+      "mainFileId": 10150780,
+      "dateReleased": "2026-12-08T23:00:26.573Z",
+      "allowModDistribution": true,
+      "isAvailable": true,
+      "authors": [
+        {
+          "name": "An Author"
+        }
+      ]
+    },
+    {
+      "id": 1103431,
+      "gameId": 432,
+      "name": "Sodium/Embeddium Options API",
+      "slug": "sodium-options-api",
+      "links": {
+        "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/sodium-options-api"
+      },
+      "summary": "Config API for adding Sodium/Embeddium options with a better categories menu",
+      "status": 4,
+      "downloadCount": 86219780,
+      "classId": 6,
+      "mainFileId": 10148761,
+      "dateReleased": "2026-12-08T22:44:42.59Z",
+      "allowModDistribution": false,
+      "isAvailable": true,
+      "authors": [
+        {
+          "name": "An Author"
+        }
+      ]
+    },
+    {
+      "id": 551736,
+      "gameId": 432,
+      "name": "Sodium/Embeddium Dynamic Lights",
+      "slug": "dynamiclights-reforged",
+      "links": {
+        "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/dynamiclights-reforged"
+      },
+      "summary": "Multiloader port of LambDynLights that adds Sodium/Embeddium settings support",
+      "status": 4,
+      "downloadCount": 104402102,
+      "classId": 6,
+      "mainFileId": 10148790,
+      "dateReleased": "2026-12-08T22:45:05.057Z",
+      "allowModDistribution": false,
+      "isAvailable": true,
+      "authors": [
+        {
+          "name": "An Author"
+        }
+      ]
+    }
+  ],
+  "pagination": {
+    "index": 0,
+    "pageSize": 3,
+    "resultCount": 3,
+    "totalCount": 135
+  }
+}

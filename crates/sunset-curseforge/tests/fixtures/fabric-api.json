@@ -1,0 +1,19 @@
+{
+  "data": {
+    "id": 306612,
+    "gameId": 432,
+    "name": "Fabric API",
+    "slug": "fabric-api",
+    "links": {
+      "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/fabric-api"
+    },
+    "summary": "Core API library for the Fabric toolchain",
+    "status": 4,
+    "downloadCount": 248274020,
+    "classId": 6,
+    "mainFileId": 10273003,
+    "dateReleased": "2026-12-13T12:20:32.05Z",
+    "allowModDistribution": true,
+    "isAvailable": true
+  }
+}

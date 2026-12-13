@@ -1,0 +1,19 @@
+{
+  "data": {
+    "id": 448233,
+    "gameId": 432,
+    "name": "Entity Culling Fabric/Forge",
+    "slug": "entityculling",
+    "links": {
+      "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/entityculling"
+    },
+    "summary": "Using async path-tracing to hide BlockEntities/Entities that are not visible",
+    "status": 4,
+    "downloadCount": 247374807,
+    "classId": 6,
+    "mainFileId": 10144431,
+    "dateReleased": "2026-12-08T19:50:27.18Z",
+    "allowModDistribution": false,
+    "isAvailable": true
+  }
+}
