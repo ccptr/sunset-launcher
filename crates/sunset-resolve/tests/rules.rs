@@ -1362,6 +1362,34 @@ fn resource_packs_are_always_droppable() {
     assert_eq!(lock.resource_packs[0].version_id, Some("rp-1".into()));
 }
 
+#[test]
+fn a_pack_whose_hash_isnt_known_is_asked_for() {
+    let mut c = catalog(G);
+    let unhashed = |id, manual| ModVersion {
+        loaders: vec![],
+        file: None,
+        manual_download: manual,
+        ..version(id, 1, G, Sides::default())
+    };
+    c.mods.insert(key("rp"), vec![unhashed("rp-1", false)]);
+    c.mods.insert(key("sp"), vec![unhashed("sp-1", true)]);
+    let mut s = release(&[]);
+    s.resource_packs = vec![ModSpec::new(key("rp"))];
+    s.shader_packs = vec![ModSpec::new(key("sp"))];
+    let Plan::NeedsFiles(files) = resolve(&s, None, &c) else { panic!() };
+    let asked: Vec<_> = files.iter().map(|f| (f.kind, f.version.as_str(), f.manual)).collect();
+    assert_eq!(
+        asked,
+        [(NeededKind::ResourcePack, "rp-1", false), (NeededKind::ShaderPack, "sp-1", true)]
+    );
+    // Once downloaded, its hash is known.
+    for list in c.mods.values_mut() {
+        list[0].file = Some(FileHash::from_bytes([1; 64]));
+    }
+    let lock = install(&s, &c);
+    assert!(lock.resource_packs.iter().chain(&lock.shader_packs).all(|p| p.file.is_some()));
+}
+
 // --- File names ---
 
 #[test]

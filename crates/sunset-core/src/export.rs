@@ -407,8 +407,7 @@ fn for_server(
 ) -> Result<(Spec, Lock), ExportError> {
     let server = pinned(spec, lock);
     ctx.send(EventKind::Step(Step::Fetching));
-    let (sources, store) = (launcher.sources(), launcher.store());
-    let mut known = Known::fetch(sources, store, &server, Some(lock), ctx.cancel())?;
+    let mut known = Known::fetch(launcher, &server, Some(lock), ctx.cancel())?;
     ctx.send(EventKind::Step(Step::Resolving));
     let mut given = HashSet::new();
     let resolved = loop {

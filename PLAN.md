@@ -346,8 +346,9 @@ Supported from v0.1, alongside Modrinth.
   changes rather than looking again and again), and picks each file up by its
   SHA-1 and size, as Prism Launcher does.
 - **Listing files.** A project's files come 50 at a time, newest first, and no
-  deeper than the 10,000th. Fabric API has over 1,200 for Fabric alone, so the
-  list can stop at a date, past which nothing could be chosen.
+  deeper than the 10,000th. Fabric API has over 1,200 for Fabric alone, so a
+  mod's list stops at the release before the oldest game version the instance
+  may move to, past which nothing could be chosen (ARCHITECTURE.md, The catalog).
 - **Versions.** Files have no version number: the jar's is used once it's read.
   Game versions are tags, and all of a release's snapshots share one
   (`26.4-snapshot`), which isn't taken as any game version.
@@ -355,7 +356,13 @@ Supported from v0.1, alongside Modrinth.
   fingerprint (with whitespace stripped), not by SHA-1 or SHA-512 as Modrinth
   does. That's only needed to look up the user's own jars, which isn't built
   for either platform yet; until then the launcher doesn't compute it. Files
-  are downloaded and checked by SHA-1, and stored by SHA-512 as all others.
+  are downloaded and checked by SHA-1, and stored by SHA-512 as all others; the
+  SHA-1 is kept with it, so the file is found again without downloading it.
+- **Adding.** `sunset add` takes `curseforge:<id>` or `curseforge:<slug>` (`cf:`
+  for short, as `mr:` is for `modrinth:`), or a project's page on
+  curseforge.com. A slug is only unique for one kind, which a page says; without
+  one, a mod's is taken first, then a resource pack's, a shader pack's and a
+  modpack's.
 - **Packs.** CurseForge modpacks use a zip with `manifest.json` and an
   `overrides` folder, not `.mrpack`. Both formats feed the same pack-update
   logic.

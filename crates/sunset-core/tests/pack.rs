@@ -223,7 +223,7 @@ fn a_pack_read_before_isnt_downloaded_or_read_again() {
     let t = with_pack(Vec::new());
     t.changed();
     let downloads = t.fake.downloads.load(Ordering::Relaxed);
-    let file = t.fake.now().packs[&key("pack")][0].file.hash;
+    let file = t.fake.now().packs[&key("pack")][0].file.sha512().unwrap();
     fs::remove_file(t.launcher.store().path(&file)).unwrap();
     assert!(matches!(t.update().unwrap().outcome, Outcome::UpToDate { .. }));
     assert_eq!(t.fake.downloads.load(Ordering::Relaxed), downloads);

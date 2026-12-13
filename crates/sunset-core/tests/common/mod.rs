@@ -17,9 +17,10 @@ use sha2::{Digest, Sha512};
 use sunset_core::*;
 use sunset_instance::{Instance, InstanceId};
 use sunset_loader::{FabricVersions, LoaderError, Profile, ProfileLibrary};
-use sunset_modrinth::{Kind, Project, RemoteFile};
 use sunset_mojang::{Entry, JavaIndex};
-use sunset_net::{BatchError, Cancel, Client, Config, Download, Error, Event as NetEvent};
+use sunset_net::{
+    BatchError, Cancel, Checksum, Client, Config, Download, Error, Event as NetEvent,
+};
 use sunset_types::*;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -33,8 +34,14 @@ pub struct Platforms {
     pub files: HashMap<String, Vec<u8>>,
     /// What Mojang lists, for launching. It's kept, so it's there offline too.
     pub entries: Vec<Entry>,
-    /// What Modrinth says about projects.
+    /// What the platforms say about projects.
     pub projects: Vec<Project>,
+    /// There is no CurseForge key.
+    pub no_curseforge: bool,
+    /// The SHA-1s that downloads were checked by.
+    pub sha1_checked: Vec<Sha1Hash>,
+    /// What each project's versions were last asked for since.
+    pub since: BTreeMap<ModKey, Option<Timestamp>>,
     pub offline: bool,
     /// Asking about it fails.
     pub failing: Option<ModKey>,
@@ -72,14 +79,18 @@ impl Sources for Fake {
     fn game_versions(&self) -> Result<Vec<GameVersion>, Error> {
         self.offline()?;
         let games = self.now().games.clone();
+        let count = games.len() as i64;
         Ok(games
             .into_iter()
-            .map(|id| GameVersion {
+            .enumerate()
+            .map(|(i, id)| GameVersion {
                 id: id.into(),
                 kind: VersionKind::Release,
                 april_fools: false,
                 data_version: None,
                 fabric_id: None,
+                // A day apart, long after any mod's version.
+                released: Timestamp::from_second((count - i as i64) * 86_400).ok(),
             })
             .collect())
     }
@@ -122,8 +133,18 @@ impl Sources for Fake {
         }))
     }
 
-    fn versions(&self, key: &ModKey, _: Option<Loader>) -> Result<Option<Vec<Remote>>, Error> {
+    fn curseforge(&self) -> bool {
+        !self.now().no_curseforge
+    }
+
+    fn versions(
+        &self,
+        key: &ModKey,
+        _: Option<Loader>,
+        since: Option<Timestamp>,
+    ) -> Result<Option<Vec<Remote>>, Error> {
         self.offline()?;
+        self.now().since.insert(key.clone(), since);
         let asking = self.asking.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(asking, Ordering::SeqCst);
         // Long enough for the others to start.
@@ -133,24 +154,42 @@ impl Sources for Fake {
         if now.failing.as_ref() == Some(key) {
             return Err(Error::Status { url: key.to_string(), code: 500, message: String::new() });
         }
-        Ok(now.versions.get(key).cloned())
+        let found = now.versions.get(key).cloned();
+        // CurseForge's are listed newest first, and may stop at `since`.
+        let since = since.filter(|_| matches!(key, ModKey::CurseForge(_)));
+        let since = |r: &Remote| since.is_none_or(|since| r.version.published >= since);
+        Ok(found.map(|list| list.into_iter().filter(since).collect()))
     }
 
-    fn project(&self, id_or_slug: &str) -> Result<Option<Project>, Error> {
+    fn project(&self, key: &ModKey) -> Result<Option<Project>, Error> {
         self.offline()?;
         let now = self.now();
-        let found = now
-            .projects
-            .iter()
-            .find(|p| p.slug == id_or_slug || p.key == ModKey::Modrinth(id_or_slug.into()));
+        let found = now.projects.iter().find(|p| match key {
+            ModKey::Modrinth(id) => {
+                p.key == *key || (p.slug == *id && matches!(p.key, ModKey::Modrinth(_)))
+            }
+            _ => p.key == *key,
+        });
         Ok(found.cloned())
     }
 
-    fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error> {
+    fn project_by_slug(&self, slug: &str, kind: Kind) -> Result<Option<Project>, Error> {
+        self.offline()?;
+        let now = self.now();
+        let found = now.projects.iter().find(|p| {
+            matches!(p.key, ModKey::CurseForge(_))
+                && p.slug == slug
+                && (kind == Kind::Other || p.kind == kind)
+        });
+        Ok(found.cloned())
+    }
+
+    fn versions_by_id(&self, ids: &[(ModKey, VersionId)]) -> Result<Vec<Remote>, Error> {
         self.offline()?;
         let now = self.now();
         let all = now.versions.values().flatten().chain(&now.unlisted);
-        Ok(all.filter(|r| ids.contains(&r.version.id)).cloned().collect())
+        let wanted = |r: &&Remote| ids.iter().any(|(k, id)| r.key == *k && r.version.id == *id);
+        Ok(all.filter(wanted).cloned().collect())
     }
 
     fn pack_versions(&self, key: &ModKey) -> Result<Option<Vec<RemotePack>>, Error> {
@@ -170,7 +209,7 @@ impl Sources for Fake {
         let now = self.now();
         let all = now.versions.values().flatten();
         let found = all.filter(|r| r.version.file.is_some_and(|h| hashes.contains(&h)));
-        Ok(found.map(|r| (r.file.hash, r.clone())).collect())
+        Ok(found.map(|r| (r.version.file.unwrap(), r.clone())).collect())
     }
 
     fn download(
@@ -182,6 +221,9 @@ impl Sources for Fake {
         for (index, download) in downloads.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(BatchError { index: None, error: Error::Cancelled });
+            }
+            if let Some(Checksum::Sha1(sha1)) = download.checksum {
+                self.now().sha1_checked.push(sha1);
             }
             let url = &download.urls[0];
             let Some(bytes) = self.now().files.get(url).cloned() else {
@@ -237,8 +279,55 @@ impl Platforms {
             jar: Jar::Unread,
         };
         let size = bytes.len() as u64;
-        let file = RemoteFile { url: url.clone(), name: file_name, size, hash };
+        let checksum = Checksum::Sha512(hash);
+        let file =
+            RemoteFile { url: Some(url.clone()), page: None, name: file_name, size, checksum };
         self.versions.entry(key(name)).or_default().push(Remote { key: key(name), version, file });
+        self.files.insert(url, bytes);
+    }
+
+    /// Version `n` of the CurseForge project `id`, a mod for `game` if `loader`
+    /// says, or else a resource pack, which gives only a SHA-1. Without
+    /// `distributable`, only a person can download it.
+    pub fn add_curseforge(
+        &mut self,
+        id: u32,
+        n: u32,
+        game: &str,
+        loader: bool,
+        distributable: bool,
+    ) {
+        let name = format!("cf{id}");
+        let bytes = match loader {
+            true => jar(&name, &format!("{n}.0"), &[]),
+            false => format!("resource pack {id} {n}").into_bytes(),
+        };
+        let extension = if loader { "jar" } else { "zip" };
+        let file_name: FileName = format!("{name}-{n}.{extension}").parse().unwrap();
+        let url = format!("https://example.com/{file_name}");
+        let version = ModVersion {
+            id: format!("{}", id * 1000 + n).into(),
+            number: String::new(),
+            channel: Channel::Release,
+            published: Timestamp::from_second(i64::from(n)).unwrap(),
+            game_versions: vec![game.into()],
+            loaders: if loader { vec![Loader::Fabric] } else { Vec::new() },
+            requires: Vec::new(),
+            sides: Sides::default(),
+            file: None,
+            file_name: Some(file_name.clone()),
+            manual_download: !distributable,
+            jar: Jar::Unread,
+        };
+        let file = RemoteFile {
+            url: distributable.then(|| url.clone()),
+            page: Some(format!("https://www.curseforge.com/minecraft/x/{name}/download/{n}")),
+            name: file_name,
+            size: bytes.len() as u64,
+            checksum: Checksum::Sha1(sha1(&bytes)),
+        };
+        let key = ModKey::CurseForge(id.to_string());
+        self.versions.entry(key.clone()).or_default().push(Remote { key, version, file });
         self.files.insert(url, bytes);
     }
 
@@ -248,14 +337,23 @@ impl Platforms {
             key: key(&slug.to_uppercase()),
             slug: slug.into(),
             title: format!("The {slug}"),
-            description: String::new(),
+            kind,
+        });
+    }
+
+    /// A project CurseForge knows by `slug` and `id`.
+    pub fn curseforge_project(&mut self, slug: &str, id: u32, kind: Kind) {
+        self.projects.push(Project {
+            key: ModKey::CurseForge(id.to_string()),
+            slug: slug.into(),
+            title: format!("The {slug}"),
             kind,
         });
     }
 
     pub fn url(&self, version: &str) -> String {
         let mut all = self.versions.values().flatten();
-        all.find(|r| r.version.id.as_str() == version).unwrap().file.url.clone()
+        all.find(|r| r.version.id.as_str() == version).unwrap().file.url.clone().unwrap()
     }
 }
 
@@ -348,7 +446,10 @@ impl Platforms {
             manual_download: false,
             contents: None,
         };
-        let file = RemoteFile { url: url.clone(), name: file_name, size: bytes.len() as u64, hash };
+        let size = bytes.len() as u64;
+        let checksum = Checksum::Sha512(hash);
+        let file =
+            RemoteFile { url: Some(url.clone()), page: None, name: file_name, size, checksum };
         let remote = RemotePack { key: key(name), version, file };
         self.packs.entry(key(name)).or_default().push(remote);
         self.files.insert(url, bytes);

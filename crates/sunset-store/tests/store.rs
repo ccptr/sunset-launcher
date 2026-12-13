@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha512};
 use sunset_store::*;
-use sunset_types::{FileHash, Jar, JarMeta, Side};
+use sunset_types::{FileHash, Jar, JarMeta, Sha1Hash, Side};
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 struct Dir(PathBuf);
@@ -93,6 +93,21 @@ fn import_files_under_their_hash() {
     assert_eq!(store.import(&file).unwrap(), h);
     assert_eq!(leftovers(&dir), 0);
     assert!(store.import(&dir.0.join("nothing")).is_err());
+    assert_eq!(leftovers(&dir), 0);
+}
+
+#[test]
+fn files_are_found_by_the_sha1_they_were_downloaded_by() {
+    let dir = Dir::new("sha1");
+    let store = dir.store();
+    let sha1: Sha1Hash = "b62ca8ec10d07e6bf5ac8dae0c8c1d2e6a1e3356".parse().unwrap();
+    let h = store.import(&dir.file("a.jar", b"hello")).unwrap();
+    assert_eq!(store.by_sha1(&sha1), None);
+    store.keep_sha1(&sha1, &h);
+    assert_eq!(store.by_sha1(&sha1), Some(h));
+    // Only while the file is there.
+    fs::remove_file(store.path(&h)).unwrap();
+    assert_eq!(store.by_sha1(&sha1), None);
     assert_eq!(leftovers(&dir), 0);
 }
 

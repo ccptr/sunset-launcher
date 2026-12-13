@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
-use sunset_types::{FileHash, Jar, JarMeta};
+use sunset_types::{FileHash, Jar, JarMeta, Sha1Hash};
 
 use crate::{Error, read_jar};
 
@@ -187,6 +187,26 @@ impl Store {
         if let Ok(json) = serde_json::to_vec(&Derived { format, value }) {
             self.write_cache(&sharded(&self.derived.join(kind), hash), &json);
         }
+    }
+
+    /// The file in the store whose SHA-1 is `sha1`, if one was downloaded by it
+    /// and recorded with [`keep_sha1`](Self::keep_sha1). `None` if that file is
+    /// no longer there.
+    pub fn by_sha1(&self, sha1: &Sha1Hash) -> Option<FileHash> {
+        let text = fs::read_to_string(self.sha1_path(sha1)).ok()?;
+        let hash = FileHash::from_hex(text.trim()).ok()?;
+        self.contains(&hash).then_some(hash)
+    }
+
+    /// Records that the file `hash` in the store has the SHA-1 `sha1`, for
+    /// platforms that give no other hash.
+    pub fn keep_sha1(&self, sha1: &Sha1Hash, hash: &FileHash) {
+        self.write_cache(&self.sha1_path(sha1), hash.to_hex().as_bytes());
+    }
+
+    fn sha1_path(&self, sha1: &Sha1Hash) -> PathBuf {
+        let hex = sha1.to_string();
+        self.derived.join("sha1").join(&hex[..2]).join(&hex[2..])
     }
 
     /// Everything written with this can be worked out again, so failing to

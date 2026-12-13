@@ -4,13 +4,14 @@
 
 use std::collections::HashSet;
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use sunset_instance::{Backup, Claim, Import, Kept, NotBackedUp};
-use sunset_net::{BatchError, Download, Event as NetEvent};
+use sunset_net::{BatchError, Checksum, Download, Event as NetEvent};
 use sunset_resolve::{Blocker, Change, NeededFile, NeededKind, Plan, resolve};
 use sunset_store::Health;
-use sunset_types::{FileHash, Group, Lock, ModKey, PackStatus, Spec, Status};
+use sunset_types::{FileHash, Group, Lock, ModKey, PackStatus, Spec, Status, VersionId};
 
 use crate::catalog::Known;
 use crate::jobs::{EventKind, JobCtx, Step};
@@ -31,6 +32,17 @@ pub enum UpdateError {
     Download { file: String, error: BatchError },
     #[error("{0} can't be updated yet")]
     NotYet(&'static str),
+    /// Nothing has changed.
+    #[error(
+        "CurseForge needs an API key, and this build has none: give one as `api-key` under \
+         `[curseforge]` in {}",
+        .0.display()
+    )]
+    NoKey(PathBuf),
+    /// Their authors only let people download them, from CurseForge's site.
+    /// Nothing has changed.
+    #[error("{}", manual_list(.0))]
+    ManualDownloads(Vec<ManualDownload>),
     #[error("the update was cancelled")]
     Cancelled,
     /// A bug in resolving.
@@ -39,6 +51,25 @@ pub enum UpdateError {
     /// A standalone server's jars, for its folder. Nothing has changed.
     #[error("the server's jars can't be got: {0}")]
     Jars(Box<LaunchError>),
+}
+
+/// A file that only a person can download, as its author wishes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManualDownload {
+    pub name: String,
+    /// Where on its platform's site.
+    pub page: String,
+}
+
+fn manual_list(files: &[ManualDownload]) -> String {
+    let mut text = String::from(
+        "these files' authors only let people download them, which the launcher can't wait \
+         for yet:",
+    );
+    for file in files {
+        text += &format!("\n  {} from {}", file.name, file.page);
+    }
+    text
 }
 
 /// A pack version whose file can't be read. The update goes on without it, so
@@ -149,8 +180,7 @@ pub(crate) fn plan(
     }
 
     ctx.send(EventKind::Step(Step::Fetching));
-    let sources = launcher.sources();
-    let mut known = Known::fetch(sources, store, &spec, lock.as_ref(), ctx.cancel())?;
+    let mut known = Known::fetch(launcher, &spec, lock.as_ref(), ctx.cancel())?;
 
     ctx.send(EventKind::Step(Step::Resolving));
     let mut given = HashSet::new();
@@ -210,19 +240,30 @@ pub(crate) fn give(
     known: &mut Known,
     spec: &Spec,
     files: &[NeededFile],
-    given: &mut HashSet<FileHash>,
+    given: &mut HashSet<(ModKey, VersionId)>,
     ctx: &JobCtx,
 ) -> Result<(), UpdateError> {
     let (store, sources) = (launcher.store(), launcher.sources());
-    if files.iter().any(|f| f.manual) {
-        return Err(UpdateError::NotYet("files that have to be downloaded by hand"));
+    let manual: Vec<_> = files.iter().filter(|f| f.manual).collect();
+    if !manual.is_empty() {
+        let manual = manual.iter().map(|f| known.manual(&f.key, &f.version)).collect();
+        return Err(UpdateError::ManualDownloads(manual));
+    }
+    if files.is_empty() || !files.iter().all(|f| given.insert((f.key.clone(), f.version.clone()))) {
+        return Err(UpdateError::AskedAgain);
     }
     let file = |f: &NeededFile| match f.kind {
         NeededKind::Pack => known.pack_file(&f.version),
         _ => known.version_file(&f.key, &f.version),
     };
     let found: Vec<_> = files.iter().filter_map(|f| Some((f, file(f)?))).collect();
-    if found.is_empty() || !found.iter().all(|(_, hash)| given.insert(*hash)) {
+    // Those whose SHA-512 is only known once they are downloaded.
+    let unhashed: Vec<(&ModKey, &VersionId)> = files
+        .iter()
+        .filter(|f| file(f).is_none() && known.unhashed(&f.key, &f.version).is_some())
+        .map(|f| (&f.key, &f.version))
+        .collect();
+    if found.is_empty() && unhashed.is_empty() {
         return Err(UpdateError::AskedAgain);
     }
     // A pack read before needn't be downloaded again.
@@ -239,8 +280,12 @@ pub(crate) fn give(
         .filter(|(_, before)| before.is_none())
         .map(|((_, hash), _)| *hash)
         .collect();
-    download(launcher, known, &hashes, ctx)?;
+    let hashed = download_with(launcher, known, &hashes, &unhashed, ctx)?;
     ctx.send(EventKind::Step(Step::Resolving));
+    for ((key, id), hash) in unhashed.into_iter().zip(hashed) {
+        known.hashed(key, id, hash);
+        known.read(store, &hash)?;
+    }
     for ((f, hash), before) in found.into_iter().zip(before.iter_mut()) {
         if f.kind != NeededKind::Pack {
             known.read(store, &hash)?;
@@ -376,20 +421,91 @@ pub(crate) fn download(
     hashes: &[FileHash],
     ctx: &JobCtx,
 ) -> Result<(), UpdateError> {
+    download_with(launcher, known, hashes, &[], ctx).map(drop)
+}
+
+/// As [`download`], and also the files of `unhashed`, whose SHA-512s aren't
+/// known: they are checked by what their platform gives, and their SHA-512s
+/// are given back, in order. Nothing is downloaded if any of them only a person
+/// can download.
+pub(crate) fn download_with(
+    launcher: &Launcher,
+    known: &Known,
+    hashes: &[FileHash],
+    unhashed: &[(&ModKey, &VersionId)],
+    ctx: &JobCtx,
+) -> Result<Vec<FileHash>, UpdateError> {
     let store = launcher.store();
     let mut downloads: Vec<Download> = Vec::new();
     let mut names = Vec::new();
+    let mut manual = Vec::new();
     for hash in hashes {
         let Some(file) = known.file(hash) else { continue };
         if store.check(hash)? != Health::Good && downloads.iter().all(|d| d.to != store.path(hash))
         {
-            downloads.push(file.download(store.path(hash)));
-            names.push(file.name.clone());
+            match file.manual() {
+                Some(m) => manual.push(m),
+                None => {
+                    downloads.push(file.download(store.path(hash)));
+                    names.push(file.name.clone());
+                }
+            }
         }
     }
-    if downloads.is_empty() {
-        return Ok(());
+    // Downloaded where they can't be mistaken for anything before they are
+    // checked.
+    let incoming: Vec<Incoming> = unhashed
+        .iter()
+        .filter_map(|(key, id)| known.unhashed(key, id))
+        .map(|file| Incoming(store.incoming(), file.checksum))
+        .collect();
+    for ((key, id), at) in unhashed.iter().zip(&incoming) {
+        let Some(file) = known.unhashed(key, id) else { continue };
+        match file.manual() {
+            Some(m) => manual.push(m),
+            None => {
+                downloads.push(file.download(at.0.clone()));
+                names.push(file.name.clone());
+            }
+        }
     }
+    if !manual.is_empty() {
+        return Err(UpdateError::ManualDownloads(manual));
+    }
+    if incoming.len() != unhashed.len() {
+        return Err(UpdateError::AskedAgain);
+    }
+    if !downloads.is_empty() {
+        get(launcher, &downloads, &names, ctx)?;
+    }
+    let mut hashed = Vec::new();
+    for at in &incoming {
+        let hash = sunset_store::hash_file(&at.0)?;
+        store.adopt(&at.0, &hash)?;
+        if let Checksum::Sha1(sha1) = at.1 {
+            store.keep_sha1(&sha1, &hash);
+        }
+        hashed.push(hash);
+    }
+    Ok(hashed)
+}
+
+/// A file being downloaded into the store's `incoming/`, removed if it's left
+/// there, and what it's checked by.
+struct Incoming(PathBuf, Checksum);
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn get(
+    launcher: &Launcher,
+    downloads: &[Download],
+    names: &[String],
+    ctx: &JobCtx,
+) -> Result<(), UpdateError> {
     ctx.send(EventKind::Step(Step::Downloading));
     let of = downloads.len();
     let mut done = 0;
@@ -401,7 +517,7 @@ pub(crate) fn download(
         }
     };
     let sources = launcher.sources();
-    sources.download(&downloads, ctx.cancel(), &mut on_event).map_err(|error| {
+    sources.download(downloads, ctx.cancel(), &mut on_event).map_err(|error| {
         match error.index.and_then(|i| names.get(i)) {
             Some(file) => UpdateError::Download { file: file.clone(), error },
             None => UpdateError::Cancelled,

@@ -6,14 +6,13 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use sunset_instance::{Claim, InstanceId};
-use sunset_modrinth::{Kind, Project};
 use sunset_types::{
     Droppable, GamePolicy, Loader, LoaderPolicy, LoaderSpec, ModKey, ModSpec, PackPolicy, PackSpec,
     Side, Spec,
 };
 
 use crate::jobs::{EventKind, JobCtx, Step};
-use crate::{Launcher, Question};
+use crate::{Kind, Launcher, Project, Question};
 
 /// What can be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +52,14 @@ pub enum AddError {
     Instance(#[from] sunset_instance::Error),
     #[error(transparent)]
     Net(#[from] sunset_net::Error),
-    #[error("Modrinth has no project {0}")]
+    #[error("there is no project {0}")]
     NotFound(String),
+    #[error(
+        "CurseForge needs an API key, and this build has none: give one as `api-key` under \
+         `[curseforge]` in {}",
+        .0.display()
+    )]
+    NoKey(PathBuf),
     #[error("{title} isn't a mod, resource pack, shader pack or modpack")]
     Unsupported { title: String },
     #[error("{title} isn't a modpack")]
@@ -88,8 +93,9 @@ struct Found {
 }
 
 /// Looks every one of `wanted` up first, so that if any can't be added, nothing
-/// is. Each is a Modrinth project's slug or id, `modrinth:<id>`, or the
-/// project's page on modrinth.com.
+/// is. Each is a Modrinth project's slug or id, `modrinth:<id>`, a CurseForge
+/// project's `curseforge:<id or slug>`, or the project's page on either site.
+/// `mr:` and `cf:` do for `modrinth:` and `curseforge:`.
 pub(crate) fn add(
     launcher: &Launcher,
     claim: &Claim,
@@ -156,6 +162,9 @@ pub(crate) fn create(
             let project = find(launcher, query)?;
             if project.kind != Kind::Modpack {
                 return Err(AddError::NotAPack { title: project.title });
+            }
+            if let ModKey::CurseForge(_) = project.key {
+                return Err(AddError::NotYet("a CurseForge modpack"));
             }
             let loader = pack_loader(launcher, &project)?;
             Some(put_pack(&mut spec, project, loader))
@@ -247,36 +256,69 @@ fn put_pack(spec: &mut Spec, project: Project, loader: Option<Loader>) -> Added 
 }
 
 fn find(launcher: &Launcher, query: &str) -> Result<Project, AddError> {
-    let id = project_id(query)?;
-    let project = launcher.sources().project(id)?;
+    let sources = launcher.sources();
+    let lookup = lookup(query)?;
+    if matches!(lookup, Lookup::Key(ModKey::CurseForge(_)) | Lookup::Slug(..))
+        && !sources.curseforge()
+    {
+        return Err(AddError::NoKey(launcher.dirs().settings()));
+    }
+    let project = match lookup {
+        Lookup::Key(key) => sources.project(&key)?,
+        Lookup::Slug(slug, kind) => sources.project_by_slug(&slug, kind)?,
+    };
     project.ok_or_else(|| AddError::NotFound(query.to_owned()))
 }
 
-/// What Modrinth is asked for.
-fn project_id(query: &str) -> Result<&str, AddError> {
+/// How a project is looked up.
+#[derive(Debug, PartialEq, Eq)]
+enum Lookup {
+    /// A Modrinth project's slug does for its id.
+    Key(ModKey),
+    /// A CurseForge project's slug, which is only unique for one kind.
+    Slug(String, Kind),
+}
+
+fn lookup(query: &str) -> Result<Lookup, AddError> {
     let query = query.trim();
+    let not_found = || AddError::NotFound(query.to_owned());
     if let Ok(key) = query.parse::<ModKey>() {
         return match key {
-            ModKey::Modrinth(_) => Ok(&query["modrinth:".len()..]),
-            ModKey::CurseForge(_) => Err(AddError::NotYet("CurseForge's projects")),
+            ModKey::CurseForge(id) if !id.bytes().all(|b| b.is_ascii_digit()) => {
+                Ok(Lookup::Slug(id, Kind::Other))
+            }
             ModKey::Local(_) => Err(AddError::NotYet("a local file")),
+            key => Ok(Lookup::Key(key)),
         };
     }
-    let page = ["https://", "http://", ""]
-        .iter()
-        .filter_map(|scheme| query.strip_prefix(scheme))
-        .find_map(|rest| {
-            rest.strip_prefix("modrinth.com/").or(rest.strip_prefix("www.modrinth.com/"))
-        });
-    match page {
-        // modrinth.com/<kind>/<slug>, maybe with more after it.
-        Some(path) => path
-            .split('/')
-            .nth(1)
-            .filter(|slug| !slug.is_empty())
-            .ok_or_else(|| AddError::NotFound(query.to_owned())),
-        None => Ok(query),
+    let page = |site: &str| {
+        ["https://", "http://", ""]
+            .iter()
+            .filter_map(|scheme| query.strip_prefix(scheme))
+            .find_map(|rest| rest.strip_prefix(site).or(rest.strip_prefix(&format!("www.{site}"))))
+    };
+    // modrinth.com/<kind>/<slug>, maybe with more after it.
+    if let Some(path) = page("modrinth.com/") {
+        let slug = path.split('/').nth(1).filter(|slug| !slug.is_empty());
+        return slug
+            .map(|slug| Lookup::Key(ModKey::Modrinth(slug.to_owned())))
+            .ok_or_else(not_found);
     }
+    // curseforge.com/minecraft/<kind>/<slug>, maybe with more after it.
+    if let Some(path) = page("curseforge.com/") {
+        let mut parts = path.split('/');
+        let (game, kind, slug) = (parts.next(), parts.next(), parts.next());
+        let slug = slug.filter(|slug| !slug.is_empty() && game == Some("minecraft"));
+        let kind = match kind {
+            Some("mc-mods") => Kind::Mod,
+            Some("modpacks") => Kind::Modpack,
+            Some("texture-packs") => Kind::ResourcePack,
+            Some("shaders") => Kind::ShaderPack,
+            _ => Kind::Other,
+        };
+        return slug.map(|slug| Lookup::Slug(slug.to_owned(), kind)).ok_or_else(not_found);
+    }
+    Ok(Lookup::Key(ModKey::Modrinth(query.to_owned())))
 }
 
 fn content(project: &Project, spec: &Spec) -> Result<Content, AddError> {
@@ -289,6 +331,9 @@ fn content(project: &Project, spec: &Spec) -> Result<Content, AddError> {
         }
         Kind::ResourcePack => Ok(Content::ResourcePack),
         Kind::ShaderPack => Ok(Content::ShaderPack),
+        Kind::Modpack if matches!(project.key, ModKey::CurseForge(_)) => {
+            Err(AddError::NotYet("a CurseForge modpack"))
+        }
         Kind::Modpack => Ok(Content::Pack),
         Kind::Other => Err(AddError::Unsupported { title: title() }),
     }
@@ -314,24 +359,59 @@ fn list(spec: &mut Spec, content: Content) -> Option<&mut Vec<ModSpec>> {
 mod tests {
     use super::*;
 
-    fn id(query: &str) -> Option<&str> {
-        project_id(query).ok()
+    fn modrinth(query: &str) -> Option<String> {
+        match lookup(query) {
+            Ok(Lookup::Key(ModKey::Modrinth(id))) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn curseforge(query: &str) -> Option<Lookup> {
+        lookup(query).ok().filter(|l| !matches!(l, Lookup::Key(ModKey::Modrinth(_))))
     }
 
     #[test]
     fn projects_are_found_in_several_ways() {
-        assert_eq!(id("sodium"), Some("sodium"));
-        assert_eq!(id("modrinth:AANobbMI"), Some("AANobbMI"));
-        assert_eq!(id("https://modrinth.com/mod/sodium"), Some("sodium"));
+        let some = |s: &str| Some(s.to_owned());
+        assert_eq!(modrinth("sodium"), some("sodium"));
+        assert_eq!(modrinth("modrinth:AANobbMI"), some("AANobbMI"));
+        assert_eq!(modrinth("mr:AANobbMI"), some("AANobbMI"));
+        assert_eq!(modrinth("https://modrinth.com/mod/sodium"), some("sodium"));
         assert_eq!(
-            id("modrinth.com/shader/complementary-reimagined/versions"),
-            Some("complementary-reimagined")
+            modrinth("modrinth.com/shader/complementary-reimagined/versions"),
+            some("complementary-reimagined")
         );
         assert_eq!(
-            id("https://www.modrinth.com/resourcepack/fresh-animations"),
-            Some("fresh-animations")
+            modrinth("https://www.modrinth.com/resourcepack/fresh-animations"),
+            some("fresh-animations")
         );
-        assert_eq!(id("https://modrinth.com/mod/"), None);
-        assert!(matches!(project_id("curseforge:394468"), Err(AddError::NotYet(_))));
+        assert_eq!(modrinth("https://modrinth.com/mod/"), None);
+    }
+
+    #[test]
+    fn so_are_curseforges() {
+        let id = |id: &str| Some(Lookup::Key(ModKey::CurseForge(id.into())));
+        let slug = |slug: &str, kind| Some(Lookup::Slug(slug.into(), kind));
+        assert_eq!(curseforge("curseforge:394468"), id("394468"));
+        assert_eq!(curseforge("cf:394468"), id("394468"));
+        assert_eq!(curseforge("cf:sodium"), slug("sodium", Kind::Other));
+        assert_eq!(
+            curseforge("https://www.curseforge.com/minecraft/mc-mods/sodium"),
+            slug("sodium", Kind::Mod)
+        );
+        assert_eq!(
+            curseforge("curseforge.com/minecraft/texture-packs/fresh-animations/files/all"),
+            slug("fresh-animations", Kind::ResourcePack)
+        );
+        assert_eq!(
+            curseforge("https://curseforge.com/minecraft/shaders/complementary-reimagined"),
+            slug("complementary-reimagined", Kind::ShaderPack)
+        );
+        assert_eq!(
+            curseforge("https://www.curseforge.com/minecraft/modpacks/all-the-mods-10"),
+            slug("all-the-mods-10", Kind::Modpack)
+        );
+        assert_eq!(curseforge("https://www.curseforge.com/minecraft/mc-mods/"), None);
+        assert_eq!(curseforge("https://www.curseforge.com/sims4/mods/x"), None);
     }
 }

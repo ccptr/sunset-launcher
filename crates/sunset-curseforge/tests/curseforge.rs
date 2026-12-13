@@ -412,6 +412,21 @@ fn by_slug() {
 }
 
 #[test]
+fn a_slug_of_any_kind_is_a_mods_first() {
+    let mut search: Value = serde_json::from_str(fixture!("search")).unwrap();
+    let mut pack = search["data"][0].clone();
+    pack["id"] = json!(1);
+    pack["classId"] = json!(4471);
+    let mod_first = search["data"][0]["classId"] == json!(6);
+    search["data"].as_array_mut().unwrap().insert(0, pack);
+    let search: &'static str = search.to_string().leak();
+    let server = Server::routes(&[("/mods/search", search)]);
+    let found = server.api().project_by_slug("sodium", Kind::Other).unwrap().unwrap();
+    assert!(mod_first);
+    assert_eq!((found.key, found.kind), (cf("394468"), Kind::Mod));
+}
+
+#[test]
 fn by_ids() {
     let projects = json!({"data": [
         serde_json::from_str::<Value>(fixture!("fabric-api")).unwrap()["data"],

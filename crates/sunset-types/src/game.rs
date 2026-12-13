@@ -5,6 +5,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{GameVersionId, ParseError, serde_as_string};
@@ -30,6 +31,8 @@ pub struct GameVersion {
     /// `minecraft` dependency (`1.21.2-alpha.24.33.a` for `24w33a`). Absent
     /// when not known; a release's own id is used then.
     pub fabric_id: Option<String>,
+    /// When Mojang released it, if known.
+    pub released: Option<Timestamp>,
 }
 
 impl GameVersion {
@@ -150,6 +153,7 @@ mod tests {
             april_fools: false,
             data_version: None,
             fabric_id: None,
+            released: None,
         })
         .into()
     }

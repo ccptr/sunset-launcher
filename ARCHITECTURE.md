@@ -71,6 +71,8 @@ work between the store and instances.
   meta/jars/ab/cdef…             cached jar metadata
   meta/packs/ab/cdef…            what each pack file was read into, or why it can't be
   meta/server-packs/ab/cdef…     the same, read for a server
+  meta/sha1/ab/cdef…             the SHA-512 of a file in the store that was downloaded
+                                 by its SHA-1 (CurseForge's), so it isn't downloaded again
   mojang/                        shared by every instance, in Mojang's layout
   mojang/versions/<id>/          version JSON, client jar, server jar, extracted natives
   mojang/versions/<id>/server/   what a server jar since 1.18 has inside it, unpacked
@@ -99,7 +101,8 @@ work between the store and instances.
   server.properties, mods/, world/…  what is in game/ for any other instance
 <config>/settings.toml           launcher settings: [java], [updates] and [backups] as in
                                  instance.toml, which overrides each setting; the
-                                 CurseForge key. Read once, at start, never written
+                                 CurseForge key, as api-key under [curseforge], over
+                                 the one built in. Read once, at start, never written
 ```
 
 A **portable** server lives in a folder of its choosing instead of
@@ -404,7 +407,15 @@ version or a newer one) require, until nothing new turns up. That goes in rounds
 8 projects at a time: Modrinth has no request for many projects' versions, and
 allows 300 requests a minute. Asking for every version by id would take more
 requests for mods with long histories, and couldn't leave out other loaders'
-versions. Jars read before
+versions. CurseForge lists a project's files 50 at a time, newest first, so a
+mod's list stops at the release before the oldest game version the instance may
+move to: work on that version hadn't started then. Resource and shader packs'
+lists don't stop, as an old file of theirs is often given newer game versions.
+The versions the lock or the spec names are looked up by id if the list didn't
+reach them. A file CurseForge gives only a SHA-1 for is found in the store by it
+(`meta/sha1/`) if it was downloaded before; otherwise it is downloaded when
+resolving asks for it, checked by SHA-1 and size, and stored by the SHA-512
+worked out then. Jars read before
 are known by their hash, and the user's own are their own only version. So are
 the jars of a pack that no platform knows: they are mods of the pack like any
 other, keyed `local:sha512:…`. It gets
@@ -527,8 +538,11 @@ conflicts are settled one at a time, so that independent ones don't multiply.
 `Change` lists the decisions a person should see: a game version bump (so a
 world backup), the loader's version, each mod, resource pack and shader pack
 added, removed, updated (from one version number to another), suspended or
-restored, and CurseForge files that need a manual download. What differs is a
-`Diff` between two locks, which a rollback shows too.
+restored. What differs is a `Diff` between two locks, which a rollback shows
+too. A file only the user can download (a CurseForge author's wish) is asked
+for while resolving, like a jar to read: a mod's because it has to be read, a
+resource or shader pack's because the lock holds its SHA-512, which CurseForge
+doesn't give. So by the time there is a `Change`, every file in it is known.
 
 ### Guessing droppable
 

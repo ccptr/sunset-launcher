@@ -5,7 +5,6 @@ mod common;
 
 use common::*;
 use sunset_core::*;
-use sunset_modrinth::Kind;
 use sunset_types::*;
 
 impl Test {
@@ -54,6 +53,41 @@ fn each_goes_where_it_belongs() {
 }
 
 #[test]
+fn curseforge_projects_are_added_by_id_slug_or_page() {
+    let t = Test::new(&[]);
+    platforms(&t);
+    let mut now = t.fake.now();
+    now.curseforge_project("sodium", 394468, Kind::Mod);
+    now.curseforge_project("fresh", 12, Kind::ResourcePack);
+    now.curseforge_project("complementary", 13, Kind::ShaderPack);
+    now.curseforge_project("atm", 14, Kind::Modpack);
+    drop(now);
+    let added = t
+        .add(&[
+            "cf:394468",
+            "https://www.curseforge.com/minecraft/texture-packs/fresh",
+            "curseforge:complementary",
+            "mr:BSL",
+        ])
+        .unwrap();
+    assert_eq!(added.len(), 4);
+    let spec = t.spec();
+    assert_eq!(keys(&spec.mods), ["curseforge:394468"]);
+    assert_eq!(keys(&spec.resource_packs), ["curseforge:12"]);
+    assert_eq!(keys(&spec.shader_packs), ["curseforge:13", "modrinth:BSL"]);
+    // A slug is only unique for its kind.
+    let error = t.add(&["https://www.curseforge.com/minecraft/mc-mods/fresh"]).unwrap_err();
+    assert!(matches!(error, AddError::NotFound(_)), "{error:?}");
+    assert!(matches!(t.add(&["cf:atm"]), Err(AddError::NotYet(_))));
+
+    t.fake.now().no_curseforge = true;
+    let Err(AddError::NoKey(settings)) = t.add(&["cf:394468"]) else { panic!() };
+    assert_eq!(settings, t.launcher.dirs().settings());
+    // Modrinth works regardless.
+    assert!(t.add(&["sodium"]).is_ok());
+}
+
+#[test]
 fn what_is_there_already_stays_as_it_is() {
     let t = Test::new(&["SODIUM"]);
     platforms(&t);
@@ -74,7 +108,7 @@ fn if_one_cant_be_added_none_are() {
     // It has no versions.
     assert!(matches!(t.add(&["sodium", "fabulously"]), Err(AddError::NoPackVersions { .. })));
     assert!(matches!(t.add(&["sodium", "plugin"]), Err(AddError::Unsupported { .. })));
-    assert!(matches!(t.add(&["curseforge:394468"]), Err(AddError::NotYet(_))));
+    assert!(matches!(t.add(&["curseforge:394468"]), Err(AddError::NotFound(_))));
     assert!(t.spec().mods.is_empty());
 }
 

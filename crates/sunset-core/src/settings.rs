@@ -4,6 +4,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use serde::Deserialize;
+use sunset_curseforge::Key;
 use sunset_types::{AtLaunch, BackupSpec, ByteSize, JavaSpec, Spec, UpdateSpec};
 
 use crate::CoreError;
@@ -19,6 +20,16 @@ pub struct Settings {
     pub updates: UpdateSpec,
     #[serde(default)]
     pub backups: BackupSpec,
+    #[serde(default)]
+    pub curseforge: CurseForgeSettings,
+}
+
+/// `[curseforge]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct CurseForgeSettings {
+    /// Used over the one the launcher was built with, if any.
+    pub api_key: Option<Key>,
 }
 
 /// How many backups of each world are kept, and how much room they may take.
@@ -52,6 +63,11 @@ impl Settings {
             memory: theirs.memory.or(mine.memory),
             arguments: theirs.arguments.clone().or_else(|| mine.arguments.clone()),
         }
+    }
+
+    /// The user's CurseForge API key, or else the one built in.
+    pub fn curseforge_key(&self) -> Option<Key> {
+        self.curseforge.api_key.clone().or_else(Key::built_in)
     }
 
     pub fn at_launch(&self, spec: &Spec) -> AtLaunch {

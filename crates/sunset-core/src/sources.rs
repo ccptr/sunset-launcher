@@ -2,10 +2,12 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use jiff::Timestamp;
+use sunset_curseforge::{self as curseforge, CurseForge, Key};
 use sunset_loader::{Fabric, FabricVersions, LoaderError, Profile};
-use sunset_modrinth::{Filter, Modrinth, Project, RemoteFile};
+use sunset_modrinth::{Filter, Modrinth};
 use sunset_mojang::{Entry, JavaIndex, Manifest, Mojang};
-use sunset_net::{BatchError, Cancel, Client, Download, Error, Event, download_all};
+use sunset_net::{BatchError, Cancel, Checksum, Client, Download, Error, Event, download_all};
 use sunset_types::{
     FileHash, FileName, GameVersion, GameVersionId, Loader, ModKey, ModVersion, PackVersion, Side,
     VersionId,
@@ -38,15 +40,32 @@ pub trait Sources: Send + Sync {
 
     fn fabric(&self) -> Result<FabricVersions, Error>;
 
-    /// A project's versions, for `loader` if given. `None` if there is no such
-    /// project, or its platform isn't asked.
-    fn versions(&self, key: &ModKey, loader: Option<Loader>) -> Result<Option<Vec<Remote>>, Error>;
+    /// Whether CurseForge can be asked: it needs an API key. Without one, it
+    /// knows of no projects.
+    fn curseforge(&self) -> bool;
 
-    /// A Modrinth project, by its id or slug. `None` if there is no such one.
-    fn project(&self, id_or_slug: &str) -> Result<Option<Project>, Error>;
+    /// A project's versions, for `loader` if given. Those published before
+    /// `since` may be left out. `None` if there is no such project, or its
+    /// platform isn't asked.
+    fn versions(
+        &self,
+        key: &ModKey,
+        loader: Option<Loader>,
+        since: Option<Timestamp>,
+    ) -> Result<Option<Vec<Remote>>, Error>;
 
-    /// Those that still exist, of any project.
-    fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error>;
+    /// A project by its key, where a Modrinth project's slug does for its id.
+    /// `None` if there is no such one.
+    fn project(&self, key: &ModKey) -> Result<Option<Project>, Error>;
+
+    /// A CurseForge project by the slug in its page's address, which is only
+    /// unique for one kind; [`Kind::Other`] looks among all of them. `None` if
+    /// there is no such one.
+    fn project_by_slug(&self, slug: &str, kind: Kind) -> Result<Option<Project>, Error>;
+
+    /// Those that still exist, of any project. Each comes with its project's
+    /// key, which says what platform to ask.
+    fn versions_by_id(&self, ids: &[(ModKey, VersionId)]) -> Result<Vec<Remote>, Error>;
 
     /// A pack's versions that the launcher can install. `None` if there is no
     /// such project, or its platform isn't asked.
@@ -68,6 +87,26 @@ pub trait Sources: Send + Sync {
     ) -> Result<(), BatchError>;
 }
 
+/// A mod, pack, resource pack or shader pack on a platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub key: ModKey,
+    /// The readable name in its page's address. Can change.
+    pub slug: String,
+    pub title: String,
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Mod,
+    Modpack,
+    ResourcePack,
+    ShaderPack,
+    /// A data pack, a plugin, a world, or something newer.
+    Other,
+}
+
 /// A version of a mod, resource pack or shader pack, and where its file is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remote {
@@ -84,14 +123,65 @@ pub struct RemotePack {
     pub file: RemoteFile,
 }
 
-/// Mojang, Fabric and Modrinth. What launching needs from them is kept, for
-/// when they can't be reached.
+/// Where a version's file is, and how to tell it's the right one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFile {
+    /// `None` if only a person can download it, from `page`, as its author
+    /// wishes.
+    pub url: Option<String>,
+    /// Where a person can download it, on the platform's site.
+    pub page: Option<String>,
+    pub name: FileName,
+    pub size: u64,
+    /// What it's checked by. Files are kept by their SHA-512, which is worked
+    /// out once a file is downloaded if the platform gives only a SHA-1.
+    pub checksum: Checksum,
+}
+
+impl RemoteFile {
+    /// Its SHA-512, if the platform gives it.
+    pub fn sha512(&self) -> Option<FileHash> {
+        match self.checksum {
+            Checksum::Sha512(hash) => Some(hash),
+            Checksum::Sha1(_) => None,
+        }
+    }
+}
+
+impl From<sunset_modrinth::RemoteFile> for RemoteFile {
+    fn from(file: sunset_modrinth::RemoteFile) -> Self {
+        Self {
+            url: Some(file.url),
+            page: None,
+            name: file.name,
+            size: file.size,
+            checksum: Checksum::Sha512(file.hash),
+        }
+    }
+}
+
+impl From<sunset_curseforge::RemoteFile> for RemoteFile {
+    fn from(file: sunset_curseforge::RemoteFile) -> Self {
+        Self {
+            url: file.url,
+            page: Some(file.page),
+            name: file.name,
+            size: file.size,
+            checksum: Checksum::Sha1(file.sha1),
+        }
+    }
+}
+
+/// Mojang, Fabric, Modrinth and CurseForge. What launching needs from them is
+/// kept, for when they can't be reached.
 #[derive(Debug, Clone)]
 pub struct Online {
     net: Client,
     mojang: Mojang,
     fabric: Fabric,
     modrinth: Modrinth,
+    /// `None` without an API key.
+    curseforge: Option<CurseForge>,
     meta: Meta,
 }
 
@@ -99,12 +189,13 @@ const MANIFEST: &str = "mojang/version_manifest_v2.json";
 const JAVA: &str = "mojang/java-runtimes.json";
 
 impl Online {
-    /// Keeping copies in `meta`.
-    pub fn new(net: Client, meta: PathBuf) -> Self {
+    /// Keeping copies in `meta`. CurseForge is only asked with a key.
+    pub fn new(net: Client, meta: PathBuf, key: Option<Key>) -> Self {
         Self {
             mojang: Mojang::new(net.clone()),
             fabric: Fabric::new(net.clone()),
             modrinth: Modrinth::new(net.clone()),
+            curseforge: key.map(|key| CurseForge::new(net.clone(), key)),
             net,
             meta: Meta::new(meta),
         }
@@ -149,18 +240,68 @@ impl Sources for Online {
         self.fabric.versions()
     }
 
-    fn versions(&self, key: &ModKey, loader: Option<Loader>) -> Result<Option<Vec<Remote>>, Error> {
-        let ModKey::Modrinth(id) = key else { return Ok(None) };
-        let found = self.modrinth.versions(id, &Filter { loader, games: Vec::new() })?;
-        Ok(found.map(|list| list.into_iter().map(remote).collect()))
+    fn curseforge(&self) -> bool {
+        self.curseforge.is_some()
     }
 
-    fn project(&self, id_or_slug: &str) -> Result<Option<Project>, Error> {
-        self.modrinth.project(id_or_slug)
+    fn versions(
+        &self,
+        key: &ModKey,
+        loader: Option<Loader>,
+        since: Option<Timestamp>,
+    ) -> Result<Option<Vec<Remote>>, Error> {
+        match (key, &self.curseforge) {
+            (ModKey::Modrinth(id), _) => {
+                // Modrinth gives them all at once.
+                let found = self.modrinth.versions(id, &Filter { loader, games: Vec::new() })?;
+                Ok(found.map(|list| list.into_iter().map(remote).collect()))
+            }
+            (ModKey::CurseForge(id), Some(curseforge)) => {
+                let found = curseforge.versions(id, &curseforge::Filter { loader, since })?;
+                Ok(found.map(|list| list.into_iter().map(curseforge_remote).collect()))
+            }
+            _ => Ok(None),
+        }
     }
 
-    fn versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<Remote>, Error> {
-        Ok(self.modrinth.versions_by_id(ids)?.into_iter().map(remote).collect())
+    fn project(&self, key: &ModKey) -> Result<Option<Project>, Error> {
+        match (key, &self.curseforge) {
+            (ModKey::Modrinth(id), _) => Ok(self.modrinth.project(id)?.map(modrinth_project)),
+            (ModKey::CurseForge(id), Some(curseforge)) => {
+                Ok(curseforge.project(id)?.map(curseforge_project))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn project_by_slug(&self, slug: &str, kind: Kind) -> Result<Option<Project>, Error> {
+        let Some(curseforge) = &self.curseforge else { return Ok(None) };
+        let kind = match kind {
+            Kind::Mod => curseforge::Kind::Mod,
+            Kind::Modpack => curseforge::Kind::Modpack,
+            Kind::ResourcePack => curseforge::Kind::ResourcePack,
+            Kind::ShaderPack => curseforge::Kind::ShaderPack,
+            Kind::Other => curseforge::Kind::Other,
+        };
+        Ok(curseforge.project_by_slug(slug, kind)?.map(curseforge_project))
+    }
+
+    fn versions_by_id(&self, ids: &[(ModKey, VersionId)]) -> Result<Vec<Remote>, Error> {
+        let of = |modrinth: bool| -> Vec<VersionId> {
+            let ids = ids.iter().filter(|(key, _)| matches!(key, ModKey::Modrinth(_)) == modrinth);
+            ids.map(|(_, id)| id.clone()).collect()
+        };
+        let (modrinth, curseforge) = (of(true), of(false));
+        let mut found = Vec::new();
+        if !modrinth.is_empty() {
+            found.extend(self.modrinth.versions_by_id(&modrinth)?.into_iter().map(remote));
+        }
+        let wanted = |r: &Remote| ids.iter().any(|(key, id)| r.key == *key && r.version.id == *id);
+        if let (false, Some(cf)) = (curseforge.is_empty(), &self.curseforge) {
+            let all = cf.versions_by_id(&curseforge)?.into_iter().map(curseforge_remote);
+            found.extend(all.filter(wanted));
+        }
+        Ok(found)
     }
 
     fn pack_versions(&self, key: &ModKey) -> Result<Option<Vec<RemotePack>>, Error> {
@@ -189,9 +330,43 @@ impl Sources for Online {
 }
 
 fn remote_pack(v: sunset_modrinth::Version) -> Option<RemotePack> {
-    Some(RemotePack { version: v.pack()?, key: v.project, file: v.file })
+    Some(RemotePack { version: v.pack()?, key: v.project, file: v.file.into() })
 }
 
 fn remote(v: sunset_modrinth::Version) -> Remote {
-    Remote { key: v.project, version: v.version, file: v.file }
+    Remote { key: v.project, version: v.version, file: v.file.into() }
+}
+
+/// A mod's version number is its jar's. A resource or shader pack has none, so
+/// it goes by what its author called the file.
+fn curseforge_remote(v: curseforge::Version) -> Remote {
+    let mut version = v.version;
+    if version.loaders.is_empty() && version.number.is_empty() {
+        version.number = v.title;
+    }
+    Remote { key: v.project, version, file: v.file.into() }
+}
+
+fn modrinth_project(p: sunset_modrinth::Project) -> Project {
+    use sunset_modrinth::Kind as K;
+    let kind = match p.kind {
+        K::Mod => Kind::Mod,
+        K::Modpack => Kind::Modpack,
+        K::ResourcePack => Kind::ResourcePack,
+        K::ShaderPack => Kind::ShaderPack,
+        K::Other => Kind::Other,
+    };
+    Project { key: p.key, slug: p.slug, title: p.title, kind }
+}
+
+fn curseforge_project(p: curseforge::Project) -> Project {
+    use curseforge::Kind as K;
+    let kind = match p.kind {
+        K::Mod => Kind::Mod,
+        K::Modpack => Kind::Modpack,
+        K::ResourcePack => Kind::ResourcePack,
+        K::ShaderPack => Kind::ShaderPack,
+        K::Other => Kind::Other,
+    };
+    Project { key: p.key, slug: p.slug, title: p.title, kind }
 }

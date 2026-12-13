@@ -32,13 +32,13 @@ pub use loader::{LoaderSet, SetLoaderError};
 pub use pack_edit::{Chosen, PackError, Removed};
 pub use question::{Ask, OptionalFile, Question};
 pub use rollback::RolledBack;
-pub use settings::{Backups, Settings};
-pub use sources::{Online, Remote, RemotePack, Sources};
+pub use settings::{Backups, CurseForgeSettings, Settings};
+pub use sources::{Kind, Online, Project, Remote, RemoteFile, RemotePack, Sources};
 use sunset_instance::{InstanceId, Instances};
 use sunset_net::Client;
 use sunset_store::Store;
 use sunset_types::{LoaderSpec, Spec};
-pub use update::{Changed, Outcome, UnreadablePack, UpdateError, Updated};
+pub use update::{Changed, ManualDownload, Outcome, UnreadablePack, UpdateError, Updated};
 
 /// How many jobs run at once.
 const WORKERS: usize = 4;
@@ -79,8 +79,10 @@ impl Launcher {
     /// Makes the data folder if it isn't there yet. `settings.toml` is read once,
     /// here.
     pub fn open(dirs: Dirs, net: Client) -> Result<Self, CoreError> {
-        let sources = Arc::new(Online::new(net.clone(), dirs.data.join("meta")));
-        Self::open_with(dirs, net, sources)
+        let settings = Settings::load(&dirs.settings())?;
+        let key = settings.curseforge_key();
+        let sources = Arc::new(Online::new(net.clone(), dirs.data.join("meta"), key));
+        Self::build(dirs, net, settings, sources)
     }
 
     /// With versions and files from somewhere else than the platforms.
@@ -90,6 +92,15 @@ impl Launcher {
         sources: Arc<dyn Sources>,
     ) -> Result<Self, CoreError> {
         let settings = Settings::load(&dirs.settings())?;
+        Self::build(dirs, net, settings, sources)
+    }
+
+    fn build(
+        dirs: Dirs,
+        net: Client,
+        settings: Settings,
+        sources: Arc<dyn Sources>,
+    ) -> Result<Self, CoreError> {
         let store = Store::open(&dirs.data)?;
         let instances = Instances::open(&dirs.data)?;
         let jobs = Jobs::new(WORKERS);

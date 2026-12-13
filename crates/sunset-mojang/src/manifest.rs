@@ -99,6 +99,7 @@ impl Entry {
             april_fools: self.is_april_fools(),
             data_version: None,
             fabric_id: None,
+            released: Some(self.release_time),
         }
     }
 

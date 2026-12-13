@@ -221,9 +221,6 @@ fn changed(changed: &Changed) -> String {
 /// What an update changes, one thing a line.
 pub fn change(change: &Change) -> String {
     let mut text = diff(&change.diff);
-    for file in &change.manual_downloads {
-        let _ = writeln!(text, "  {}: has to be downloaded by hand", file.key);
-    }
     if text.is_empty() {
         text.push_str("  Nothing that shows: the lock is written again.\n");
     }

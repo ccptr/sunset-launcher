@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use jiff::Timestamp;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Error as _};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use sunset_net::{Checksum, Client, Download, Error, encode};
 use sunset_types::{FileName, GameVersionId, Loader, ModKey, ModVersion, Sha1Hash, VersionId};
@@ -41,6 +41,14 @@ impl Key {
     /// it was compiled.
     pub fn built_in() -> Option<Self> {
         option_env!("SUNSET_CURSEFORGE_API_KEY").and_then(Self::new)
+    }
+}
+
+/// From `settings.toml`: a key with nothing in it isn't one.
+impl<'de> Deserialize<'de> for Key {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(d)?;
+        Self::new(&key).ok_or_else(|| D::Error::custom("an API key can't be empty"))
     }
 }
 
@@ -166,16 +174,24 @@ impl CurseForge {
         Ok(found.and_then(|one| one.data.read()))
     }
 
-    /// By the slug in its page's URL, which is only unique for one kind.
-    /// `None` if there is no such project.
+    /// By the slug in its page's URL, which is only unique for one kind. With
+    /// [`Kind::Other`], of any kind: a mod's first, then a resource pack's, a
+    /// shader pack's, a modpack's, and anything else's. `None` if there is no
+    /// such project.
     pub fn project_by_slug(&self, slug: &str, kind: Kind) -> Result<Option<Project>, Error> {
         let mut url = format!("{}/mods/search?gameId={GAME}&slug={}", self.base, encode(slug));
         if let Some(class) = kind.class() {
             url += &format!("&classId={class}");
         }
         let found: raw::Page<raw::Project> = self.get(&url)?;
-        let mut found = found.data.into_iter().filter_map(raw::Project::read);
-        Ok(found.find(|p| p.slug == slug))
+        let found = found.data.into_iter().filter_map(raw::Project::read);
+        let rank = |p: &Project| {
+            [Kind::Mod, Kind::ResourcePack, Kind::ShaderPack, Kind::Modpack]
+                .iter()
+                .position(|k| *k == p.kind)
+                .unwrap_or(4)
+        };
+        Ok(found.filter(|p| p.slug == slug).min_by_key(rank))
     }
 
     /// Those that exist, in any order.

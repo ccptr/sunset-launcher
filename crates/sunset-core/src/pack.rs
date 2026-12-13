@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 
 use jiff::Timestamp;
+use sunset_net::Checksum;
 use sunset_pack::{Entry, Origin, Pack};
 use sunset_store::Store;
 use sunset_types::{
@@ -27,8 +28,8 @@ pub(crate) struct Notes {
 pub(crate) struct Read {
     pub contents: PackContents,
     pub notes: Notes,
-    /// Where to download what isn't in the pack's file.
-    pub fetch: Vec<Fetch>,
+    /// Where to download what isn't in the pack's file, by its hash.
+    pub fetch: Vec<(FileHash, Fetch)>,
 }
 
 /// `found` are the pack's jars that a platform knows. The others are keyed by
@@ -72,7 +73,10 @@ impl Read {
         let name = entry.to.to_string();
         if let Origin::Download(urls) = &entry.origin {
             let urls = urls.clone();
-            self.fetch.push(Fetch { urls, name: name.clone(), size: entry.size, hash: entry.hash });
+            let checksum = Checksum::Sha512(entry.hash);
+            let (page, size) = (None, entry.size);
+            let fetch = Fetch { urls, page, name: name.clone(), size, checksum };
+            self.fetch.push((entry.hash, fetch));
         }
         if entry.optional {
             self.notes.optional.push(OptionalFile { id, name, is_mod, on: true });

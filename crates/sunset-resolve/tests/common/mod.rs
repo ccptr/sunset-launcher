@@ -27,6 +27,7 @@ pub fn catalog(games: &[&str]) -> Snapshot {
             april_fools: id.contains("potato"),
             data_version: None,
             fabric_id: None,
+            released: None,
         });
         c.loaders.insert(
             (Loader::Fabric, (*id).into()),
@@ -53,7 +54,10 @@ pub fn version(id: &str, published: i64, games: &[&str], sides: Sides) -> ModVer
         loaders: vec![Loader::Fabric],
         requires: Vec::new(),
         sides,
-        file: None,
+        // Made up, but each its own.
+        file: Some(FileHash::from_bytes(std::array::from_fn(|i| {
+            id.as_bytes().get(i).copied().unwrap_or_default()
+        }))),
         file_name: Some(format!("{id}.jar").parse().unwrap()),
         manual_download: false,
         jar: Jar::NoMetadata,

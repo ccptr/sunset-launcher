@@ -23,8 +23,6 @@ pub struct Change {
     pub lock: Lock,
     /// How it differs from what is installed.
     pub diff: Diff,
-    /// Files only the user can download.
-    pub manual_downloads: Vec<NeededFile>,
     pub passed_over: Vec<Blocker>,
     /// What may go wrong, though nothing stopped the plan.
     pub warnings: Vec<Warning>,
@@ -144,26 +142,30 @@ pub(crate) fn finish(
     catalog: &dyn Catalog,
     passed_over: Vec<Blocker>,
 ) -> Plan {
-    if old.is_some_and(|old| old.same_as(&new)) {
-        return Plan::UpToDate { passed_over };
-    }
-    let diff = Diff::new(old, &new);
-    let manual = |kind, list: &[LockedContent]| -> Vec<NeededFile> {
+    // A mod's file is always read before it is locked. A resource or shader
+    // pack's is only needed for its hash, which CurseForge doesn't give.
+    let unknown = |kind, list: &[LockedContent]| -> Vec<NeededFile> {
         list.iter()
             .filter(|c| c.status == Status::Active && c.file.is_none())
             .filter_map(|c| {
                 let id = c.version_id.as_ref()?;
                 let v = catalog.mod_versions(&c.key).iter().find(|v| v.id == *id)?;
-                let (key, version) = (c.key.clone(), id.clone());
-                v.manual_download.then_some(NeededFile { kind, key, version, manual: true })
+                let (key, version, manual) = (c.key.clone(), id.clone(), v.manual_download);
+                Some(NeededFile { kind, key, version, manual })
             })
             .collect()
     };
-    // A mod's file is always read before it is locked; these aren't.
-    let mut manual_downloads = manual(NeededKind::ResourcePack, &new.resource_packs);
-    manual_downloads.extend(manual(NeededKind::ShaderPack, &new.shader_packs));
+    let mut needed = unknown(NeededKind::ResourcePack, &new.resource_packs);
+    needed.extend(unknown(NeededKind::ShaderPack, &new.shader_packs));
+    if !needed.is_empty() {
+        return Plan::NeedsFiles(needed);
+    }
+    if old.is_some_and(|old| old.same_as(&new)) {
+        return Plan::UpToDate { passed_over };
+    }
+    let diff = Diff::new(old, &new);
     let warnings = warnings(&new, catalog);
-    Plan::Change(Box::new(Change { lock: new, diff, manual_downloads, passed_over, warnings }))
+    Plan::Change(Box::new(Change { lock: new, diff, passed_over, warnings }))
 }
 
 fn warnings(new: &Lock, catalog: &dyn Catalog) -> Vec<Warning> {

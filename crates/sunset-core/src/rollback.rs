@@ -49,13 +49,7 @@ pub(crate) fn rollback(
     all.extend(kept);
     let pruned = update::prune(launcher, claim, &backups)?;
     let diff = Diff::new(now.as_ref(), &lock);
-    let change = Change {
-        lock,
-        diff,
-        manual_downloads: Vec::new(),
-        passed_over: Vec::new(),
-        warnings: Vec::new(),
-    };
+    let change = Change { lock, diff, passed_over: Vec::new(), warnings: Vec::new() };
     let unplaced = update::place(launcher, claim, &claim.spec()?, &change.lock, ctx);
     let (turned_off, left_out) = (Vec::new(), Vec::new());
     let changed = Changed { change, turned_off, left_out, backups, kept: all, pruned, unplaced };

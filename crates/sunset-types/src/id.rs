@@ -119,8 +119,9 @@ impl FromStr for ModKey {
     fn from_str(s: &str) -> Result<Self, ParseError> {
         match s.split_once(':') {
             Some((_, "")) | None => Err(ParseError::new("content key", s)),
-            Some(("modrinth", id)) => Ok(Self::Modrinth(id.to_owned())),
-            Some(("curseforge", id)) => Ok(Self::CurseForge(id.to_owned())),
+            // `mr:` and `cf:` are for typing; keys are written in full.
+            Some(("modrinth" | "mr", id)) => Ok(Self::Modrinth(id.to_owned())),
+            Some(("curseforge" | "cf", id)) => Ok(Self::CurseForge(id.to_owned())),
             Some(("local", hash)) => Ok(Self::Local(Box::new(hash.parse()?))),
             Some(_) => Err(ParseError::new("content key", s)),
         }

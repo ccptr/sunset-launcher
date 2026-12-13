@@ -24,8 +24,8 @@ pub enum Command {
     New(New),
     /// Show the instances.
     List,
-    /// Add mods, resource packs, shader packs or a modpack from Modrinth to an
-    /// instance. The next update installs them.
+    /// Add mods, resource packs, shader packs or a modpack from Modrinth or
+    /// CurseForge to an instance. The next update installs them.
     Add(Add),
     /// Give an instance a mod loader, change it, or take it away. The next
     /// update installs it.
@@ -106,9 +106,11 @@ pub struct Add {
     /// Its id, or the path to its folder if it has one of its own, as `sunset list`
     /// shows it.
     pub instance: Target,
-    /// Each a Modrinth project's slug or id, or its page on modrinth.com. An
-    /// instance has one modpack at most; it gives a vanilla instance its loader,
-    /// and the game version follows it unless it's pinned.
+    /// Each a Modrinth project's slug or id (`mr:<id>` too), a CurseForge
+    /// project's `cf:<id>` or `cf:<slug>`, or its page on modrinth.com or
+    /// curseforge.com. An instance has one modpack at most, from Modrinth for
+    /// now; it gives a vanilla instance its loader, and the game version follows
+    /// it unless it's pinned.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
 }

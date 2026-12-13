@@ -64,7 +64,7 @@ pub(crate) fn choose_optional(
     let remote = sources.pack_versions_by_id(ids)?.into_iter().find(|r| r.key == pack.key);
     let remote = remote.ok_or(PackError::Gone)?;
     let store = launcher.store();
-    let hash = remote.file.hash;
+    let hash = remote.file.sha512().ok_or(PackError::Gone)?;
     if sunset_pack::read_before(store, &hash, spec.game.side).is_none()
         && store.check(&hash)? != Health::Good
     {
