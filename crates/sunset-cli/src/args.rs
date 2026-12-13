@@ -108,7 +108,9 @@ pub struct Add {
     pub instance: Target,
     /// Each a Modrinth project's slug or id (`mr:<id>` too), a CurseForge
     /// project's `cf:<id>` or `cf:<slug>`, or its page on modrinth.com or
-    /// curseforge.com. An instance has one modpack at most, from Modrinth for
+    /// curseforge.com. A CurseForge slug is only unique for one kind, which can
+    /// be said: `cf:mod:<slug>`, or `modpack`, `resourcepack`, `shaderpack`
+    /// (`m`, `mp`, `rp`, `sp`); without one, a mod is looked for first. An instance has one modpack at most, from Modrinth for
     /// now; it gives a vanilla instance its loader, and the game version follows
     /// it unless it's pinned.
     #[arg(required = true, value_name = "PROJECT")]

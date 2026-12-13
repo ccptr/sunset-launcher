@@ -55,6 +55,11 @@ pub enum AddError {
     #[error("there is no project {0}")]
     NotFound(String),
     #[error(
+        "`{0}` isn't a kind of project: it's mod (m), modpack (mp), resourcepack (rp) or \
+         shaderpack (sp)"
+    )]
+    UnknownKind(String),
+    #[error(
         "CurseForge needs an API key, and this build has none: give one as `api-key` under \
          `[curseforge]` in {}",
         .0.display()
@@ -258,13 +263,14 @@ fn put_pack(spec: &mut Spec, project: Project, loader: Option<Loader>) -> Added 
 fn find(launcher: &Launcher, query: &str) -> Result<Project, AddError> {
     let sources = launcher.sources();
     let lookup = lookup(query)?;
-    if matches!(lookup, Lookup::Key(ModKey::CurseForge(_)) | Lookup::Slug(..))
+    if matches!(lookup, Lookup::Key(ModKey::CurseForge(_)) | Lookup::Kind(..) | Lookup::Slug(..))
         && !sources.curseforge()
     {
         return Err(AddError::NoKey(launcher.dirs().settings()));
     }
     let project = match lookup {
         Lookup::Key(key) => sources.project(&key)?,
+        Lookup::Kind(key, kind) => sources.project(&key)?.filter(|p| p.kind == kind),
         Lookup::Slug(slug, kind) => sources.project_by_slug(&slug, kind)?,
     };
     project.ok_or_else(|| AddError::NotFound(query.to_owned()))
@@ -275,6 +281,8 @@ fn find(launcher: &Launcher, query: &str) -> Result<Project, AddError> {
 enum Lookup {
     /// A Modrinth project's slug does for its id.
     Key(ModKey),
+    /// A project that has to be of this kind.
+    Kind(ModKey, Kind),
     /// A CurseForge project's slug, which is only unique for one kind.
     Slug(String, Kind),
 }
@@ -284,9 +292,7 @@ fn lookup(query: &str) -> Result<Lookup, AddError> {
     let not_found = || AddError::NotFound(query.to_owned());
     if let Ok(key) = query.parse::<ModKey>() {
         return match key {
-            ModKey::CurseForge(id) if !id.bytes().all(|b| b.is_ascii_digit()) => {
-                Ok(Lookup::Slug(id, Kind::Other))
-            }
+            ModKey::CurseForge(id) => curseforge(query, &id),
             ModKey::Local(_) => Err(AddError::NotYet("a local file")),
             key => Ok(Lookup::Key(key)),
         };
@@ -319,6 +325,33 @@ fn lookup(query: &str) -> Result<Lookup, AddError> {
         return slug.map(|slug| Lookup::Slug(slug.to_owned(), kind)).ok_or_else(not_found);
     }
     Ok(Lookup::Key(ModKey::Modrinth(query.to_owned())))
+}
+
+/// `curseforge:<id or slug>`, which may say the kind it is between them:
+/// `curseforge:mod:sodium`, `cf:rp:12`.
+fn curseforge(query: &str, id: &str) -> Result<Lookup, AddError> {
+    let (kind, id) = match id.split_once(':') {
+        Some((kind, id)) => {
+            let kind = match kind {
+                "mod" | "m" => Kind::Mod,
+                "modpack" | "mp" => Kind::Modpack,
+                "resourcepack" | "rp" => Kind::ResourcePack,
+                "shaderpack" | "shader" | "sp" => Kind::ShaderPack,
+                _ => return Err(AddError::UnknownKind(kind.to_owned())),
+            };
+            (Some(kind), id)
+        }
+        None => (None, id),
+    };
+    if id.is_empty() {
+        return Err(AddError::NotFound(query.to_owned()));
+    }
+    let key = ModKey::CurseForge(id.to_owned());
+    Ok(match (id.bytes().all(|b| b.is_ascii_digit()), kind) {
+        (true, None) => Lookup::Key(key),
+        (true, Some(kind)) => Lookup::Kind(key, kind),
+        (false, kind) => Lookup::Slug(id.to_owned(), kind.unwrap_or(Kind::Other)),
+    })
 }
 
 fn content(project: &Project, spec: &Spec) -> Result<Content, AddError> {
@@ -395,6 +428,19 @@ mod tests {
         assert_eq!(curseforge("curseforge:394468"), id("394468"));
         assert_eq!(curseforge("cf:394468"), id("394468"));
         assert_eq!(curseforge("cf:sodium"), slug("sodium", Kind::Other));
+        assert_eq!(curseforge("cf:mod:sodium"), slug("sodium", Kind::Mod));
+        assert_eq!(curseforge("cf:m:sodium"), slug("sodium", Kind::Mod));
+        assert_eq!(curseforge("curseforge:modpack:atm"), slug("atm", Kind::Modpack));
+        assert_eq!(curseforge("cf:mp:atm"), slug("atm", Kind::Modpack));
+        assert_eq!(curseforge("cf:resourcepack:fresh"), slug("fresh", Kind::ResourcePack));
+        assert_eq!(curseforge("cf:rp:fresh"), slug("fresh", Kind::ResourcePack));
+        assert_eq!(curseforge("cf:shaderpack:bsl"), slug("bsl", Kind::ShaderPack));
+        assert_eq!(curseforge("cf:shader:bsl"), slug("bsl", Kind::ShaderPack));
+        assert_eq!(curseforge("cf:sp:bsl"), slug("bsl", Kind::ShaderPack));
+        let typed = Some(Lookup::Kind(ModKey::CurseForge("394468".into()), Kind::Mod));
+        assert_eq!(curseforge("cf:m:394468"), typed);
+        assert!(matches!(lookup("cf:plugin:x"), Err(AddError::UnknownKind(k)) if k == "plugin"));
+        assert_eq!(curseforge("cf:m:"), None);
         assert_eq!(
             curseforge("https://www.curseforge.com/minecraft/mc-mods/sodium"),
             slug("sodium", Kind::Mod)

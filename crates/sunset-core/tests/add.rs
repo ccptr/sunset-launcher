@@ -75,9 +75,12 @@ fn curseforge_projects_are_added_by_id_slug_or_page() {
     assert_eq!(keys(&spec.mods), ["curseforge:394468"]);
     assert_eq!(keys(&spec.resource_packs), ["curseforge:12"]);
     assert_eq!(keys(&spec.shader_packs), ["curseforge:13", "modrinth:BSL"]);
-    // A slug is only unique for its kind.
+    // A slug is only unique for its kind, which can be said.
     let error = t.add(&["https://www.curseforge.com/minecraft/mc-mods/fresh"]).unwrap_err();
     assert!(matches!(error, AddError::NotFound(_)), "{error:?}");
+    assert!(matches!(t.add(&["cf:m:fresh"]), Err(AddError::NotFound(_))));
+    assert!(t.add(&["cf:rp:fresh", "cf:rp:12"]).unwrap().iter().all(|a| a.already));
+    assert!(matches!(t.add(&["cf:m:12"]), Err(AddError::NotFound(_))));
     assert!(matches!(t.add(&["cf:atm"]), Err(AddError::NotYet(_))));
 
     t.fake.now().no_curseforge = true;

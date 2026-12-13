@@ -360,7 +360,9 @@ Supported from v0.1, alongside Modrinth.
   SHA-1 is kept with it, so the file is found again without downloading it.
 - **Adding.** `sunset add` takes `curseforge:<id>` or `curseforge:<slug>` (`cf:`
   for short, as `mr:` is for `modrinth:`), or a project's page on
-  curseforge.com. A slug is only unique for one kind, which a page says; without
+  curseforge.com. A slug is only unique for one kind, which a page says, and so
+  can the key: `cf:mod:<slug>`, `modpack`, `resourcepack` or `shaderpack`, or
+  `m`, `mp`, `rp` and `sp` for short (with an id, the kind is checked). Without
   one, a mod's is taken first, then a resource pack's, a shader pack's and a
   modpack's.
 - **Packs.** CurseForge modpacks use a zip with `manifest.json` and an
