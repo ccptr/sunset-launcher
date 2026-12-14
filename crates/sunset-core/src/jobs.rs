@@ -324,7 +324,6 @@ fn message(panic: &(dyn Any + Send)) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use super::*;
 
@@ -403,10 +402,10 @@ mod tests {
             None,
             |_| {},
             move |ctx| {
+                let (tx, cancelled) = mpsc::channel();
+                let _woken = ctx.cancel().on_cancel(move || tx.send(()).unwrap());
                 started.send(()).unwrap();
-                while !ctx.cancel().is_cancelled() {
-                    thread::sleep(Duration::from_millis(1));
-                }
+                cancelled.recv().unwrap();
                 "stopped"
             },
         );

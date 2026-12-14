@@ -8,8 +8,7 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvError, Sender};
 
 use notify::{Config, Event, EventKind as Change, EventKindMask, RecommendedWatcher, Watcher};
 use notify::{RecursiveMode, event::AccessKind, event::AccessMode};
@@ -46,6 +45,8 @@ pub(crate) fn pick_up(
     // Watched before it's looked in, so that nothing comes in between unseen.
     let (tx, rx) = mpsc::channel();
     let changed = tx.clone();
+    let cancelled = tx.clone();
+    let _woken = ctx.cancel().on_cancel(move || drop(cancelled.send(Wake::Cancelled)));
     let on_change = move |event| drop(changed.send(Wake::Changed(event)));
     let kinds = EventKindMask::CREATE
         | EventKindMask::MODIFY_DATA
@@ -68,8 +69,7 @@ pub(crate) fn pick_up(
         ctx.send(EventKind::Question(Question::Downloads(ask)));
     }
     while !picker.done() {
-        // Woken to see whether the job was cancelled, as questions are.
-        match rx.recv_timeout(Duration::from_millis(100)) {
+        match rx.recv() {
             Ok(Wake::Changed(Ok(event))) if matters(&event.kind) => {
                 for path in &event.paths {
                     picker.look_at(path, ctx)?;
@@ -77,13 +77,10 @@ pub(crate) fn pick_up(
             }
             Ok(Wake::Changed(Ok(_))) => {}
             Ok(Wake::Changed(Err(e))) => return Err(unwatched(&e, picker.missing())),
-            Ok(Wake::Stop) | Err(RecvTimeoutError::Disconnected) => {
+            Ok(Wake::Stop) | Err(RecvError) => {
                 return Err(UpdateError::ManualDownloads(picker.missing()));
             }
-            Err(RecvTimeoutError::Timeout) if ctx.cancel().is_cancelled() => {
-                return Err(UpdateError::Cancelled);
-            }
-            Err(RecvTimeoutError::Timeout) => {}
+            Ok(Wake::Cancelled) => return Err(UpdateError::Cancelled),
         }
     }
     Ok(picker.found.into_iter().flatten().collect())
@@ -100,6 +97,8 @@ enum Wake {
     Changed(notify::Result<Event>),
     /// The question was answered, or nobody can answer it.
     Stop,
+    /// The job was.
+    Cancelled,
 }
 
 /// Sends [`Wake::Stop`] once it's dropped.

@@ -305,15 +305,8 @@ fn is_refusal(e: &sunset_net::Error) -> bool {
 }
 
 fn sleep(cancel: &Cancel, time: Duration) -> Result<(), AuthError> {
-    let end = std::time::Instant::now() + time;
-    loop {
-        if cancel.is_cancelled() {
-            return Err(AuthError::Cancelled);
-        }
-        let left = end.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            return Ok(());
-        }
-        std::thread::sleep(left.min(Duration::from_millis(50)));
+    match cancel.sleep(time) {
+        true => Err(AuthError::Cancelled),
+        false => Ok(()),
     }
 }

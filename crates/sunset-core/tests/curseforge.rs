@@ -173,6 +173,25 @@ fn stopping_the_wait_changes_nothing() {
 }
 
 #[test]
+fn cancelling_ends_the_wait() {
+    let t = by_hand(true);
+    let (asked, questions) = std::sync::mpsc::channel();
+    let asked = std::sync::Mutex::new(asked);
+    let job = t.launcher.update(t.id(), move |event| {
+        if let EventKind::Question(question) = event.kind {
+            // Kept, so that it isn't answered by being dropped.
+            asked.lock().unwrap().send(question).unwrap();
+        }
+    });
+    let question = questions.recv().unwrap();
+    assert!(matches!(question, Question::Downloads(_)), "{question:?}");
+    job.cancel();
+    assert!(matches!(job.wait().unwrap(), Err(UpdateError::Cancelled)));
+    drop(question);
+    assert!(t.instance.lock().unwrap().is_none(), "nothing changed");
+}
+
+#[test]
 fn without_a_folder_to_watch_nothing_is_waited_for() {
     let t = by_hand(false);
     std::fs::remove_dir(t.downloads()).unwrap();

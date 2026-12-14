@@ -6,7 +6,7 @@ mod client;
 mod download;
 mod error;
 
-pub use cancel::Cancel;
+pub use cancel::{Cancel, OnCancel};
 pub use client::{Client, Config, USER_AGENT};
 pub use download::{BatchError, Checksum, Download, Downloaded, Event, download_all};
 pub use error::Error;

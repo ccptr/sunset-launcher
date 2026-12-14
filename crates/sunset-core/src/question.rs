@@ -2,9 +2,8 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use sunset_instance::{NotBackedUp, World};
 use sunset_net::Cancel;
@@ -110,17 +109,13 @@ pub(crate) fn ask<T, A: Send + 'static>(
     about: Arc<T>,
     send: impl FnOnce(Ask<T, A>),
 ) -> Option<A> {
-    let (tx, rx) = mpsc::sync_channel(1);
-    // Dropping `tx` unanswered ends the wait. The job may have stopped waiting.
-    send(Ask::new(about, move |answer| drop(answer.map(|answer| tx.send(answer)))));
-    loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(answer) => return Some(answer),
-            Err(RecvTimeoutError::Disconnected) => return None,
-            Err(RecvTimeoutError::Timeout) if cancel.is_cancelled() => return None,
-            Err(RecvTimeoutError::Timeout) => {}
-        }
-    }
+    let (tx, rx) = mpsc::channel();
+    let cancelled = tx.clone();
+    let _woken = cancel.on_cancel(move || drop(cancelled.send(None)));
+    // The first to come ends the wait: the answer, or `None` once every copy is
+    // dropped unanswered. The job may have stopped waiting.
+    send(Ask::new(about, move |answer| drop(tx.send(answer))));
+    rx.recv().ok().flatten()
 }
 
 impl<T, A> Clone for Ask<T, A> {
