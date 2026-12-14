@@ -57,8 +57,10 @@ clock.
 
 Directories come from the platform convention: on Linux `sunset-launcher` in
 `$XDG_DATA_HOME` (`~/.local/share`) for data and in `$XDG_CONFIG_HOME`
-(`~/.config`) for settings; on Windows `%APPDATA%\SunsetLauncher` and on macOS
-`~/Library/Application Support/SunsetLauncher` for both. `SUNSET_DATA_DIR` and
+(`~/.config`) for settings; on Windows `SunsetLauncher` in the Roaming AppData
+known folder (`%APPDATA%`), and on macOS
+`~/Library/Application Support/SunsetLauncher`, for both. They're found with
+the `dirs` crate. `SUNSET_DATA_DIR` and
 `SUNSET_CONFIG_DIR` override them. Everything sits under one data root so reflinks
 work between the store and instances.
 
@@ -545,10 +547,11 @@ for while resolving, like a jar to read: a mod's because it has to be read, a
 resource or shader pack's because the lock holds its SHA-512, which CurseForge
 doesn't give. So by the time there is a `Change`, every file in it is known.
 
-Such a file is picked up from the downloads folder: `XDG_DOWNLOAD_DIR` (from the
-environment or `user-dirs.dirs`), Windows' known folder (through
-`known-folders`), otherwise `Downloads` in the home folder, as on macOS; a front
-end can name another (`Dirs::downloads`). The folder
+Such a file is picked up from the downloads folder, as `dirs` finds it: on
+Linux the one `user-dirs.dirs` names, or the home folder if it names none or
+turns it off by naming the home folder, as xdg-user-dirs and browsers read it;
+Windows' known folder; `Downloads` in the home folder on macOS. A front end can
+name another (`Dirs::downloads`). The folder
 is watched (inotify, ReadDirectoryChangesW or FSEvents, through `notify`) before
 it is looked in, so nothing comes in between unseen. A file whose size is one
 wanted is copied into the store's `incoming/`, and the copy is checked by the
