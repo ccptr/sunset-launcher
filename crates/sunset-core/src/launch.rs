@@ -303,7 +303,7 @@ fn runtime(
 }
 
 /// Which Java runs the game: the user's, or else the one Mojang provides.
-fn java(launcher: &Launcher, spec: &Spec) -> Result<Java, LaunchError> {
+pub(crate) fn java(launcher: &Launcher, spec: &Spec) -> Result<Java, LaunchError> {
     Ok(match launcher.settings().java(spec).path {
         Some(path) => Java::Own(path.into()),
         None => {
@@ -353,6 +353,18 @@ pub(crate) fn prepare<T>(
     ctx: &JobCtx,
     work: impl FnOnce(&mut LaunchCtx) -> Result<T, sunset_launch::LaunchError>,
 ) -> Result<T, LaunchError> {
+    prepare_checking(launcher, ctx, Check::Quick, &mut |_| {}, work)
+}
+
+/// As [`prepare`], looking at files as `check` says. What it finds that isn't
+/// as it should be goes to `found`.
+pub(crate) fn prepare_checking<T>(
+    launcher: &Launcher,
+    ctx: &JobCtx,
+    check: Check,
+    found: &mut dyn FnMut(LaunchEvent),
+    work: impl FnOnce(&mut LaunchCtx) -> Result<T, sunset_launch::LaunchError>,
+) -> Result<T, LaunchError> {
     let (mut done, mut of) = (0, 0);
     let mut on_event = |event| match event {
         LaunchEvent::Downloading { files, .. } => {
@@ -364,18 +376,30 @@ pub(crate) fn prepare<T>(
             done += 1;
             ctx.send(EventKind::Progress { done, of });
         }
-        LaunchEvent::Download(_)
-        | LaunchEvent::Checking { .. }
-        | LaunchEvent::Damaged { .. }
-        | LaunchEvent::Unreplaced { .. } => {}
+        LaunchEvent::Download(_) => {}
+        LaunchEvent::Checking { done, of, .. } => {
+            if done == 0 {
+                ctx.send(EventKind::Step(Step::Checking));
+            }
+            // Not each of thousands.
+            if done == 0 || done == of || done % CHECKING_EVERY == 0 {
+                ctx.send(EventKind::Progress { done, of });
+            }
+        }
+        found_one @ (LaunchEvent::Damaged { .. }
+        | LaunchEvent::Missing { .. }
+        | LaunchEvent::Unreplaced { .. }) => found(found_one),
     };
     let (net, cancel) = (launcher.net(), ctx.cancel());
-    let mut launch_ctx = LaunchCtx { net, cancel, on_event: &mut on_event, check: Check::Quick };
+    let mut launch_ctx = LaunchCtx { net, cancel, on_event: &mut on_event, check };
     match work(&mut launch_ctx) {
         Err(_) if ctx.cancel().is_cancelled() => Err(LaunchError::Cancelled),
         prepared => Ok(prepared?),
     }
 }
+
+/// How many files are read between reports of how many are.
+pub(crate) const CHECKING_EVERY: usize = 64;
 
 /// A new file in `logs/`, named by when it starts, in UTC.
 fn log_path(logs: &Path) -> PathBuf {

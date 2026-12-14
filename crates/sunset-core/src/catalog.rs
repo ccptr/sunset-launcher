@@ -12,11 +12,13 @@ use sunset_resolve::Catalog;
 use sunset_store::Store;
 use sunset_types::{
     Channel, FileHash, GamePolicy, GameVersion, GameVersionId, Group, Jar, Loader, LoaderVersion,
-    Lock, ModKey, ModVersion, PackFile, PackVersion, Sides, Spec, VersionId, VersionKind,
+    Lock, ModKey, ModVersion, PackFile, PackPath, PackVersion, Sides, Spec, VersionId, VersionKind,
 };
 
 use crate::pack::{self, Notes, Waiting};
-use crate::{Launcher, ManualDownload, Remote, RemoteFile, Sources, UnreadablePack, UpdateError};
+use crate::{
+    Launcher, ManualDownload, Remote, RemoteFile, RemotePack, Sources, UnreadablePack, UpdateError,
+};
 
 /// What exists for one instance, as far as is known: what its platforms list, and
 /// what the jars in the store say.
@@ -268,6 +270,53 @@ impl Known {
             }
         }
         Ok(())
+    }
+
+    /// Takes in where to get the files of `remotes`, versions the lock has.
+    pub fn add_versions(&mut self, store: &Store, remotes: Vec<Remote>) {
+        for remote in remotes {
+            let key = remote.key.clone();
+            let version = self.add(store, remote, false);
+            self.mods.entry(key).or_default().push(version);
+        }
+    }
+
+    /// Takes in where to get a pack version's file. Its hash, if it's known.
+    pub fn add_pack(&mut self, store: &Store, remote: RemotePack) -> Option<FileHash> {
+        let id = remote.version.id.clone();
+        let hash = match remote.file.checksum {
+            Checksum::Sha512(hash) => Some(hash),
+            Checksum::Sha1(sha1) => store.by_sha1(&sha1),
+        };
+        match hash {
+            Some(hash) => {
+                self.pack_files.insert(id, hash);
+                self.files.insert(hash, remote.file.into());
+            }
+            None => {
+                self.unhashed.insert((remote.key.clone(), id), remote.file.into());
+            }
+        }
+        self.packs.entry(remote.key).or_default().push(remote.version);
+        hash
+    }
+
+    /// Takes in where to get what the pack version `id` names, as it was read.
+    pub fn add_read(&mut self, id: &VersionId, read: pack::Read) {
+        for (hash, fetch) in read.fetch {
+            self.files.entry(hash).or_insert(fetch);
+        }
+        for (at, fetch) in read.unhashed {
+            self.unhashed.entry(at).or_insert(fetch);
+        }
+        self.waiting.extend(read.waiting.into_iter().map(|w| (id.clone(), w)));
+    }
+
+    /// The version whose file a pack puts at `path`, if its SHA-512 isn't
+    /// known yet.
+    pub fn waiting_at(&self, path: &PackPath) -> Option<(&ModKey, &VersionId)> {
+        let (_, waiting) = self.waiting.iter().find(|(_, w)| w.path == *path)?;
+        Some((&waiting.key, &waiting.id))
     }
 
     /// Knowing only where to get one version's file, whose SHA-512 isn't

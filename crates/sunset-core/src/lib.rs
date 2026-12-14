@@ -14,6 +14,7 @@ mod pack;
 mod pack_edit;
 mod pick_up;
 mod question;
+mod repair;
 mod rollback;
 mod settings;
 mod sources;
@@ -32,6 +33,7 @@ pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use loader::{LoaderSet, SetLoaderError};
 pub use pack_edit::{Chosen, PackError, Removed};
 pub use question::{Ask, OptionalFile, Question, Wanted};
+pub use repair::{Of, RepairError, RepairOptions, Repaired, StoredFile};
 pub use rollback::RolledBack;
 pub use settings::{Backups, CurseForgeSettings, Settings};
 pub use sources::{Kind, Online, Project, Remote, RemoteFile, RemotePack, Sources};
@@ -233,6 +235,25 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |_| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             claim.resume(launcher.store())
+        })
+    }
+
+    /// Reads everything the instance uses, as installed, and replaces what
+    /// isn't as it should be (ARCHITECTURE.md, Repairing): the files of the
+    /// store that the lock has, what was placed in `game/` from them, the
+    /// game's version, its loader and Java, and a standalone server's own jars.
+    /// It doesn't update, and the lock stays as it is. With
+    /// [`RepairOptions::report_only`] it changes nothing, and only says.
+    pub fn repair(
+        &self,
+        id: InstanceId,
+        options: RepairOptions,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Repaired, RepairError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            repair::repair(&launcher, &claim, &options, ctx)
         })
     }
 

@@ -1046,6 +1046,39 @@ loader, pack and mods to the versions installed.
   goes, under a name of the launcher's, and renamed into place once finished; a
   failure or cancelling removes it.
 
+### Repairing
+
+A launch trusts what it finds: files in the store and those it placed are read
+again only if their stamps changed, and the game's files only if their sizes
+did. A repair (`Launcher::repair`, a job on the instance) reads all of what the
+instance uses, as installed. It doesn't update, and the lock stays as it is.
+
+1. **The store.** Every file the lock has active (mods, resource and shader
+   packs, the pack's mods and files) is read, whatever its stamp says. What is
+   missing or damaged is taken back from where the launcher placed it in
+   `game/`, if it's there as it was; else it's downloaded, asking the platforms
+   only about the versions the lock has, not listing them. For the pack's
+   files, the pack's version is looked up by id and its file read again: what
+   is inside it goes back into the store as it's read, and what it names is
+   downloaded. A file only a person can download is waited for as in an update.
+   What can't be had again, a local jar nothing else has say, is reported.
+2. **What was placed.** `mods/`, `resourcepacks/` and `shaderpacks/` are
+   assembled reading every file placed, whatever its stamp says
+   (`Assembly::read_all`), so a damaged jar is set aside and placed again, as
+   in Assembling. If the store still lacks a file, nothing is placed. The
+   pack's other files, configs and such, are the user's once changed, and are
+   left alone.
+3. **The game.** The lock's version, its loader's libraries, Java (unless it's
+   the user's own) and a standalone server's jars and start scripts are read
+   whole (`Check::Full`, see Launching), and what isn't as it should be is
+   replaced. Something that stops this, being offline say, is reported with what
+   was found before it, rather than failing the repair.
+
+A repair that only reports (`report_only`, `Check::Report`, `Assembly::dry_run`)
+reads the same, and changes and downloads nothing. Repairs of several instances
+share what they've read (`Checked`), so Mojang's files and the store's that
+instances share are read once.
+
 ## Jobs and events
 
 A launch in `sunset-core` is one job, which keeps the instance from the moment

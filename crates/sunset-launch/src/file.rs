@@ -10,7 +10,7 @@ use zip::ZipArchive;
 use zip::result::ZipError;
 
 use crate::context::exists;
-use crate::{Check, LaunchCtx, LaunchError, LaunchEvent, Step};
+use crate::{LaunchCtx, LaunchError, LaunchEvent, Step};
 
 pub fn error(path: &Path) -> impl FnOnce(io::Error) -> LaunchError {
     move |source| LaunchError::File { path: path.to_owned(), source }
@@ -87,36 +87,52 @@ pub enum Unpack {
 }
 
 /// Unpacks entry `index` of `zip` to `path`, unless it's there already: with
-/// the right size, or with [`Check::Full`], the same contents. What is there
-/// otherwise is replaced whole.
+/// the right size, or when all is read, the same contents. What is there
+/// otherwise is replaced whole, unless the check only reports.
 pub fn unpack(
     zip: &mut ZipArchive<File>,
     index: usize,
     path: &Path,
     ctx: &mut LaunchCtx,
 ) -> Result<(), Unpack> {
+    let check = ctx.check;
+    if check.done(path) {
+        return Ok(());
+    }
     let (size, good) = {
         let entry = zip.by_index(index).map_err(Unpack::Zip)?;
         let size = entry.size();
         let there = fs::metadata(path).is_ok_and(|f| f.is_file() && f.len() == size);
-        let good = match (there, ctx.check) {
+        let good = match (there, check.reads_all()) {
             (false, _) => false,
-            (true, Check::Quick) => true,
-            (true, Check::Full) => has(entry, path).map_err(|e| Unpack::Zip(e.into()))?,
+            (true, false) => true,
+            (true, true) => has(entry, path).map_err(|e| Unpack::Zip(e.into()))?,
         };
         (size, good)
     };
     if good {
+        check.did(path);
         return Ok(());
     }
-    if exists(path) {
-        ctx.send(LaunchEvent::Damaged { step: Step::Game, path: path.to_owned() });
+    let (step, owned) = (Step::Game, path.to_owned());
+    match exists(path) {
+        true => ctx.send(LaunchEvent::Damaged { step, path: owned }),
+        false if check.reads_all() => ctx.send(LaunchEvent::Missing { step, path: owned }),
+        false => {}
+    }
+    if !check.changes() {
+        check.did(path);
+        return Ok(());
     }
     let entry = zip.by_index(index).map_err(Unpack::Zip)?;
     match write(entry, size, path) {
-        Ok(()) => Ok(()),
-        Err(e) if ctx.check == Check::Full => {
-            let (step, path, error) = (Step::Game, path.to_owned(), e.to_string());
+        Ok(()) => {
+            check.did(path);
+            Ok(())
+        }
+        Err(e) if check.reads_all() => {
+            check.did(path);
+            let (path, error) = (path.to_owned(), e.to_string());
             ctx.send(LaunchEvent::Unreplaced { step, path, error });
             Ok(())
         }

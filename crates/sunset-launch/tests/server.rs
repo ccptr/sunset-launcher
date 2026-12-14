@@ -81,7 +81,7 @@ fn a_bundled_server_is_unpacked_once() {
 
     // Read whole, what was written to with its size kept is unpacked again.
     fs::write(&expected[1], b"LIBRARY").unwrap();
-    let (again, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    let (again, seen) = prepare_with(Check::Full(&Checked::default()), |ctx| game.prepare(ctx));
     again.unwrap();
     assert_eq!(seen.damaged, [expected[1].clone()]);
     assert_eq!(fs::read(&expected[1]).unwrap(), b"library");
@@ -291,8 +291,8 @@ fn a_server_in_a_folder_of_its_own() {
     fs::create_dir_all(to.join("versions/26.8")).unwrap();
     fs::write(to.join("versions/26.8/server-26.8.jar"), "unpacked by an older one").unwrap();
     fs::write(to.join("world.txt"), "the server's").unwrap();
-    let replaced = folder.place(&to, "Minecraft 26.9", true, Check::Quick).unwrap();
-    assert!(replaced.is_empty(), "{replaced:?}");
+    let kept = folder.place(&to, "Minecraft 26.9", true, Check::Quick).unwrap();
+    assert!(kept.damaged.is_empty(), "{kept:?}");
     assert!(!to.join("versions").exists(), "what an older jar unpacked is gone");
     assert_eq!(fs::read_to_string(to.join("world.txt")).unwrap(), "the server's");
     assert_eq!(fs::read(to.join(SERVER_JAR)).unwrap(), bundle(LIBRARY));
@@ -318,11 +318,18 @@ fn a_server_in_a_folder_of_its_own() {
     let server_jar = fs::read(to.join(SERVER_JAR)).unwrap();
     fs::write(to.join(SERVER_JAR), vec![b'x'; server_jar.len()]).unwrap();
     fs::write(to.join("start.sh"), "#!/bin/sh\n").unwrap();
-    let replaced = folder.place(&to, "Minecraft 26.9", false, Check::Quick).unwrap();
-    assert_eq!(replaced, [to.join("start.sh")]);
-    let replaced = folder.place(&to, "Minecraft 26.9", false, Check::Full).unwrap();
-    assert_eq!(replaced, [to.join(SERVER_JAR)]);
+    let kept = folder.place(&to, "Minecraft 26.9", false, Check::Quick).unwrap();
+    assert_eq!((kept.damaged, kept.missing), (vec![to.join("start.sh")], vec![]));
+    fs::remove_file(to.join(FABRIC_PROPERTIES)).unwrap();
+    let checked = Checked::default();
+    let kept = folder.place(&to, "Minecraft 26.9", false, Check::Report(&checked)).unwrap();
+    assert_eq!(kept.damaged, [to.join(SERVER_JAR)]);
+    assert_eq!(kept.missing, [to.join(FABRIC_PROPERTIES)]);
+    assert!(!to.join(FABRIC_PROPERTIES).exists(), "only reported");
+    let kept = folder.place(&to, "Minecraft 26.9", false, Check::Full(&checked)).unwrap();
+    assert_eq!(kept.damaged, [to.join(SERVER_JAR)]);
     assert_eq!(fs::read(to.join(SERVER_JAR)).unwrap(), server_jar);
+    assert!(to.join(FABRIC_PROPERTIES).is_file());
 }
 
 #[test]

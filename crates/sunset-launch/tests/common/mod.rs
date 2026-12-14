@@ -185,13 +185,14 @@ pub struct Seen {
     /// Which steps had files to download, and how many.
     pub steps: Vec<(Step, usize)>,
     pub damaged: Vec<PathBuf>,
+    pub missing: Vec<PathBuf>,
     pub unreplaced: Vec<PathBuf>,
     /// How many files each step read, in turn.
     pub checked: Vec<(Step, usize)>,
 }
 
 pub fn prepare_with<T>(
-    check: Check,
+    check: Check<'_>,
     f: impl FnOnce(&mut LaunchCtx) -> Result<T, LaunchError>,
 ) -> (Result<T, LaunchError>, Seen) {
     let config = Config { https_only: false, retry_delay: Duration::ZERO, ..Config::default() };
@@ -207,6 +208,7 @@ pub fn prepare_with<T>(
             }
         }
         LaunchEvent::Damaged { path, .. } => seen.damaged.push(path),
+        LaunchEvent::Missing { path, .. } => seen.missing.push(path),
         LaunchEvent::Unreplaced { path, .. } => seen.unreplaced.push(path),
     };
     let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut on_event, check };

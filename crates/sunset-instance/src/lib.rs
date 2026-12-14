@@ -21,7 +21,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 
-pub use assemble::{Assembled, Import, ImportedJar, SkippedJar, WhySkipped};
+pub use assemble::{Assembled, Assembly, Import, ImportedJar, SkippedJar, WhySkipped};
 pub use backup::{Backup, NotBackedUp};
 pub use claim::Claim;
 pub use export::{make_portable, place_lock};

@@ -104,7 +104,7 @@ fn a_full_check_reads_them() {
     let natives = run(&t).unwrap().natives.unwrap();
     fs::write(natives.join("a.so"), "AAA").unwrap();
     let game = t.game();
-    let (found, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    let (found, seen) = prepare_with(Check::Full(&Checked::default()), |ctx| game.prepare(ctx));
     found.unwrap();
     assert_eq!(seen.damaged, [natives.join("a.so")]);
     let read = |name: &str| fs::read_to_string(natives.join(name)).unwrap();

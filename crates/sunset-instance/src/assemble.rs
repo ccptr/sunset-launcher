@@ -60,13 +60,26 @@ pub enum WhySkipped {
     Damaged,
 }
 
-/// What [`Claim::assemble`] did to files it hadn't placed.
+/// What [`Claim::assemble`] did to files it hadn't placed, and where it placed
+/// files that weren't there as they should be.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Assembled {
     /// Jars that are in the store, so that they needn't be in `mods/`.
     pub removed: Vec<PathBuf>,
     /// Where files are now that were placed, but aren't mods any more.
     pub set_aside: Vec<PathBuf>,
+    /// Files placed: new ones, and again those that were missing or damaged.
+    pub placed: Vec<PathBuf>,
+}
+
+/// How [`Claim::assemble_with`] goes about it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Assembly {
+    /// Every file it placed is read, whatever its stamp says.
+    pub read_all: bool,
+    /// Nothing is changed, and the store isn't checked: what would be done is
+    /// given back. Where a file would be set aside, it's given as it is now.
+    pub dry_run: bool,
 }
 
 /// An active mod or pack of the lock.
@@ -306,10 +319,29 @@ impl Claim {
     /// Makes `mods/`, `resourcepacks/` and `shaderpacks/` what the lock says. Do
     /// this before launching, and not while the game runs.
     pub fn assemble(&self, store: &Store) -> Result<Assembled, Error> {
+        self.assemble_with(store, Assembly::default())
+    }
+
+    /// As [`assemble`](Self::assemble), as `how` says.
+    pub fn assemble_with(&self, store: &Store, how: Assembly) -> Result<Assembled, Error> {
         let spec = self.spec()?;
         let lock = self.lock()?;
         let folders = folders(lock.as_ref())?;
-        let placed = Placed::read(self)?;
+        let placed = match how.read_all {
+            true => Placed::read(self)?.without_stamps(),
+            false => Placed::read(self)?,
+        };
+        if how.dry_run {
+            let mut done = Assembled::default();
+            for folder in &folders {
+                let path = self.game().join(folder.name);
+                let plan = plan(store, folder, &path, &placed, &spec, lock.as_ref())?;
+                done.set_aside.extend(plan.set_aside.into_iter().map(|(from, _)| from));
+                done.removed.extend(plan.superseded);
+                done.placed.extend(plan.place.into_iter().map(|(_, to)| to));
+            }
+            return Ok(done);
+        }
         self.take_in(store, &folders, &placed)?;
         check(store, folders.iter().flat_map(|f| &f.wanted).map(|w| (w.key, w.hash)))?;
         let mut plans = Vec::new();
@@ -342,6 +374,14 @@ impl Claim {
 }
 
 impl Claim {
+    /// Puts into the store what the lock wants that it lacks, or has damaged,
+    /// from where the launcher placed it in `game/`, if it's there as it was.
+    pub fn take_back(&self, store: &Store) -> Result<(), Error> {
+        let lock = self.lock()?;
+        let placed = Placed::read(self)?;
+        self.take_in(store, &folders(lock.as_ref())?, &placed)
+    }
+
     /// Puts into the store what it lacks that was placed in `game/` and is
     /// there still, as it was: when the folder was copied from another
     /// computer, such as an exported server, whose launcher placed it.
@@ -546,6 +586,7 @@ fn carry_out(store: &Store, plan: Plan, done: &mut Assembled) -> Result<(), Erro
     }
     for (hash, to) in plan.place {
         file::place(store, &hash, &to)?;
+        done.placed.push(to);
     }
     // Before `instance.placed` forgets the old ones. Also if a crash is why
     // there was nothing to do.

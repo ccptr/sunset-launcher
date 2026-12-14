@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use sunset_instance::{Claim, make_portable, place_lock};
+use sunset_launch::Check;
 use sunset_resolve::{Blocker, Plan, resolve};
 use sunset_types::{
     GamePolicy, Group, LoaderPolicy, LoaderSpec, Lock, PackPolicy, PackSpec, Side, Spec,
@@ -261,7 +262,7 @@ pub(crate) fn export(
                 return Err(ExportError::Cancelled);
             }
             let own = part.0.join(sunset_instance::OURS);
-            standalone::place(server, &lock, &part.0, &own)?;
+            standalone::place(server, &lock, &part.0, &own, Check::Quick)?;
         }
         None => {
             let about = about(&lock);

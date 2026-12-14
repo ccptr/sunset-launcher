@@ -105,6 +105,9 @@ pub enum Step {
     /// Putting a server's files in a folder of its own, the game's last, with
     /// `Progress`.
     Exporting,
+    /// Reading files, to tell whether they are as they should be, with
+    /// `Progress`.
+    Checking,
 }
 
 /// Given to a job while it runs.

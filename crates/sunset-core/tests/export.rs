@@ -660,6 +660,35 @@ fn a_standalone_servers_jars_are_kept_up_to_date() {
 }
 
 #[test]
+fn a_standalone_servers_jars_are_repaired() {
+    let (t, _server) = client();
+    let to = t.folder.join("server");
+    standalone(&t, &to, false).unwrap();
+    let jar = to.join("server.jar");
+    let size = fs::metadata(&jar).unwrap().len() as usize;
+    fs::write(&jar, vec![b'x'; size]).unwrap();
+    fs::remove_file(to.join("start.sh")).unwrap();
+    let id = sunset_instance::InstanceId::portable(&to).unwrap();
+    let repair = |report_only| {
+        let options = RepairOptions { report_only, ..RepairOptions::default() };
+        t.launcher.repair(id.clone(), options, |_| {}).wait().unwrap().unwrap()
+    };
+
+    let found = repair(true);
+    assert_eq!((found.damaged, found.missing), (vec![jar.clone()], vec![to.join("start.sh")]));
+    assert_eq!(fs::read(&jar).unwrap(), vec![b'x'; size], "only reported");
+    // Mojang provides no Java in the tests.
+    let no_java =
+        matches!(found.game, Some(LaunchError::Prepare(sunset_launch::LaunchError::NoJava { .. })));
+    assert!(no_java, "{:?}", found.game);
+
+    let done = repair(false);
+    assert_eq!(done.damaged, std::slice::from_ref(&jar));
+    assert_eq!(fs::read(&jar).unwrap(), server_jar());
+    assert!(to.join("start.sh").is_file());
+}
+
+#[test]
 fn a_standalone_servers_jars_are_left_out_of_another_kind() {
     let (mut t, server) = (on_26_1(), Server::new());
     serve_games(&t, &server);

@@ -99,7 +99,8 @@ fn prepare(runtime: &JavaRuntime, net: &Client) -> Prepared {
         LaunchEvent::Checking { .. } => {}
         event => panic!("{event:?}, though everything is as it should be"),
     };
-    let check = Check::Full;
+    let checked = Checked::default();
+    let check = Check::Full(&checked);
     let mut ctx = LaunchCtx { net, cancel: &cancel, on_event: &mut only_reading, check };
     assert_eq!(runtime.prepare(&mut ctx).unwrap(), prepared);
     println!("Read all of {} in {:?}", runtime.files.entry.id, start.elapsed());

@@ -91,8 +91,11 @@ fn install(
     let files = JavaFiles::parse(&read(&list)?)?;
     let folder = folder.join(name);
     ctx.fetch(Step::Java, files.downloads(&folder), false)?;
-    for (path, entry) in files.iter() {
-        place(&folder, path, entry)?;
+    // Folders, links and what may be run, which a report leaves as they are.
+    if ctx.check.changes() {
+        for (path, entry) in files.iter() {
+            place(&folder, path, entry)?;
+        }
     }
     Ok(files.java(&folder))
 }

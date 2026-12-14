@@ -21,7 +21,7 @@ use sunset_mojang::{Arch, BadPath, JavaError, Os, VersionError};
 use sunset_net::BatchError;
 use zip::result::ZipError;
 
-pub use context::{Check, LaunchCtx, LaunchEvent, Step};
+pub use context::{Check, Checked, LaunchCtx, LaunchEvent, Step};
 pub use files::{Game, GameFiles};
 pub use java::Java;
 pub use jvm::JavaRuntime;
@@ -29,7 +29,7 @@ pub use log::{Line, LogEvent};
 pub use process::{Console, RunningGame};
 pub use runtime::{GameCommand, Prepared, Runtime};
 pub use server::ServerJars;
-pub use standalone::{FABRIC_JAR, FABRIC_PROPERTIES, JARS, SERVER_JAR, ServerFolder};
+pub use standalone::{FABRIC_JAR, FABRIC_PROPERTIES, JARS, Kept, SERVER_JAR, ServerFolder};
 pub use sunset_types::{Session, Token};
 
 #[derive(Debug, thiserror::Error)]

@@ -129,7 +129,7 @@ fn mods_come_and_go() {
     let (a, b) = (t.locked("a", 1, "a.jar"), t.locked("b", 1, "b.jar"));
     let off = LockedMod { status: Status::Suspended, ..t.locked("c", 1, "c.jar") };
     t.commit(vec![a.clone(), b.clone(), off]);
-    assert_eq!(t.assemble(), Assembled::default());
+    assert_eq!(t.assemble().placed, [t.path("mods/a.jar"), t.path("mods/b.jar")]);
     t.assert_mods(&["a.jar", "b.jar"]);
     assert_eq!(fs::read(t.path("mods/a.jar")).unwrap(), jar("a", 1));
     // One that was deleted comes back, and none is the user's.
@@ -237,7 +237,8 @@ fn what_isnt_a_mod_is_left_alone() {
     assert!(import.added.is_empty());
     let why: Vec<_> = import.skipped.iter().map(|s| &s.why).collect();
     assert!(matches!(why[..], [WhySkipped::Unreadable(_), WhySkipped::NoMetadata]), "{why:?}");
-    assert_eq!(t.assemble(), Assembled::default());
+    let placed = vec![t.path("mods/a.jar")];
+    assert_eq!(t.assemble(), Assembled { placed, ..Assembled::default() });
     let mut after = t.files("mods");
     after.retain(|n| n != "a.jar");
     assert_eq!(after, before);
@@ -638,6 +639,47 @@ fn a_damaged_file_is_set_aside() {
     t.assert_mods(&["a.jar", "a.jar.changed", "a.jar.changed-2"]);
     assert_eq!(fs::read(t.path("mods/a.jar")).unwrap(), jar("a", 1));
     assert_eq!(fs::read(t.path("mods/a.jar.changed-2")).unwrap(), b"not a zip");
+}
+
+/// What was written to with its size and time kept, or by a failing disk, is
+/// only found by reading all of it.
+#[test]
+fn reading_all_finds_what_kept_its_stamp() {
+    let t = Test::new("read-all");
+    t.commit(vec![t.locked("a", 1, "a.jar")]);
+    t.assemble();
+    let path = t.path("mods/a.jar");
+    age(&path);
+    // Now its stamp is recorded.
+    assert_eq!(t.assemble(), Assembled::default());
+    let (size, time) = (fs::metadata(&path).unwrap().len(), modified(&path));
+    overwrite(&path, &vec![b'x'; size as usize]);
+    set_modified(&path, time);
+    assert_eq!(t.assemble(), Assembled::default(), "not read");
+
+    let read_all = Assembly { read_all: true, dry_run: true };
+    let would = t.claim.assemble_with(&t.store, read_all).unwrap();
+    assert_eq!((would.set_aside, would.placed), (vec![path.clone()], vec![path.clone()]));
+    assert_eq!(fs::read(&path).unwrap(), vec![b'x'; size as usize], "a dry run changes nothing");
+    t.assert_mods(&["a.jar"]);
+
+    let read_all = Assembly { read_all: true, dry_run: false };
+    let done = t.claim.assemble_with(&t.store, read_all).unwrap();
+    assert_eq!((done.set_aside, done.placed), (vec![t.path("mods/a.jar.changed")], vec![path]));
+    assert_eq!(fs::read(t.path("mods/a.jar")).unwrap(), jar("a", 1));
+}
+
+#[test]
+fn what_the_store_lacks_is_taken_back() {
+    let t = Test::new("take-back");
+    let a = t.locked("a", 1, "a.jar");
+    t.commit(vec![a.clone()]);
+    t.assemble();
+    let hash = a.file.unwrap();
+    overwrite(&t.store.path(&hash), b"damaged");
+    assert_eq!(t.store.verify(&hash).unwrap(), Health::Damaged);
+    t.claim.take_back(&t.store).unwrap();
+    assert_eq!(t.store.verify(&hash).unwrap(), Health::Good);
 }
 
 #[test]

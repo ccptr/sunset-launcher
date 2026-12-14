@@ -40,7 +40,7 @@ fn a_full_check_reads_everything() {
     run(&t).0.unwrap();
     t.server.asked();
     let game = t.game();
-    let (found, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    let (found, seen) = prepare_with(Check::Full(&Checked::default()), |ctx| game.prepare(ctx));
     found.unwrap();
     assert!(seen.steps.is_empty() && seen.damaged.is_empty());
     assert_eq!(seen.checked, [(Step::Version, 1), (Step::Game, 2), (Step::Game, 2)]);
@@ -51,12 +51,35 @@ fn a_full_check_reads_everything() {
     fs::write(&client, vec![b'x'; size]).unwrap();
     let (found, seen) = prepare(|ctx| game.prepare(ctx));
     assert!(found.is_ok() && seen.is_empty(), "not read");
-    let (found, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    let library = t.folder.path().join("libraries/org/lwjgl/lwjgl/3/lwjgl-3-natives-linux.jar");
+    fs::remove_file(&library).unwrap();
+
+    // A report changes nothing, and downloads nothing.
+    let checked = Checked::default();
+    let (found, seen) = prepare_with(Check::Report(&checked), |ctx| game.prepare(ctx));
     found.unwrap();
-    assert_eq!(seen.steps, [(Step::Game, 1)]);
+    assert!(seen.steps.is_empty());
     assert_eq!(seen.damaged, std::slice::from_ref(&client));
-    assert_eq!(t.server.asked(), ["/client.jar"]);
+    assert_eq!(seen.missing, std::slice::from_ref(&library));
+    assert!(t.server.asked().is_empty());
+    assert_eq!(fs::read(&client).unwrap(), vec![b'x'; size]);
+    // What was read once isn't read again, as for another instance.
+    let (found, seen) = prepare_with(Check::Report(&checked), |ctx| game.prepare(ctx));
+    found.unwrap();
+    assert!(seen.damaged.is_empty() && seen.missing.is_empty());
+
+    let checked = Checked::default();
+    let (found, seen) = prepare_with(Check::Full(&checked), |ctx| game.prepare(ctx));
+    found.unwrap();
+    assert_eq!(seen.steps, [(Step::Game, 2)]);
+    assert_eq!(seen.damaged, std::slice::from_ref(&client));
+    assert_eq!(seen.missing, std::slice::from_ref(&library));
+    assert_eq!(t.server.asked(), ["/client.jar", "/lwjgl.jar"]);
     assert_ne!(fs::read(&client).unwrap(), vec![b'x'; size]);
+    fs::write(&client, vec![b'x'; size]).unwrap();
+    let (found, seen) = prepare_with(Check::Full(&checked), |ctx| game.prepare(ctx));
+    found.unwrap();
+    assert!(seen.damaged.is_empty() && seen.steps.is_empty(), "read already");
 }
 
 #[test]
@@ -73,10 +96,11 @@ fn a_full_check_carries_on_past_what_it_can_not_replace() {
     let size = fs::metadata(&library).unwrap().len() as usize;
     fs::write(&library, vec![b'x'; size]).unwrap();
     let game = t.game();
-    let (found, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    let (found, seen) = prepare_with(Check::Full(&Checked::default()), |ctx| game.prepare(ctx));
     found.unwrap();
     assert_eq!(seen.damaged, [client.clone(), library.clone()]);
     assert_eq!(seen.unreplaced, std::slice::from_ref(&client));
+    assert!(seen.missing.is_empty(), "a folder is something");
     assert_ne!(fs::read(&library).unwrap(), vec![b'x'; size], "replaced all the same");
 
     // Without a full check, that stops it.

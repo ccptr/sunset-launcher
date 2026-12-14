@@ -10,7 +10,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sunset_instance::Claim;
-use sunset_launch::{Check, ServerFolder};
+use sunset_launch::{Check, Kept, ServerFolder};
 use sunset_types::{FORMAT, GameVersionId, Loader, Lock, LockedLoader, Side, Spec};
 
 use crate::Launcher;
@@ -63,37 +63,39 @@ pub(crate) fn keep(
     ctx: &JobCtx,
 ) -> Result<ServerFolder, LaunchError> {
     let server = server_folder(launcher, spec, lock, ctx)?;
-    place(&server, lock, &claim.game(), claim.own())?;
+    place(&server, lock, &claim.game(), claim.own(), Check::Quick)?;
     Ok(server)
 }
 
 /// Puts `server`, which is `lock`'s, into `folder`, whose launcher files are in
-/// `own`.
+/// `own`, looking at what is there as `check` says. What wasn't as it should be.
 pub(crate) fn place(
     server: &ServerFolder,
     lock: &Lock,
     folder: &Path,
     own: &Path,
-) -> Result<(), LaunchError> {
+    check: Check,
+) -> Result<Kept, LaunchError> {
     let path = own.join(RECORD);
     let wanted = Record::of(lock);
     let there = fs::read_to_string(&path).ok().and_then(|text| toml::from_str(&text).ok());
     let fresh = there.as_ref() != Some(&wanted);
+    let changes = check.changes();
     let file = |source| sunset_launch::LaunchError::File { path: path.clone(), source };
-    if fresh {
+    if fresh && changes {
         // Until they're all there.
         match fs::remove_file(&path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(file(e).into()),
             _ => {}
         }
     }
-    server.place(folder, &about(lock), fresh, Check::Quick)?;
-    if fresh {
+    let kept = server.place(folder, &about(lock), fresh, check)?;
+    if fresh && changes {
         let text = toml::to_string(&wanted).expect("a record can be written");
         fs::create_dir_all(own).map_err(file)?;
         fs::write(&path, text).map_err(file)?;
     }
-    Ok(())
+    Ok(kept)
 }
 
 /// What the server is, for the start scripts.

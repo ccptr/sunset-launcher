@@ -768,6 +768,11 @@ impl Server {
         Self { base, answers }
     }
 
+    /// Answers 404 for `path` from now on.
+    pub fn forget(&self, path: &str) {
+        self.answers.lock().unwrap().remove(path);
+    }
+
     /// What version JSONs say about a file.
     pub fn file(&self, path: &str, contents: &[u8]) -> serde_json::Value {
         self.answers.lock().unwrap().insert(path.to_owned(), contents.to_vec());

@@ -63,6 +63,14 @@ pub struct ServerFolder {
     pub game: Vec<String>,
 }
 
+/// What [`ServerFolder::place`] found that wasn't as it should be, and replaced
+/// unless it only reported.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub damaged: Vec<PathBuf>,
+    pub missing: Vec<PathBuf>,
+}
+
 impl GameFiles {
     /// What a server's folder needs, downloaded first if it isn't on disk:
     /// Mojang's server jar, and with Fabric, its server launcher and libraries,
@@ -145,20 +153,22 @@ impl GameFiles {
 impl ServerFolder {
     /// Puts it all into `folder`, with start scripts that say the server is
     /// `about`: what isn't there as it should be. A copied jar is compared with
-    /// where it's from by its size, or with [`Check::Full`] all of it, and what
-    /// the launcher makes by all of it. `fresh` is for jars of another version,
-    /// or that nobody knows the version of: then what Mojang's jar unpacked, and
+    /// where it's from by its size, or if `check` reads all, all of it; what the
+    /// launcher makes, by all of it. `fresh` is for jars of another version, or
+    /// that nobody knows the version of: then what Mojang's jar unpacked, and
     /// the loader's files, are removed first, so that nothing of an older
-    /// version is left. What is replaced is replaced whole. Gives back what was
-    /// there, but not as it should be, and was replaced.
+    /// version is left. What is replaced is replaced whole. A
+    /// [`Check::Report`] changes nothing, and only says what isn't as it should
+    /// be.
     pub fn place(
         &self,
         folder: &Path,
         about: &str,
         fresh: bool,
         check: Check,
-    ) -> Result<Vec<PathBuf>, LaunchError> {
-        if fresh {
+    ) -> Result<Kept, LaunchError> {
+        let changes = check.changes();
+        if fresh && changes {
             for name in UNPACKED {
                 let path = folder.join(name);
                 match fs::remove_dir_all(&path) {
@@ -174,7 +184,11 @@ impl ServerFolder {
                 }
             }
         }
-        let mut replaced = Vec::new();
+        let mut kept = Kept::default();
+        let mut note = |to: &Path| match exists(to) {
+            true => kept.damaged.push(to.to_owned()),
+            false => kept.missing.push(to.to_owned()),
+        };
         for (from, inside) in &self.files {
             let to = below(folder, inside);
             let size = fs::metadata(from).map_err(error(from))?.len();
@@ -182,20 +196,20 @@ impl ServerFolder {
             // was removed above.
             let good = !fresh
                 && fs::metadata(&to).is_ok_and(|f| f.is_file() && f.len() == size)
-                && match check {
-                    Check::Quick => true,
-                    Check::Full => {
+                && match check.reads_all() {
+                    false => true,
+                    true => {
                         has(File::open(from).map_err(error(from))?, &to).map_err(error(from))?
                     }
                 };
             if good {
                 continue;
             }
-            if exists(&to) {
-                replaced.push(to.clone());
+            note(&to);
+            if changes {
+                let file = File::open(from).map_err(error(from))?;
+                write(file, size, &to).map_err(error(&to))?;
             }
-            let file = File::open(from).map_err(error(from))?;
-            write(file, size, &to).map_err(error(&to))?;
         }
         let scripts = [
             ("start.sh".to_owned(), self.start_sh(about).into_bytes()),
@@ -206,13 +220,15 @@ impl ServerFolder {
             if fs::read(&to).is_ok_and(|there| there == *contents) {
                 continue;
             }
-            if exists(&to) {
-                replaced.push(to.clone());
+            note(&to);
+            if changes {
+                write(Cursor::new(contents), contents.len() as u64, &to).map_err(error(&to))?;
             }
-            write(Cursor::new(contents), contents.len() as u64, &to).map_err(error(&to))?;
         }
-        executable(&folder.join("start.sh"))?;
-        Ok(replaced)
+        if changes {
+            executable(&folder.join("start.sh"))?;
+        }
+        Ok(kept)
     }
 
     /// Run by the launcher, as the scripts run it: in `folder`, where it was
