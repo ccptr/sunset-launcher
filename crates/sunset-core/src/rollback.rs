@@ -51,7 +51,9 @@ pub(crate) fn rollback(
     let diff = Diff::new(now.as_ref(), &lock);
     let change = Change { lock, diff, passed_over: Vec::new(), warnings: Vec::new() };
     let unplaced = update::place(launcher, claim, &claim.spec()?, &change.lock, ctx);
-    let (turned_off, left_out) = (Vec::new(), Vec::new());
-    let changed = Changed { change, turned_off, left_out, backups, kept: all, pruned, unplaced };
+    let (turned_off, left_out, unsupported) = (Vec::new(), Vec::new(), Vec::new());
+    let kept = all;
+    let changed =
+        Changed { change, turned_off, left_out, unsupported, backups, kept, pruned, unplaced };
     Ok(RolledBack::Done(Box::new(changed)))
 }

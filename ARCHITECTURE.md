@@ -424,7 +424,8 @@ them through a `Sources` trait, so the update is tested without a network.
 A pack's versions are listed, but none is read until resolving asks for it.
 Then its file is downloaded and read (see [Reading packs](#reading-packs)), and
 its jars are looked up on Modrinth by hash, all in one request: those it knows
-are its versions, whatever the pack calls the file. The pack's mods aren't asked
+are its versions, whatever the pack calls the file. What a CurseForge pack names
+is looked up on CurseForge by file id, in one request too. The pack's mods aren't asked
 about one by one, as a pack can have hundreds; only what they require and the
 pack doesn't have is fetched, as for the user's mods. What a pack's file was read
 into is kept by its hash, like a jar's metadata, so it's read once and needn't
@@ -727,6 +728,37 @@ store as they're read. A `.mrpack` is read like this:
   it has, or gets the newest other one that fits. Why is kept, so the file isn't
   downloaded again; a failure of the disk or the store isn't, and stops the
   update.
+
+A CurseForge pack is a zip with `manifest.json` and the folder it names
+(`overrides` unless it says otherwise). Which kind a stored pack is, is told by
+the index it has. It's read the same way, with these differences:
+
+- **Sides.** There is one overrides folder, which both sides get. What the
+  manifest names has no sides of its own: a mod goes by the `Client` and
+  `Server` tags of its file on CurseForge, as the user's mods do, so a server
+  leaves out what is for clients only. A server gets no resource or shader packs.
+- **What it names** (`projectID`, `fileID`) is kept as it is, and looked up on
+  CurseForge each time the pack version is read: what kind of project each file
+  is of says where it goes. A mod is one of the pack's mods, a resource pack goes
+  in `resourcepacks/` and a shader pack in `shaderpacks/`, under the file's
+  name. Anything else (a world, a data pack) is left out and reported. A file
+  CurseForge no longer has makes the version unreadable, but that isn't kept, as
+  it depends on CurseForge, not the file.
+- **`required: false`** makes a file optional, asked about as any other.
+- **What it has inside it goes over what it names**: a jar in its `mods/` with
+  the name of one it names, or a file at the same path, is the one installed.
+  Of two it names under one file name, the first is.
+- **Hashes.** CurseForge gives SHA-1s only. Mods are downloaded when resolving
+  asks for their jars. Resource and shader packs are installed by hash, so those
+  the store doesn't have yet are downloaded once the optional files have been
+  chosen, and only those turned on. A pack's own zip is found in the store by
+  its SHA-1 as well, so a version read before isn't downloaded again.
+- **Refused:** a loader other than Fabric or NeoForge (Forge, Quilt), more than
+  one, no game version, a `manifestType` other than `minecraftModpack`, and a
+  `manifestVersion` other than 1. Versions CurseForge tags only with loaders the
+  launcher can't install aren't listed at all, as on Modrinth.
+- **Server packs.** CurseForge's separate server-pack files aren't used: a server
+  is installed from the same manifest and overrides, as above.
 
 ### Backups
 

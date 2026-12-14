@@ -12,7 +12,9 @@ use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 use sunset_net::{Checksum, Client, Download, Error, encode};
-use sunset_types::{FileName, GameVersionId, Loader, ModKey, ModVersion, Sha1Hash, VersionId};
+use sunset_types::{
+    FileName, GameVersionId, Loader, ModKey, ModVersion, PackVersion, Sha1Hash, VersionId,
+};
 
 pub use raw::Kind;
 
@@ -127,10 +129,36 @@ pub struct SearchResults {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     pub project: ModKey,
+    /// What the project is.
+    pub kind: Kind,
     /// What its author called it.
     pub title: String,
     pub version: ModVersion,
     pub file: RemoteFile,
+    /// It's only for loaders the launcher doesn't know.
+    foreign: bool,
+}
+
+impl Version {
+    /// As a version of a pack, if it is a modpack's zip for a loader the
+    /// launcher knows, or none (a vanilla pack). It has no version number
+    /// until it's read: it goes by what its author called it.
+    pub fn pack(&self) -> Option<PackVersion> {
+        let v = &self.version;
+        let usable = self.kind == Kind::Modpack
+            && !self.foreign
+            && self.file.name.as_str().to_ascii_lowercase().ends_with(".zip");
+        usable.then(|| PackVersion {
+            id: v.id.clone(),
+            number: self.title.clone(),
+            channel: v.channel,
+            published: v.published,
+            game_versions: v.game_versions.clone(),
+            loaders: v.loaders.clone(),
+            manual_download: v.manual_download,
+            contents: None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

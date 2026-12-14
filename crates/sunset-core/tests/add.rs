@@ -81,7 +81,16 @@ fn curseforge_projects_are_added_by_id_slug_or_page() {
     assert!(matches!(t.add(&["cf:m:fresh"]), Err(AddError::NotFound(_))));
     assert!(t.add(&["cf:rp:fresh", "cf:rp:12"]).unwrap().iter().all(|a| a.already));
     assert!(matches!(t.add(&["cf:m:12"]), Err(AddError::NotFound(_))));
-    assert!(matches!(t.add(&["cf:atm"]), Err(AddError::NotYet(_))));
+    // A modpack is added as one, and runs on what its newest version does.
+    t.fake.now().add_curseforge_pack(14, 1, "1.21", &[], &[]);
+    let added = t.add(&["cf:atm"]).unwrap();
+    assert_eq!((added[0].content, added[0].follows), (Content::Pack, true));
+    assert_eq!(t.spec().pack.unwrap().key, ModKey::CurseForge("14".into()));
+    let mut spec = t.spec();
+    (spec.name, spec.loader, spec.pack) = ("Packed".into(), None, None);
+    let made = t.launcher.create(spec, Some("cf:mp:atm".into()), None, |_| {});
+    let pack = made.wait().unwrap().unwrap().pack.unwrap();
+    assert_eq!((pack.key, pack.loader), (ModKey::CurseForge("14".into()), Some(Loader::Fabric)));
 
     t.fake.now().no_curseforge = true;
     let Err(AddError::NoKey(settings)) = t.add(&["cf:394468"]) else { panic!() };

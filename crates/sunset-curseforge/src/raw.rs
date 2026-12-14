@@ -151,6 +151,9 @@ struct Dependency {
     relation_type: u8,
 }
 
+/// The loaders CurseForge tags files with that the launcher doesn't know.
+const OTHER_LOADERS: [&str; 5] = ["Forge", "Quilt", "LiteLoader", "Cauldron", "Rift"];
+
 /// `fileStatus`: approved, and released.
 const PUBLIC: [u8; 2] = [4, 10];
 /// `relationType`: a required dependency. Embedded ones come with the jar, and
@@ -185,6 +188,9 @@ impl File {
         let tags = &self.game_versions;
         let tagged = |name: &str| tags.iter().any(|t| t.eq_ignore_ascii_case(name));
         let loaders = [(Loader::Fabric, "Fabric"), (Loader::NeoForge, "NeoForge")];
+        let loaders: Vec<Loader> =
+            loaders.iter().filter(|(_, n)| tagged(n)).map(|(l, _)| *l).collect();
+        let foreign = loaders.is_empty() && OTHER_LOADERS.iter().any(|n| tagged(n));
         let file = RemoteFile {
             // The author's wish counts, whatever the API gives.
             url: self.download_url.filter(|_| project.distributable),
@@ -195,6 +201,7 @@ impl File {
         };
         Some(Version {
             project: project.key.clone(),
+            kind: project.kind,
             title: self.display_name,
             version: ModVersion {
                 id: VersionId::from(self.id.to_string()),
@@ -206,7 +213,7 @@ impl File {
                 },
                 published: self.file_date,
                 game_versions: tags.iter().filter_map(|t| game_version(t)).collect(),
-                loaders: loaders.iter().filter(|(_, n)| tagged(n)).map(|(l, _)| *l).collect(),
+                loaders,
                 requires,
                 sides: sides(tagged("Client"), tagged("Server")),
                 file: None,
@@ -215,6 +222,7 @@ impl File {
                 jar: Jar::Unread,
             },
             file,
+            foreign,
         })
     }
 }

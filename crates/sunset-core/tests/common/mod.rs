@@ -51,6 +51,8 @@ pub struct Platforms {
     /// Fabric's loader jar for servers, from where it's served, in every
     /// version.
     pub loader_jar: Option<(String, Vec<u8>)>,
+    /// How often CurseForge's files were asked for by id.
+    pub by_id: usize,
 }
 
 #[derive(Default)]
@@ -197,11 +199,29 @@ impl Sources for Fake {
         Ok(self.now().packs.get(key).cloned())
     }
 
-    fn pack_versions_by_id(&self, ids: &[VersionId]) -> Result<Vec<RemotePack>, Error> {
+    fn pack_versions_by_id(&self, ids: &[(ModKey, VersionId)]) -> Result<Vec<RemotePack>, Error> {
         self.offline()?;
         let now = self.now();
         let all = now.packs.values().flatten().chain(&now.unlisted_packs);
-        Ok(all.filter(|r| ids.contains(&r.version.id)).cloned().collect())
+        let wanted = |r: &&RemotePack| ids.iter().any(|(k, id)| r.key == *k && r.version.id == *id);
+        Ok(all.filter(wanted).cloned().collect())
+    }
+
+    fn files_by_id(&self, ids: &[(ModKey, VersionId)]) -> Result<Vec<(Kind, Remote)>, Error> {
+        self.offline()?;
+        let mut now = self.now();
+        now.by_id += 1;
+        let all = now.versions.values().flatten().chain(&now.unlisted);
+        let wanted = |r: &&Remote| {
+            matches!(r.key, ModKey::CurseForge(_))
+                && ids.iter().any(|(k, id)| r.key == *k && r.version.id == *id)
+        };
+        let kind = |r: &Remote| {
+            let project = now.projects.iter().find(|p| p.key == r.key).map(|p| p.kind);
+            let guess = if r.version.loaders.is_empty() { Kind::ResourcePack } else { Kind::Mod };
+            project.unwrap_or(guess)
+        };
+        Ok(all.filter(wanted).map(|r| (kind(r), r.clone())).collect())
     }
 
     fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error> {
@@ -339,6 +359,70 @@ impl Platforms {
             title: format!("The {slug}"),
             kind,
         });
+    }
+
+    /// Version `n` of the CurseForge pack `id`, made for `game` and Fabric
+    /// Loader 0.18.1, which gives only a SHA-1. It names version `n` of each
+    /// project `named` (and whether it's required), and has `inside` in its
+    /// overrides.
+    pub fn add_curseforge_pack(
+        &mut self,
+        id: u32,
+        n: u32,
+        game: &str,
+        named: &[(u32, u32, bool)],
+        inside: &[(&str, &[u8])],
+    ) {
+        let files: Vec<Value> = named
+            .iter()
+            .map(|(p, v, required)| json!({"projectID": p, "fileID": p * 1000 + v, "required": required}))
+            .collect();
+        let manifest = json!({
+            "minecraft": {
+                "version": game,
+                "modLoaders": [{"id": "fabric-0.18.1", "primary": true}],
+            },
+            "manifestType": "minecraftModpack",
+            "manifestVersion": 1,
+            "name": format!("cf{id}"),
+            "version": format!("{n}.0"),
+            "author": "someone",
+            "files": files,
+            "overrides": "overrides",
+        });
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("manifest.json", SimpleFileOptions::default()).unwrap();
+        zip.write_all(manifest.to_string().as_bytes()).unwrap();
+        for (path, bytes) in inside {
+            zip.start_file(format!("overrides/{path}"), SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        let bytes = zip.finish().unwrap().into_inner();
+        let name = format!("cf{id}");
+        let file_name: FileName = format!("{name}-{n}.zip").parse().unwrap();
+        let url = format!("https://example.com/{file_name}");
+        let version = PackVersion {
+            id: format!("{}", id * 1000 + n).into(),
+            number: format!("{name} {n}"),
+            channel: Channel::Release,
+            published: Timestamp::from_second(i64::from(n)).unwrap(),
+            game_versions: vec![game.into()],
+            loaders: vec![Loader::Fabric],
+            manual_download: false,
+            contents: None,
+        };
+        let file = RemoteFile {
+            url: Some(url.clone()),
+            page: Some(format!(
+                "https://www.curseforge.com/minecraft/modpacks/{name}/download/{n}"
+            )),
+            name: file_name,
+            size: bytes.len() as u64,
+            checksum: Checksum::Sha1(sha1(&bytes)),
+        };
+        let key = ModKey::CurseForge(id.to_string());
+        self.packs.entry(key.clone()).or_default().push(RemotePack { key, version, file });
+        self.files.insert(url, bytes);
     }
 
     /// A project CurseForge knows by `slug` and `id`.
@@ -568,12 +652,17 @@ impl Test {
 
     /// Gives the instance the pack `name`, which the game version follows.
     pub fn follow_pack(&self, name: &str) {
+        self.follow(key(name));
+    }
+
+    /// Gives the instance the pack `key`, which the game version follows.
+    pub fn follow(&self, key: ModKey) {
         let claim = self.instance.claim(self.launcher.store()).unwrap();
         claim
             .edit(|spec| {
                 spec.game.policy = GamePolicy::FollowPack;
                 spec.pack = Some(PackSpec {
-                    key: key(name),
+                    key,
                     policy: PackPolicy::LATEST,
                     version: None,
                     droppable: Droppable::Auto,

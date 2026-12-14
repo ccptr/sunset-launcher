@@ -3,13 +3,13 @@
 //! `instance.toml`. The next update installs what it says.
 
 use sunset_instance::Claim;
-use sunset_net::Event as NetEvent;
+use sunset_net::{Checksum, Event as NetEvent};
 use sunset_store::Health;
 use sunset_types::{GamePolicy, GameVersionId, ModKey};
 
-use crate::catalog::Fetch;
+use crate::catalog::{Fetch, Known};
 use crate::jobs::{EventKind, JobCtx, Step};
-use crate::{Launcher, Question, pack};
+use crate::{Launcher, Question, UpdateError, pack, update};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PackError {
@@ -29,6 +29,9 @@ pub enum PackError {
     Unreadable(String),
     #[error("{0} can't be downloaded")]
     Download(String),
+    /// Getting the pack's file, which only a person may be able to download.
+    #[error(transparent)]
+    Update(Box<UpdateError>),
     #[error("it was cancelled")]
     Cancelled,
 }
@@ -60,31 +63,51 @@ pub(crate) fn choose_optional(
 
     ctx.send(EventKind::Step(Step::Fetching));
     let sources = launcher.sources();
-    let ids = std::slice::from_ref(&locked.version_id);
-    let remote = sources.pack_versions_by_id(ids)?.into_iter().find(|r| r.key == pack.key);
+    let ids = [(pack.key.clone(), locked.version_id.clone())];
+    let remote = sources.pack_versions_by_id(&ids)?.into_iter().find(|r| r.key == pack.key);
     let remote = remote.ok_or(PackError::Gone)?;
     let store = launcher.store();
-    let hash = remote.file.sha512().ok_or(PackError::Gone)?;
-    if sunset_pack::read_before(store, &hash, spec.game.side).is_none()
-        && store.check(&hash)? != Health::Good
-    {
-        let fetch = Fetch::from(remote.file);
-        ctx.send(EventKind::Step(Step::Downloading));
-        let mut on_event = |_: NetEvent| {};
-        let download = [fetch.download(store.path(&hash))];
-        sources.download(&download, ctx.cancel(), &mut on_event).map_err(|e| match e.index {
-            Some(_) => PackError::Download(fetch.name.clone()),
-            None => PackError::Cancelled,
-        })?;
-    }
-    let read = match sunset_pack::read_stored(store, &hash, spec.game.side) {
+    let side = spec.game.side;
+    let hash = match remote.file.checksum {
+        Checksum::Sha512(hash) => Some(hash),
+        Checksum::Sha1(sha1) => store.by_sha1(&sha1),
+    };
+    let hash = match hash {
+        Some(hash) => {
+            if sunset_pack::read_before(store, &hash, side).is_none()
+                && store.check(&hash)? != Health::Good
+            {
+                let fetch = Fetch::from(remote.file);
+                ctx.send(EventKind::Step(Step::Downloading));
+                let mut on_event = |_: NetEvent| {};
+                let download = [fetch.download(store.path(&hash))];
+                let got = sources.download(&download, ctx.cancel(), &mut on_event);
+                got.map_err(|e| match e.index {
+                    Some(_) => PackError::Download(fetch.name.clone()),
+                    None => PackError::Cancelled,
+                })?;
+            }
+            hash
+        }
+        // CurseForge's, which is known by its SHA-512 once it's downloaded, or
+        // picked up if only a person can download it.
+        None => {
+            let (key, id) = (&remote.key, &remote.version.id);
+            let known = Known::unhashed_only(key, id, Fetch::from(remote.file.clone()));
+            let got = update::download_with(launcher, &known, &[], &[(key, id)], ctx);
+            got.map_err(|e| match e {
+                UpdateError::Cancelled => PackError::Cancelled,
+                e => PackError::Update(Box::new(e)),
+            })?[0]
+        }
+    };
+    let read = match sunset_pack::read_stored(store, &hash, side) {
         Ok(read) => read,
         Err(sunset_pack::Error::Store(e)) => return Err(e.into()),
         Err(e) => return Err(PackError::Unreadable(e.to_string())),
     };
-    let jars: Vec<_> = read.mods.iter().map(|m| m.hash).collect();
-    let found = sources.versions_by_hash(&jars)?;
-    let mut files = pack::read(store, read, found).notes.optional;
+    let read = pack::look_up(sources, store, side, read)?.map_err(PackError::Unreadable)?;
+    let mut files = read.notes.optional;
     if files.is_empty() {
         return Ok(Chosen::NoneOptional);
     }

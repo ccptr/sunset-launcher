@@ -194,6 +194,13 @@ fn changed(changed: &Changed) -> String {
             mods.join(", ")
         );
     }
+    if !changed.unsupported.is_empty() {
+        let _ = writeln!(
+            text,
+            "  Left out of the pack, as the launcher can't install them: {}.",
+            changed.unsupported.join(", ")
+        );
+    }
     // The only other thing left out.
     for path in eula {
         let _ = writeln!(text, "  Left out the pack's {path}: only you can accept Mojang's EULA.");

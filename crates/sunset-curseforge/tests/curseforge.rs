@@ -527,3 +527,53 @@ fn live() {
     assert!(results.hits.iter().any(|h| h.project.key == sodium.key));
     assert!(results.total >= 5);
 }
+
+/// Fabulously Optimized's files, with `Fabric` tags replaced by `tag`.
+fn modpack_files(tag: &str) -> Vec<Version> {
+    let files = fixture!("fabulously-optimized-files").replace("\"Fabric\"", tag);
+    let files: &'static str = Box::leak(files.into_boxed_str());
+    let server = Server::routes(&[
+        ("/mods/396246", fixture!("fabulously-optimized")),
+        ("/mods/396246/files", files),
+    ]);
+    server.api().versions("396246", &Filter::default()).unwrap().unwrap()
+}
+
+#[test]
+fn a_modpacks_files_are_its_versions() {
+    let versions = modpack_files("\"Fabric\"");
+    assert!(versions.iter().all(|v| v.kind == Kind::Modpack));
+    let packs: Vec<PackVersion> = versions.iter().filter_map(Version::pack).collect();
+    assert_eq!(packs.len(), 2);
+    let pack = &packs[1];
+    assert_eq!(pack.id, VersionId::from("9393620"));
+    // It has no number until it's read.
+    assert_eq!(pack.number, "14.1.2 for 26.2");
+    assert_eq!(pack.channel, Channel::Release);
+    assert_eq!(pack.game_versions, [GameVersionId::from("26.2")]);
+    assert_eq!(pack.loaders, [Loader::Fabric]);
+    assert!(!pack.manual_download);
+    assert_eq!(pack.contents, None);
+    assert_eq!(packs[0].channel, Channel::Beta);
+
+    // One for no loader is vanilla.
+    let vanilla = modpack_files("\"Client\"");
+    let packs: Vec<PackVersion> = vanilla.iter().filter_map(Version::pack).collect();
+    assert_eq!(packs.len(), 2);
+    assert!(packs[0].loaders.is_empty());
+    // One for loaders the launcher doesn't know can't be installed.
+    for tag in ["\"Forge\"", "\"Quilt\""] {
+        assert!(modpack_files(tag).iter().all(|v| v.pack().is_none()), "{tag}");
+    }
+}
+
+#[test]
+fn other_projects_files_arent_packs() {
+    let server = Server::routes(&[
+        ("/mods/453763", fixture!("fresh-animations")),
+        ("/mods/453763/files", fixture!("fresh-animations-files")),
+    ]);
+    let versions = server.api().versions("453763", &Filter::default()).unwrap().unwrap();
+    assert_eq!(versions[0].kind, Kind::ResourcePack);
+    assert_eq!(versions[0].pack(), None);
+}

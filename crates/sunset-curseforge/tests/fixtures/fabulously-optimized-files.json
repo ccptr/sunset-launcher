@@ -1,0 +1,68 @@
+{
+  "data": [
+    {
+      "id": 10081777,
+      "gameId": 432,
+      "modId": 396246,
+      "isAvailable": true,
+      "displayName": "15.0.0-beta.6 for 26.3",
+      "fileName": "Fabulously.Optimized-15.0.0-beta.6.zip",
+      "releaseType": 2,
+      "fileStatus": 4,
+      "hashes": [
+        {
+          "value": "2e3b1720d7c553cff64cc26fb218ebc4b60231a5",
+          "algo": 1
+        },
+        {
+          "value": "331566db5b5e7d7c1cc39958139aa042",
+          "algo": 2
+        }
+      ],
+      "fileDate": "2026-12-06T10:09:18.213Z",
+      "fileLength": 170616,
+      "downloadUrl": "https://edge.forgecdn.net/files/10081/777/Fabulously.Optimized-15.0.0-beta.6.zip",
+      "gameVersions": [
+        "Fabric",
+        "26.3"
+      ],
+      "dependencies": [],
+      "isServerPack": false
+    },
+    {
+      "id": 9393620,
+      "gameId": 432,
+      "modId": 396246,
+      "isAvailable": true,
+      "displayName": "14.1.2 for 26.2",
+      "fileName": "Fabulously.Optimized-14.1.2.zip",
+      "releaseType": 1,
+      "fileStatus": 4,
+      "hashes": [
+        {
+          "value": "c9c668d92b9f2583d1b581f42781d5a4c626b2be",
+          "algo": 1
+        },
+        {
+          "value": "464359e75ee7570093378521c9065c47",
+          "algo": 2
+        }
+      ],
+      "fileDate": "2026-11-01T10:19:38.627Z",
+      "fileLength": 166626,
+      "downloadUrl": "https://edge.forgecdn.net/files/9393/620/Fabulously.Optimized-14.1.2.zip",
+      "gameVersions": [
+        "Fabric",
+        "26.2"
+      ],
+      "dependencies": [],
+      "isServerPack": false
+    }
+  ],
+  "pagination": {
+    "index": 0,
+    "pageSize": 50,
+    "resultCount": 2,
+    "totalCount": 2
+  }
+}

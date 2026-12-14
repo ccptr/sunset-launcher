@@ -4,24 +4,17 @@
 //! `server-overrides/`, whichever side is read.
 
 use std::collections::BTreeMap;
-use std::io::{self, Read, Seek};
+use std::io::{Read, Seek};
 
 use serde::Deserialize;
 use sunset_store::Store;
-use sunset_types::{FileHash, FileName, GameVersionId, Loader, PackPath, Side, overlap};
+use sunset_types::{FileHash, GameVersionId, Loader, Side};
 use zip::ZipArchive;
-use zip::result::ZipError;
 
-use crate::{Entry, Error, MAX_UNPACKED, Origin, Pack, PackLoader};
+use crate::inside::{json, read_folders};
+use crate::{Error, MAX_UNPACKED, Origin, Pack, PackLoader};
 
-const INDEX: &str = "modrinth.index.json";
-/// Where a server says its EULA was accepted, in capitals.
-const EULA: &str = "EULA.TXT";
-/// What a portable server has the launcher's files in (`sunset_instance::OURS`),
-/// in capitals.
-const OURS: &str = "SUNSET";
-/// Longest index that is read.
-const MAX_INDEX: u64 = 16 << 20;
+pub(crate) const INDEX: &str = "modrinth.index.json";
 
 /// In the order they're laid down: a later one's file replaces an earlier's.
 fn overrides(side: Side) -> [&'static str; 2] {
@@ -89,8 +82,16 @@ pub fn read_mrpack(file: impl Read + Seek, store: &Store, side: Side) -> Result<
 }
 
 fn read(file: impl Read + Seek, store: &Store, side: Side, limit: u64) -> Result<Pack, Error> {
-    let mut zip = ZipArchive::new(file)?;
-    let index = read_index(&mut zip)?;
+    read_from(&mut ZipArchive::new(file)?, store, side, limit)
+}
+
+pub(crate) fn read_from<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    store: &Store,
+    side: Side,
+    limit: u64,
+) -> Result<Pack, Error> {
+    let index: Index = json(zip, INDEX, Error::Index)?;
     if index.format_version != 1 {
         return Err(Error::Format(index.format_version));
     }
@@ -105,6 +106,7 @@ fn read(file: impl Read + Seek, store: &Store, side: Side, limit: u64) -> Result
         loader,
         mods: Vec::new(),
         files: Vec::new(),
+        listed: Vec::new(),
         left_out: Vec::new(),
     };
 
@@ -126,51 +128,9 @@ fn read(file: impl Read + Seek, store: &Store, side: Side, limit: u64) -> Result
         pack.put(side, &file.path, hash, file.file_size, origin, optional)?;
     }
 
-    let mut left = limit;
-    for prefix in overrides(side) {
-        for i in 0..zip.len() {
-            let mut entry = zip.by_index(i)?;
-            let name = entry.name()?.into_owned();
-            let Some(path) = name.strip_prefix(prefix) else { continue };
-            if entry.is_dir() || path.is_empty() {
-                continue;
-            }
-            if entry.is_symlink() {
-                return Err(Error::Link(name));
-            }
-            let mut counted = Counted { inner: &mut entry, read: 0, limit: left };
-            let hash = match store.import_from(&mut counted) {
-                Ok(hash) => hash,
-                Err(_) if counted.read > counted.limit => return Err(Error::TooLarge),
-                Err(sunset_store::Error::Read(source)) => {
-                    return Err(Error::Entry { name, source });
-                }
-                Err(e) => return Err(e.into()),
-            };
-            left -= counted.read;
-            pack.put(side, path, hash, counted.read, Origin::Included, false)?;
-        }
-    }
-
-    if let Some((a, b)) = overlap(pack.files.iter().map(|f| &f.to)) {
-        return Err(Error::Overlap(a.clone(), b.clone()));
-    }
+    read_folders(zip, &overrides(side), store, side, limit, &mut pack)?;
+    pack.check_overlap()?;
     Ok(pack)
-}
-
-fn read_index<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Index, Error> {
-    let entry = match zip.by_name(INDEX) {
-        Ok(entry) => entry,
-        Err(ZipError::FileNotFound) => return Err(Error::NoIndex),
-        Err(e) => return Err(e.into()),
-    };
-    let mut json = Vec::new();
-    let error = |source| Error::Entry { name: INDEX.to_owned(), source };
-    entry.take(MAX_INDEX + 1).read_to_end(&mut json).map_err(error)?;
-    if json.len() as u64 > MAX_INDEX {
-        return Err(Error::Index("too large".to_owned()));
-    }
-    serde_json::from_slice(&json).map_err(|e| Error::Index(e.to_string()))
 }
 
 /// The game version, and the loader if there is one.
@@ -194,74 +154,6 @@ fn dependencies(
         }
     }
     Ok((game.ok_or(Error::NoGame)?, loader))
-}
-
-impl Pack {
-    /// Adds a file, in place of one already at its path.
-    fn put(
-        &mut self,
-        side: Side,
-        path: &str,
-        hash: FileHash,
-        size: u64,
-        origin: Origin,
-        optional: bool,
-    ) -> Result<(), Error> {
-        let (first, rest) = path.split_once('/').unwrap_or((path, ""));
-        if first.to_uppercase() == "MODS" {
-            let jar = (!rest.contains('/') && rest.ends_with(".jar"))
-                .then(|| rest.parse::<FileName>().ok())
-                .flatten();
-            match jar {
-                Some(to) => {
-                    let entry = Entry { to, hash, size, origin, optional };
-                    let folded = entry.to.as_str().to_uppercase();
-                    replace(&mut self.mods, entry, |m| m.to.as_str().to_uppercase() == folded);
-                }
-                None => self.left_out.push(path.to_owned()),
-            }
-            return Ok(());
-        }
-        if side == Side::Server && first.to_uppercase() == OURS {
-            return Err(Error::Ours(path.to_owned()));
-        }
-        // Whoever runs the server accepts the EULA, not the pack.
-        if side == Side::Server && rest.is_empty() && first.to_uppercase() == EULA {
-            self.left_out.push(path.to_owned());
-            return Ok(());
-        }
-        let to: PackPath = path.parse().map_err(|_| Error::Path(path.to_owned()))?;
-        let folded = to.folded();
-        replace(&mut self.files, Entry { to, hash, size, origin, optional }, |f| {
-            f.to.folded() == folded
-        });
-        Ok(())
-    }
-}
-
-fn replace<T>(list: &mut Vec<T>, new: T, same: impl Fn(&T) -> bool) {
-    match list.iter_mut().find(|old| same(old)) {
-        Some(old) => *old = new,
-        None => list.push(new),
-    }
-}
-
-/// Counts what is read, and stops after `limit` bytes.
-struct Counted<R> {
-    inner: R,
-    read: u64,
-    limit: u64,
-}
-
-impl<R: Read> Read for Counted<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.read += n as u64;
-        if self.read > self.limit {
-            return Err(io::Error::other("too large"));
-        }
-        Ok(n)
-    }
 }
 
 #[cfg(test)]

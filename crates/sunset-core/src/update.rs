@@ -138,6 +138,9 @@ pub struct Changed {
     /// What the pack's new version has in `mods/` that isn't a jar there, which
     /// the loader wouldn't read.
     pub left_out: Vec<String>,
+    /// What the pack's new version names on CurseForge that the launcher can't
+    /// install, such as worlds and data packs, by file name.
+    pub unsupported: Vec<String>,
     /// Made before the game version changed.
     pub backups: Vec<Backup>,
     /// The pack's files that were edited, and kept.
@@ -178,6 +181,7 @@ pub(crate) struct Pending {
     /// Added to `[pack] disabled` with the change.
     turned_off: Vec<String>,
     left_out: Vec<String>,
+    unsupported: Vec<String>,
     /// The instance's, which keeps its jars in its folder if it's standalone.
     spec: Spec,
 }
@@ -218,37 +222,45 @@ pub(crate) fn plan(
                 let outcome = Outcome::Blocked(why);
                 return Ok(Planned::Done(Updated { imported, recovered, outcome }));
             }
-            Plan::Change(change) if asked => break change,
             Plan::Change(change) => {
                 // Once, about the pack version it comes to.
-                asked = true;
-                let new = new_optional(&known, &spec, lock.as_ref(), &change.lock);
-                if new.is_empty() {
-                    break change;
-                }
-                let Some(off) = answer(ctx, ctx.ask(new, Question::Optional))? else {
-                    let outcome = Outcome::Unanswered;
-                    return Ok(Planned::Done(Updated { imported, recovered, outcome }));
+                let new = match asked {
+                    true => Vec::new(),
+                    false => new_optional(&known, &spec, lock.as_ref(), &change.lock),
                 };
-                if off.is_empty() {
-                    break change;
+                asked = true;
+                if !new.is_empty() {
+                    let Some(off) = answer(ctx, ctx.ask(new, Question::Optional))? else {
+                        let outcome = Outcome::Unanswered;
+                        return Ok(Planned::Done(Updated { imported, recovered, outcome }));
+                    };
+                    if !off.is_empty() {
+                        if let Some(pack) = &mut spec.pack {
+                            pack.disabled.extend(off.iter().cloned());
+                        }
+                        turned_off = off;
+                        continue;
+                    }
                 }
-                if let Some(pack) = &mut spec.pack {
-                    pack.disabled.extend(off.iter().cloned());
+                // Only what is installed, once the user has chosen.
+                match get_waiting(launcher, &mut known, &spec, &change, ctx)? {
+                    true => continue,
+                    false => break change,
                 }
-                turned_off = off;
-                continue;
             }
         };
         give(launcher, &mut known, &spec, &files, &mut given, ctx)?;
     };
-    let left_out = match (&change.lock.pack, lock.as_ref().and_then(|l| l.pack.as_ref())) {
+    let notes = match (&change.lock.pack, lock.as_ref().and_then(|l| l.pack.as_ref())) {
         (Some(new), old) if old.is_none_or(|old| old.version_id != new.version_id) => {
-            known.notes(&new.version_id).map_or_else(Vec::new, |n| n.left_out.clone())
+            known.notes(&new.version_id)
         }
-        _ => Vec::new(),
+        _ => None,
     };
-    let pending = Pending { imported, recovered, known, change, turned_off, left_out, spec };
+    let left_out = notes.map_or_else(Vec::new, |n| n.left_out.clone());
+    let unsupported = notes.map_or_else(Vec::new, |n| n.unsupported.clone());
+    let pending =
+        Pending { imported, recovered, known, change, turned_off, left_out, unsupported, spec };
     Ok(Planned::Pending(Box::new(pending)))
 }
 
@@ -262,7 +274,7 @@ pub(crate) fn give(
     given: &mut HashSet<(ModKey, VersionId)>,
     ctx: &JobCtx,
 ) -> Result<(), UpdateError> {
-    let (store, sources) = (launcher.store(), launcher.sources());
+    let store = launcher.store();
     if files.is_empty() || !files.iter().all(|f| given.insert((f.key.clone(), f.version.clone()))) {
         return Err(UpdateError::AskedAgain);
     }
@@ -272,16 +284,15 @@ pub(crate) fn give(
     };
     let found: Vec<_> = files.iter().filter_map(|f| Some((f, file(f)?))).collect();
     // Those whose SHA-512 is only known once they are downloaded.
-    let unhashed: Vec<(&ModKey, &VersionId)> = files
+    let unhashed: Vec<&NeededFile> = files
         .iter()
         .filter(|f| file(f).is_none() && known.unhashed(&f.key, &f.version).is_some())
-        .map(|f| (&f.key, &f.version))
         .collect();
     if found.is_empty() && unhashed.is_empty() {
         return Err(UpdateError::AskedAgain);
     }
     // A pack read before needn't be downloaded again.
-    let mut before: Vec<_> = found
+    let before: Vec<_> = found
         .iter()
         .map(|(f, hash)| match f.kind {
             NeededKind::Pack => sunset_pack::read_before(store, hash, spec.game.side),
@@ -294,26 +305,58 @@ pub(crate) fn give(
         .filter(|(_, before)| before.is_none())
         .map(|((_, hash), _)| *hash)
         .collect();
-    let hashed = download_with(launcher, known, &hashes, &unhashed, ctx)?;
+    let pairs: Vec<(&ModKey, &VersionId)> = unhashed.iter().map(|f| (&f.key, &f.version)).collect();
+    let hashed = download_with(launcher, known, &hashes, &pairs, ctx)?;
     ctx.send(EventKind::Step(Step::Resolving));
-    for ((key, id), hash) in unhashed.into_iter().zip(hashed) {
-        known.hashed(key, id, hash);
-        known.read(store, &hash)?;
-    }
-    for ((f, hash), before) in found.into_iter().zip(before.iter_mut()) {
-        if f.kind != NeededKind::Pack {
-            known.read(store, &hash)?;
-            continue;
+    let mut packs = Vec::new();
+    let hashed = unhashed.into_iter().zip(hashed).map(|(f, hash)| {
+        known.hashed(&f.key, &f.version, hash);
+        (f, hash, None)
+    });
+    let all: Vec<_> = hashed.collect();
+    let found = found.into_iter().zip(before).map(|((f, hash), before)| (f, hash, before));
+    for (f, hash, before) in all.into_iter().chain(found) {
+        match f.kind {
+            NeededKind::Pack => packs.push((f, hash, before)),
+            _ => known.read(store, &hash)?,
         }
-        let side = spec.game.side;
-        let read = before.take().unwrap_or_else(|| sunset_pack::read_stored(store, &hash, side));
-        let cancel = ctx.cancel();
-        let (key, id) = (&f.key, &f.version);
+    }
+    let (sources, side) = (launcher.sources(), spec.game.side);
+    for (f, hash, before) in packs {
+        let read = before.unwrap_or_else(|| sunset_pack::read_stored(store, &hash, side));
+        let (key, id, cancel) = (&f.key, &f.version, ctx.cancel());
         if let Some(unreadable) = known.read_pack(sources, store, spec, key, id, read, cancel)? {
             ctx.send(EventKind::UnreadablePack(unreadable));
         }
     }
     Ok(())
+}
+
+/// Downloads the files of the pack version `change` comes to that wait for
+/// their SHA-512s (CurseForge's resource and shader packs), so that they're
+/// in its contents. `false` if there are none.
+fn get_waiting(
+    launcher: &Launcher,
+    known: &mut Known,
+    spec: &Spec,
+    change: &Change,
+    ctx: &JobCtx,
+) -> Result<bool, UpdateError> {
+    let (Some(pack), Some(locked)) = (&spec.pack, &change.lock.pack) else { return Ok(false) };
+    if locked.status != PackStatus::Active {
+        return Ok(false);
+    }
+    let waiting = known.waiting(&locked.version_id, &pack.disabled);
+    if waiting.is_empty() {
+        return Ok(false);
+    }
+    let pairs: Vec<(&ModKey, &VersionId)> = waiting.iter().map(|(k, id)| (k, id)).collect();
+    let hashed = download_with(launcher, known, &[], &pairs, ctx)?;
+    ctx.send(EventKind::Step(Step::Resolving));
+    for ((key, id), hash) in waiting.iter().zip(hashed) {
+        known.hashed(key, id, hash);
+    }
+    Ok(true)
 }
 
 /// The optional files of the pack version `new` comes to that weren't asked
@@ -362,7 +405,8 @@ impl Pending {
         claim: &Claim,
         ctx: &JobCtx,
     ) -> Result<Updated, UpdateError> {
-        let Self { imported, recovered, change, turned_off, left_out, spec, .. } = self;
+        let Self { imported, recovered, change, turned_off, left_out, unsupported, spec, .. } =
+            self;
         let mut backups = Vec::new();
         if change.diff.game.is_some() {
             match back_up(claim, ctx)? {
@@ -381,7 +425,8 @@ impl Pending {
         let pruned = prune(launcher, claim, &backups)?;
         let unplaced = place(launcher, claim, &spec, &change.lock, ctx);
         let change = *change;
-        let changed = Changed { change, turned_off, left_out, backups, kept, pruned, unplaced };
+        let changed =
+            Changed { change, turned_off, left_out, unsupported, backups, kept, pruned, unplaced };
         Ok(Updated { imported, recovered, outcome: Outcome::Changed(Box::new(changed)) })
     }
 }

@@ -1,0 +1,19 @@
+{
+  "data": {
+    "id": 396246,
+    "gameId": 432,
+    "name": "Fabulously Optimized",
+    "slug": "fabulously-optimized",
+    "links": {
+      "websiteUrl": "https://www.curseforge.com/minecraft/modpacks/fabulously-optimized"
+    },
+    "summary": "Beautiful graphics, speedy performance and familiar features in a simple package. Deep Freeze alpha!",
+    "status": 4,
+    "downloadCount": 8338262,
+    "classId": 4471,
+    "mainFileId": 9393620,
+    "dateReleased": "2026-12-10T17:18:36.42Z",
+    "allowModDistribution": true,
+    "isAvailable": true
+  }
+}

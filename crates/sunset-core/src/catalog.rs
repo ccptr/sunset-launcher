@@ -12,10 +12,10 @@ use sunset_resolve::Catalog;
 use sunset_store::Store;
 use sunset_types::{
     Channel, FileHash, GamePolicy, GameVersion, GameVersionId, Group, Jar, Loader, LoaderVersion,
-    Lock, ModKey, ModVersion, PackVersion, Sides, Spec, VersionId, VersionKind,
+    Lock, ModKey, ModVersion, PackFile, PackVersion, Sides, Spec, VersionId, VersionKind,
 };
 
-use crate::pack::{self, Notes};
+use crate::pack::{self, Notes, Waiting};
 use crate::{Launcher, ManualDownload, Remote, RemoteFile, Sources, UnreadablePack, UpdateError};
 
 /// What exists for one instance, as far as is known: what its platforms list, and
@@ -34,8 +34,11 @@ pub(crate) struct Known {
     /// Where to download each file.
     files: HashMap<FileHash, Fetch>,
     /// Where to download the files of versions whose SHA-512 isn't known yet,
-    /// as CurseForge gives none.
+    /// as CurseForge gives none. Pack versions' too, by the pack's key.
     unhashed: HashMap<(ModKey, VersionId), Fetch>,
+    /// The files of the pack versions read, by their ids, that go in their
+    /// contents once their SHA-512s are known.
+    waiting: Vec<(VersionId, Waiting)>,
     /// Mods' versions from before this can't be chosen.
     since: Option<Timestamp>,
     /// What the instance's mods are for.
@@ -139,15 +142,27 @@ impl Known {
             if let Some(locked) = locked
                 && !found.iter().any(|r| r.version.id == locked.version_id)
             {
-                let gone = sources.pack_versions_by_id(std::slice::from_ref(&locked.version_id))?;
+                let ids = [(pack.key.clone(), locked.version_id.clone())];
+                let gone = sources.pack_versions_by_id(&ids)?;
                 found.extend(gone.into_iter().filter(|r| r.key == pack.key));
             }
             let mut versions = Vec::new();
-            // CurseForge's packs come later.
             for remote in found {
-                let Some(hash) = remote.file.sha512() else { continue };
-                known.pack_files.insert(remote.version.id.clone(), hash);
-                known.files.insert(hash, remote.file.into());
+                let id = remote.version.id.clone();
+                // CurseForge's are found by their SHA-1s if they were before.
+                let hash = match remote.file.checksum {
+                    Checksum::Sha512(hash) => Some(hash),
+                    Checksum::Sha1(sha1) => store.by_sha1(&sha1),
+                };
+                match hash {
+                    Some(hash) => {
+                        known.pack_files.insert(id, hash);
+                        known.files.insert(hash, remote.file.into());
+                    }
+                    None => {
+                        known.unhashed.insert((pack.key.clone(), id), remote.file.into());
+                    }
+                }
                 versions.push(remote.version);
             }
             known.packs.insert(pack.key.clone(), versions);
@@ -255,6 +270,14 @@ impl Known {
         Ok(())
     }
 
+    /// Knowing only where to get one version's file, whose SHA-512 isn't
+    /// known yet.
+    pub fn unhashed_only(key: &ModKey, id: &VersionId, fetch: Fetch) -> Self {
+        let mut known = Self::default();
+        known.unhashed.insert((key.clone(), id.clone()), fetch);
+        known
+    }
+
     /// The file of a pack version.
     pub fn pack_file(&self, id: &VersionId) -> Option<FileHash> {
         self.pack_files.get(id).copied()
@@ -265,9 +288,10 @@ impl Known {
         self.notes.get(id)
     }
 
-    /// Takes in what a pack version's file was read into, and looks up its
-    /// jars. What they require that the pack doesn't have is fetched as well. A
-    /// version that can't be read is no longer known, and is given back.
+    /// Takes in what a pack version's file was read into, and looks up what it
+    /// names. What its mods require that the pack doesn't have is fetched as
+    /// well. A version that can't be read is no longer known, and is given
+    /// back.
     #[expect(clippy::too_many_arguments, reason = "all of an update's context")]
     pub fn read_pack(
         &mut self,
@@ -279,23 +303,28 @@ impl Known {
         read: Result<sunset_pack::Pack, sunset_pack::Error>,
         cancel: &Cancel,
     ) -> Result<Option<UnreadablePack>, UpdateError> {
-        let versions = self.packs.get_mut(key).ok_or(UpdateError::AskedAgain)?;
+        let versions = self.packs.get(key).ok_or(UpdateError::AskedAgain)?;
         let at = versions.iter().position(|v| v.id == *id).ok_or(UpdateError::AskedAgain)?;
-        let pack = match read {
-            Ok(pack) => pack,
+        let read = match read {
+            Ok(pack) => pack::look_up(sources, store, spec.game.side, pack)?,
             Err(sunset_pack::Error::Store(e)) => return Err(e.into()),
-            Err(e) => {
-                let version = versions.remove(at);
-                let (pack, why) = (key.clone(), e.to_string());
+            Err(e) => Err(e.to_string()),
+        };
+        let read = match read {
+            Ok(read) => read,
+            Err(why) => {
+                let version = self.packs.get_mut(key).ok_or(UpdateError::AskedAgain)?.remove(at);
+                let pack = key.clone();
                 return Ok(Some(UnreadablePack { pack, version: version.number, why }));
             }
         };
-        let jars: Vec<FileHash> = pack.mods.iter().map(|m| m.hash).collect();
-        let found = sources.versions_by_hash(&jars)?;
-        let read = pack::read(store, pack, found);
         for (hash, fetch) in read.fetch {
             self.files.entry(hash).or_insert(fetch);
         }
+        for (at, fetch) in read.unhashed {
+            self.unhashed.entry(at).or_insert(fetch);
+        }
+        self.waiting.extend(read.waiting.into_iter().map(|w| (id.clone(), w)));
         let has = |k: &ModKey| read.contents.mods.iter().any(|m| m.key == *k);
         let requires = read.contents.mods.iter().flat_map(|m| &m.version.requires);
         let queue = requires.filter(|r| !has(r)).map(|r| (r.clone(), self.loader)).collect();
@@ -305,6 +334,14 @@ impl Known {
         self.notes.insert(id.clone(), read.notes);
         self.fetch_mods(sources, store, spec, queue, cancel)?;
         Ok(None)
+    }
+
+    /// The files of the pack version `id` that wait for their SHA-512s, those
+    /// turned off left out: they aren't installed.
+    pub fn waiting(&self, id: &VersionId, disabled: &[String]) -> Vec<(ModKey, VersionId)> {
+        let waiting =
+            self.waiting.iter().filter(|(v, w)| v == id && !disabled.contains(&w.path.to_string()));
+        waiting.map(|(_, w)| (w.key.clone(), w.id.clone())).collect()
     }
 
     /// Where to get a file, if it can be downloaded.
@@ -317,14 +354,31 @@ impl Known {
         self.unhashed.get(&(key.clone(), id.clone()))
     }
 
-    /// Now that the file of a version is downloaded, its SHA-512 is known.
+    /// Now that the file of a version is downloaded, its SHA-512 is known:
+    /// a mod's, a pack's, or one a pack has.
     pub fn hashed(&mut self, key: &ModKey, id: &VersionId, hash: FileHash) {
         if let Some(fetch) = self.unhashed.remove(&(key.clone(), id.clone())) {
             self.files.entry(hash).or_insert(fetch);
         }
-        let versions = self.mods.get_mut(key).into_iter().flatten();
+        if self.packs.get(key).is_some_and(|v| v.iter().any(|v| v.id == *id)) {
+            self.pack_files.insert(id.clone(), hash);
+        }
+        let packs = self.packs.values_mut().flatten();
+        let pack_mods = packs.filter_map(|v| v.contents.as_mut()).flat_map(|c| &mut c.mods);
+        let pack_mods = pack_mods.filter(|m| m.key == *key).map(|m| &mut m.version);
+        let versions = self.mods.get_mut(key).into_iter().flatten().chain(pack_mods);
         for version in versions.filter(|v| v.id == *id) {
             version.file = Some(hash);
+        }
+        let (now, still) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|(_, w)| w.key == *key && w.id == *id);
+        self.waiting = still;
+        for (pack_version, waiting) in now {
+            let all = self.packs.values_mut().flatten().filter(|v| v.id == pack_version);
+            for contents in all.filter_map(|v| v.contents.as_mut()) {
+                contents.files.push(PackFile { path: waiting.path.clone(), hash });
+            }
         }
     }
 
@@ -359,31 +413,37 @@ impl Known {
         Ok(())
     }
 
-    /// Records where its file is, and for a mod what its jar says if it was
-    /// read before. A file known only by its SHA-1 is found in the store by it,
-    /// if it was downloaded before.
+    /// Records where its file is, as [`known_version`] knows it.
     fn add(&mut self, store: &Store, remote: Remote, is_mod: bool) -> ModVersion {
-        let mut version = remote.version;
-        if let (None, Checksum::Sha1(sha1)) = (version.file, remote.file.checksum) {
-            version.file = store.by_sha1(&sha1);
-        }
-        if let (true, Some(hash)) = (is_mod, version.file) {
-            version.jar = stored_jar(store, &hash);
-            if let (Some(meta), true) = (version.jar.meta(), version.number.is_empty()) {
-                version.number.clone_from(&meta.version);
-            }
-        }
+        let key = remote.key.clone();
+        let (version, fetch) = known_version(store, remote, is_mod);
         match version.file {
             Some(hash) => {
-                self.files.insert(hash, remote.file.into());
+                self.files.insert(hash, fetch);
             }
             None => {
-                let at = (remote.key, version.id.clone());
-                self.unhashed.insert(at, remote.file.into());
+                self.unhashed.insert((key, version.id.clone()), fetch);
             }
         }
         version
     }
+}
+
+/// A platform's version as the store knows it, and where its file is. A file
+/// known only by its SHA-1 is found in the store by it, if it was downloaded
+/// before; a mod's jar says what it is, if it was read before.
+pub(crate) fn known_version(store: &Store, remote: Remote, is_mod: bool) -> (ModVersion, Fetch) {
+    let mut version = remote.version;
+    if let (None, Checksum::Sha1(sha1)) = (version.file, remote.file.checksum) {
+        version.file = store.by_sha1(&sha1);
+    }
+    if let (true, Some(hash)) = (is_mod, version.file) {
+        version.jar = stored_jar(store, &hash);
+        if let (Some(meta), true) = (version.jar.meta(), version.number.is_empty()) {
+            version.number.clone_from(&meta.version);
+        }
+    }
+    (version, remote.file.into())
 }
 
 /// What a jar in the store says. `Unread` if it isn't there, or is damaged: it's

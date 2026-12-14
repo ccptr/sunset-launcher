@@ -214,3 +214,184 @@ fn mods_are_listed_since_the_release_before_the_installed_one() {
     assert_eq!(t.fake.now().since.get(&cf(200)), Some(&None));
     assert_eq!(active(&t.lock()), [("curseforge:100".into(), "100001".into())]);
 }
+
+/// The CurseForge pack 900 for 26.1, which names the mod 100, the resource pack
+/// 200, the mod 300 that it can go without, and the world 400, and has a config
+/// file and a jar of its own inside it.
+fn with_curseforge_pack(side: Side) -> Test {
+    let t = Test::new(&[]);
+    let claim = t.instance.claim(t.launcher.store()).unwrap();
+    claim.edit(|spec| spec.game.side = side).unwrap();
+    drop(claim);
+    t.follow(cf(900));
+    let mut now = t.fake.now();
+    now.games = vec!["26.1"];
+    now.add_curseforge(100, 1, "26.1", true, true);
+    now.add_curseforge(200, 1, "26.1", false, true);
+    now.add_curseforge(300, 1, "26.1", true, true);
+    now.add_curseforge(400, 1, "26.1", false, true);
+    now.curseforge_project("world", 400, Kind::Other);
+    let own = jar("own", "1.0", &[]);
+    let named = [(100, 1, true), (200, 1, true), (300, 1, false), (400, 1, true)];
+    let inside: [(&str, &[u8]); 2] = [("config/a.toml", b"one"), ("mods/own.jar", &own)];
+    now.add_curseforge_pack(900, 1, "26.1", &named, &inside);
+    drop(now);
+    t
+}
+
+/// Updates, turning `off` off when asked about optional files, and gives what
+/// was asked about.
+fn update_turning_off(t: &Test, off: &[&str]) -> (Result<Updated, UpdateError>, Vec<String>) {
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let off: Vec<String> = off.iter().map(|s| (*s).to_owned()).collect();
+    let (result, _) = t.update_answering(move |q| match q {
+        Question::Optional(ask) => {
+            seen.lock().unwrap().extend(ask.about().iter().map(|o| o.id.clone()));
+            ask.answer(off.clone());
+        }
+        q => panic!("{q:?}"),
+    });
+    let asked = asked.lock().unwrap().clone();
+    (result, asked)
+}
+
+fn pack_mods(lock: &Lock) -> Vec<(String, Status)> {
+    let mods = lock.mods.iter().filter(|m| m.group == Group::Pack);
+    let mut found: Vec<_> = mods.map(|m| (m.mod_id.clone().unwrap(), m.status)).collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+fn paths(lock: &Lock) -> Vec<String> {
+    let mut paths: Vec<String> =
+        lock.pack.as_ref().unwrap().files.iter().map(|f| f.path.to_string()).collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn a_curseforge_pack_installs_what_it_names() {
+    let t = with_curseforge_pack(Side::Client);
+    let (result, asked) = update_turning_off(&t, &[]);
+    assert_eq!(asked, ["curseforge:300"]);
+    let Outcome::Changed(changed) = result.unwrap().outcome else { panic!() };
+    assert_eq!(changed.unsupported, ["cf400-1.zip"]);
+    let lock = t.lock();
+    assert_eq!(lock.game.version.as_str(), "26.1");
+    assert_eq!(lock.pack.as_ref().unwrap().version_id, "900001".into());
+    let active = Status::Active;
+    let want = [("cf100".into(), active), ("cf300".into(), active), ("own".into(), active)];
+    assert_eq!(pack_mods(&lock), want);
+    let key_of =
+        |id: &str| lock.mods.iter().find(|m| m.mod_id.as_deref() == Some(id)).unwrap().key.clone();
+    assert_eq!(key_of("cf100"), cf(100));
+    assert!(matches!(key_of("own"), ModKey::Local(_)));
+    assert_eq!(paths(&lock), ["config/a.toml", "resourcepacks/cf200-1.zip"]);
+    let game = t.instance.game();
+    assert_eq!(std::fs::read(game.join("config/a.toml")).unwrap(), b"one");
+    let pack = bytes_of(&t, "cf200-1.zip");
+    assert_eq!(std::fs::read(game.join("resourcepacks/cf200-1.zip")).unwrap(), pack);
+    let pack_file = sha1(&bytes_of(&t, "cf900-1.zip"));
+    assert!(t.fake.now().sha1_checked.contains(&pack_file));
+
+    // Everything is found by its SHA-1 from then on: nothing is downloaded,
+    // and the pack's files are looked up in one request.
+    let (downloaded, by_id) = (downloads(&t), t.fake.now().by_id);
+    let outcome = t.update_answering(|q| panic!("{q:?}")).0.unwrap().outcome;
+    assert!(matches!(outcome, Outcome::UpToDate { .. }), "{outcome:#?}");
+    assert_eq!(downloads(&t), downloaded);
+    assert_eq!(t.fake.now().by_id, by_id + 1);
+}
+
+#[test]
+fn a_server_gets_no_resource_packs_or_client_mods_from_curseforge() {
+    let t = with_curseforge_pack(Side::Server);
+    let client_only = Sides { client: Support::Required, server: Support::Unsupported };
+    t.fake.now().versions.get_mut(&cf(300)).unwrap()[0].version.sides = client_only;
+    let (result, _) = update_turning_off(&t, &[]);
+    result.unwrap();
+    let lock = t.lock();
+    // What a server leaves out isn't downloaded, so its jar isn't read.
+    let status = |key: &ModKey| lock.mods.iter().find(|m| m.key == *key).unwrap().status;
+    assert_eq!(status(&cf(300)), Status::OtherSide);
+    assert_eq!(status(&cf(100)), Status::Active);
+    assert_eq!(lock.mods.iter().filter(|m| m.group == Group::Pack).count(), 3);
+    assert_eq!(paths(&lock), ["config/a.toml"]);
+}
+
+#[test]
+fn what_is_turned_off_isnt_downloaded() {
+    let t = with_curseforge_pack(Side::Client);
+    let named = [(100, 1, true), (200, 1, false)];
+    t.fake.now().packs.clear();
+    t.fake.now().add_curseforge_pack(900, 1, "26.1", &named, &[]);
+    let (result, asked) = update_turning_off(&t, &["resourcepacks/cf200-1.zip"]);
+    assert_eq!(asked, ["resourcepacks/cf200-1.zip"]);
+    let Outcome::Changed(changed) = result.unwrap().outcome else { panic!() };
+    assert_eq!(changed.turned_off, ["resourcepacks/cf200-1.zip"]);
+    assert!(paths(&t.lock()).is_empty());
+    let pack = sha1(&bytes_of(&t, "cf200-1.zip"));
+    assert!(!t.fake.now().sha1_checked.contains(&pack), "never downloaded");
+    assert!(!t.instance.game().join("resourcepacks/cf200-1.zip").exists());
+}
+
+#[test]
+fn a_curseforge_packs_mod_only_a_person_can_download_is_picked_up() {
+    let t = Test::new(&[]);
+    t.follow(cf(900));
+    let mut now = t.fake.now();
+    now.games = vec!["26.1"];
+    now.add_curseforge(100, 1, "26.1", true, false);
+    now.add_curseforge_pack(900, 1, "26.1", &[(100, 1, true)], &[]);
+    drop(now);
+    let bytes = bytes_of(&t, "cf100-1.jar");
+    std::fs::write(t.downloads().join("cf100-1.jar"), &bytes).unwrap();
+    let (updated, events) = t.update_answering(|q| panic!("{q:?}"));
+    updated.unwrap();
+    assert_eq!(picked_up(&events), [("cf100-1.jar".to_owned(), "cf100-1.jar".to_owned(), 0)]);
+    let lock = t.lock();
+    assert_eq!(lock.mods[0].file, Some(sha512(&bytes)));
+    assert_eq!(lock.mods[0].group, Group::Pack);
+}
+
+#[test]
+fn a_pack_naming_a_file_curseforge_lacks_isnt_installed() {
+    let t = Test::new(&[]);
+    t.follow(cf(900));
+    let mut now = t.fake.now();
+    now.games = vec!["26.1"];
+    now.add_curseforge_pack(900, 1, "26.1", &[(100, 1, true)], &[]);
+    drop(now);
+    let (updated, events) = t.update_answering(|q| panic!("{q:?}"));
+    let outcome = updated.unwrap().outcome;
+    assert!(matches!(outcome, Outcome::Blocked(_)), "{outcome:#?}");
+    let unreadable: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            EventKind::UnreadablePack(u) => Some(u.why.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        unreadable,
+        ["CurseForge no longer has the file 100001 of curseforge:100 that it names"]
+    );
+}
+
+#[test]
+fn a_curseforge_packs_optional_files_can_be_chosen_again() {
+    let t = with_curseforge_pack(Side::Client);
+    update_turning_off(&t, &["curseforge:300"]).0.unwrap();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let job = t.launcher.choose_optional(t.id(), move |event| {
+        if let EventKind::Question(Question::Optional(ask)) = event.kind {
+            seen.lock().unwrap().extend(ask.about().iter().map(|o| (o.id.clone(), o.on)));
+            ask.answer(Vec::new());
+        }
+    });
+    let chosen = job.wait().unwrap().unwrap();
+    assert_eq!(chosen, Chosen::Done { on: 1, of: 1, changed: true });
+    assert_eq!(*asked.lock().unwrap(), [("curseforge:300".to_owned(), false)]);
+}

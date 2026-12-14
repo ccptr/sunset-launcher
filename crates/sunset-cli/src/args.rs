@@ -76,7 +76,8 @@ pub struct New {
     /// Follow the latest snapshot, instead of the latest release.
     #[arg(long, conflicts_with_all = ["game", "pack"])]
     pub snapshots: bool,
-    /// Play this Modrinth modpack (its slug, id or page). The game version
+    /// Play this modpack: a Modrinth pack's slug or id, a CurseForge pack's
+    /// `cf:<id>` or `cf:<slug>`, or its page on either site. The game version
     /// follows the pack's, unless --game pins it, and the loader is the one the
     /// pack runs on, unless --loader says.
     #[arg(long, value_name = "PACK")]
@@ -115,9 +116,9 @@ pub struct Add {
     /// project's `cf:<id>` or `cf:<slug>`, or its page on modrinth.com or
     /// curseforge.com. A CurseForge slug is only unique for one kind, which can
     /// be said: `cf:mod:<slug>`, or `modpack`, `resourcepack`, `shaderpack`
-    /// (`m`, `mp`, `rp`, `sp`); without one, a mod is looked for first. An instance has one modpack at most, from Modrinth for
-    /// now; it gives a vanilla instance its loader, and the game version follows
-    /// it unless it's pinned.
+    /// (`m`, `mp`, `rp`, `sp`); without one, a mod is looked for first. An
+    /// instance has one modpack at most; it gives a vanilla instance its loader,
+    /// and the game version follows it unless it's pinned.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
 }

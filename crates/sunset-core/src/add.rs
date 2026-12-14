@@ -168,9 +168,6 @@ pub(crate) fn create(
             if project.kind != Kind::Modpack {
                 return Err(AddError::NotAPack { title: project.title });
             }
-            if let ModKey::CurseForge(_) = project.key {
-                return Err(AddError::NotYet("a CurseForge modpack"));
-            }
             let loader = pack_loader(launcher, &project)?;
             Some(put_pack(&mut spec, project, loader))
         }
@@ -364,9 +361,6 @@ fn content(project: &Project, spec: &Spec) -> Result<Content, AddError> {
         }
         Kind::ResourcePack => Ok(Content::ResourcePack),
         Kind::ShaderPack => Ok(Content::ShaderPack),
-        Kind::Modpack if matches!(project.key, ModKey::CurseForge(_)) => {
-            Err(AddError::NotYet("a CurseForge modpack"))
-        }
         Kind::Modpack => Ok(Content::Pack),
         Kind::Other => Err(AddError::Unsupported { title: title() }),
     }

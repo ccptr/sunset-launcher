@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Modpack files, read into what a pack version installs on a client or on a
-//! server. Modrinth's `.mrpack` for now; CurseForge's zips will be read into the
-//! same model.
+//! server: Modrinth's `.mrpack` and CurseForge's zips, into the same model.
 
+mod curseforge;
+mod inside;
 mod mrpack;
 
 use std::fs::File;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Read, Seek};
 
+pub use curseforge::read_curseforge;
 pub use mrpack::read_mrpack;
 use serde::{Deserialize, Serialize};
 use sunset_store::{Health, Store};
 pub use sunset_types::PackLoader;
-use sunset_types::{FileHash, FileName, GameVersionId, PackPath, Side};
+use sunset_types::{FileHash, FileName, GameVersionId, ModKey, PackPath, Side, VersionId};
+use zip::ZipArchive;
 use zip::result::ZipError;
 
 /// What one version of a pack installs on one side.
@@ -28,6 +31,9 @@ pub struct Pack {
     pub mods: Vec<Entry<FileName>>,
     /// Everything else, by where it goes in `game/`.
     pub files: Vec<Entry<PackPath>>,
+    /// What it names on CurseForge, which only CurseForge can say more about:
+    /// what each is, where it goes, and its hash.
+    pub listed: Vec<Listed>,
     /// What it has that is left out, by its path in the pack:
     /// - in `mods/`, what isn't a jar there, such as a folder or a readme. The
     ///   loader wouldn't read it, and `mods/` is the launcher's.
@@ -47,6 +53,15 @@ pub struct Entry<P> {
     pub optional: bool,
 }
 
+/// A file of a project on CurseForge, as a CurseForge pack names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    pub project: ModKey,
+    pub file: VersionId,
+    /// The pack lets the player go without it.
+    pub optional: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Origin {
     /// To be downloaded from any of these, in order.
@@ -59,10 +74,12 @@ pub enum Origin {
 pub enum Error {
     #[error("not a readable pack: {0}")]
     Zip(#[from] ZipError),
-    #[error("it has no modrinth.index.json")]
+    #[error("it has neither a modrinth.index.json nor a manifest.json")]
     NoIndex,
     #[error("modrinth.index.json: {0}")]
     Index(String),
+    #[error("manifest.json: {0}")]
+    Manifest(String),
     #[error("its format is version {0}, which this launcher doesn't know")]
     Format(u32),
     #[error("it's for {0:?}, not Minecraft")]
@@ -109,7 +126,7 @@ impl Error {
 }
 
 /// Raised when packs are read differently, so that they are read again.
-const PACK_FORMAT: u32 = 2;
+const PACK_FORMAT: u32 = 3;
 
 /// What reading a pack came to, as kept in the store.
 #[derive(Serialize, Deserialize)]
@@ -149,7 +166,7 @@ pub fn read_stored(store: &Store, hash: &FileHash, side: Side) -> Result<Pack, E
     }
     let path = store.path(hash);
     let file = File::open(&path).map_err(|source| sunset_store::Error::File { path, source })?;
-    let read = read_mrpack(BufReader::new(file), store, side);
+    let read = read_pack(BufReader::new(file), store, side);
     let kind = kind(side);
     match &read {
         Ok(pack) => store.keep_derived(kind, hash, PACK_FORMAT, &Kept::Read(pack)),
@@ -159,6 +176,19 @@ pub fn read_stored(store: &Store, hash: &FileHash, side: Side) -> Result<Pack, E
         Err(_) => {}
     }
     read
+}
+
+/// Reads a pack of either kind for one side, as [`read_mrpack`] or
+/// [`read_curseforge`] does, by the index it has.
+pub fn read_pack(file: impl Read + Seek, store: &Store, side: Side) -> Result<Pack, Error> {
+    let mut zip = ZipArchive::new(file)?;
+    if zip.index_for_name(mrpack::INDEX).is_some() {
+        return mrpack::read_from(&mut zip, store, side, MAX_UNPACKED);
+    }
+    if zip.index_for_name(curseforge::MANIFEST).is_some() {
+        return curseforge::read_from(&mut zip, store, side, MAX_UNPACKED);
+    }
+    Err(Error::NoIndex)
 }
 
 /// Where in `meta/` what packs say for a side is kept.

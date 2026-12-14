@@ -367,8 +367,9 @@ Supported from v0.1, alongside Modrinth.
   one, a mod's is taken first, then a resource pack's, a shader pack's and a
   modpack's.
 - **Packs.** CurseForge modpacks use a zip with `manifest.json` and an
-  `overrides` folder, not `.mrpack`. Both formats feed the same pack-update
-  logic.
+  `overrides` folder, not `.mrpack`. Both are read into the same model and feed
+  the same pack-update logic (ARCHITECTURE.md, Reading packs). A pack version
+  has no number until it's read: it goes by what its author called the file.
 
 ## GUI: `ossteam-ui`
 
