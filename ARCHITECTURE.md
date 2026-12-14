@@ -143,7 +143,9 @@ again if they differ. A stamp less than about 2 seconds old is never recorded, a
 a later write could still get the same time, so a new file is hashed until it's
 that old. A program that writes to a file and restores its time isn't noticed. A
 damaged file is downloaded again, or reported if it's a local jar, which nothing
-else has a copy of. It is left in the store until a good one replaces it.
+else has a copy of. It is left in the store until a good one replaces it. A
+full check (`Store::verify`) reads the file whatever its stamp says, and one it
+finds damaged loses its recorded stamp, so it's read until it's replaced.
 
 ### Assembling `mods/`
 
@@ -900,7 +902,11 @@ The **Java runtime** (`sunset-launch`):
    that are there: a running game may be using them. A version is refused if Mojang makes no LWJGL
    natives for the platform; replacing them comes after v0.1.
    Files already on disk were checked before they got their names, so at a launch
-   only their presence and size are, and a later `sunset repair` reads all of them.
+   only their presence and size are. A full check (`Check::Full`, for `sunset
+   repair`) reads all of them: each download is compared with its checksum, and
+   natives and a bundled server's jars with what is in the jars they come from.
+   What isn't as it should be is replaced; a file that can't be (Windows won't
+   replace one in use) is reported, and the rest are carried on with.
    The version JSON, asset index and log configuration are compared with their
    SHA-1 each time: Mojang changes those without renaming them, as it did with the
    log configuration against Log4Shell. What a crashed launcher left half-written is

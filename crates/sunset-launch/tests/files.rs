@@ -35,6 +35,56 @@ fn downloads_what_is_missing_and_only_that() {
 }
 
 #[test]
+fn a_full_check_reads_everything() {
+    let t = Test::new();
+    run(&t).0.unwrap();
+    t.server.asked();
+    let game = t.game();
+    let (found, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    found.unwrap();
+    assert!(seen.steps.is_empty() && seen.damaged.is_empty());
+    assert_eq!(seen.checked, [(Step::Version, 1), (Step::Game, 2), (Step::Game, 2)]);
+
+    // The same size as before, so only reading it tells.
+    let client = t.folder.client(&"26.9".parse().unwrap());
+    let size = fs::metadata(&client).unwrap().len() as usize;
+    fs::write(&client, vec![b'x'; size]).unwrap();
+    let (found, seen) = prepare(|ctx| game.prepare(ctx));
+    assert!(found.is_ok() && seen.is_empty(), "not read");
+    let (found, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    found.unwrap();
+    assert_eq!(seen.steps, [(Step::Game, 1)]);
+    assert_eq!(seen.damaged, std::slice::from_ref(&client));
+    assert_eq!(t.server.asked(), ["/client.jar"]);
+    assert_ne!(fs::read(&client).unwrap(), vec![b'x'; size]);
+}
+
+#[test]
+fn a_full_check_carries_on_past_what_it_can_not_replace() {
+    let t = Test::new();
+    run(&t).0.unwrap();
+    t.server.asked();
+    // Where the client goes is a folder with something in it, which no file
+    // can be renamed over, as Windows won't over a file in use.
+    let client = t.folder.client(&"26.9".parse().unwrap());
+    fs::remove_file(&client).unwrap();
+    fs::create_dir_all(client.join("x")).unwrap();
+    let library = t.folder.path().join("libraries/org/lwjgl/lwjgl/3/lwjgl-3-natives-linux.jar");
+    let size = fs::metadata(&library).unwrap().len() as usize;
+    fs::write(&library, vec![b'x'; size]).unwrap();
+    let game = t.game();
+    let (found, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    found.unwrap();
+    assert_eq!(seen.damaged, [client.clone(), library.clone()]);
+    assert_eq!(seen.unreplaced, std::slice::from_ref(&client));
+    assert_ne!(fs::read(&library).unwrap(), vec![b'x'; size], "replaced all the same");
+
+    // Without a full check, that stops it.
+    let (found, _) = prepare(|ctx| game.prepare(ctx));
+    assert!(matches!(found, Err(LaunchError::Download(_))), "{found:?}");
+}
+
+#[test]
 fn what_changes_without_a_new_name_is_replaced() {
     let mut t = Test::new();
     run(&t).0.unwrap();
@@ -96,7 +146,8 @@ fn cancelling_stops_it_even_when_nothing_is_missing() {
     run(&t).0.unwrap();
     let (net, cancel) = (Client::new(Config::default()), Cancel::new());
     cancel.cancel();
-    let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut |_| {} };
+    let check = Check::Quick;
+    let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut |_| {}, check };
     let error = t.game().prepare(&mut ctx).unwrap_err();
     let cancelled = LaunchError::Download(BatchError { index: None, error: Error::Cancelled });
     assert_eq!(error.to_string(), cancelled.to_string());

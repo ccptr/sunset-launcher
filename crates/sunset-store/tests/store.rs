@@ -255,6 +255,25 @@ fn check_reads_only_what_changed() {
     assert_eq!(store.check(&h).unwrap(), Health::Damaged);
 }
 
+#[test]
+fn verify_reads_whatever_the_stamp_says() {
+    let dir = Dir::new("verify");
+    let store = dir.store();
+    let h = store.import(&dir.file("a", b"hello")).unwrap();
+    assert_eq!(store.verify(&hash(b"no")).unwrap(), Health::Missing);
+    let path = store.path(&h);
+    age(&path, 10);
+    let time = modified(&path);
+    assert_eq!(store.verify(&h).unwrap(), Health::Good);
+    overwrite(&path, 0, b"J");
+    set_modified(&path, time);
+    assert_eq!(store.check(&h).unwrap(), Health::Good, "the stamp is the one recorded");
+    assert_eq!(store.verify(&h).unwrap(), Health::Damaged);
+    assert_eq!(store.check(&h).unwrap(), Health::Damaged, "its stamp isn't trusted any more");
+    store.import(&dir.file("a", b"hello")).unwrap();
+    assert_eq!(store.verify(&h).unwrap(), Health::Good);
+}
+
 /// What was written to just now may be written to again at the same time.
 #[test]
 fn check_trusts_no_recent_time() {

@@ -14,11 +14,12 @@ use sunset_types::{JavaSpec, Number, Side};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
-use crate::file::{error, write};
+use crate::context::exists;
+use crate::file::{error, has, write};
 use crate::jvm::{NAME, SERVER_ONLY_CONSOLE, user_jvm};
 use crate::runtime::nobody;
 use crate::template::Template;
-use crate::{GameFiles, Java, LaunchCtx, LaunchError, Prepared};
+use crate::{Check, GameFiles, Java, LaunchCtx, LaunchError, Prepared};
 
 /// Mojang's server jar, as Mojang serves it.
 pub const SERVER_JAR: &str = "server.jar";
@@ -143,11 +144,20 @@ impl GameFiles {
 
 impl ServerFolder {
     /// Puts it all into `folder`, with start scripts that say the server is
-    /// `about`: what isn't there as it should be. `fresh` is for jars of
-    /// another version, or that nobody knows the version of: then what Mojang's
-    /// jar unpacked, and the loader's files, are removed first, so that nothing
-    /// of an older version is left. What is replaced is replaced whole.
-    pub fn place(&self, folder: &Path, about: &str, fresh: bool) -> Result<(), LaunchError> {
+    /// `about`: what isn't there as it should be. A copied jar is compared with
+    /// where it's from by its size, or with [`Check::Full`] all of it, and what
+    /// the launcher makes by all of it. `fresh` is for jars of another version,
+    /// or that nobody knows the version of: then what Mojang's jar unpacked, and
+    /// the loader's files, are removed first, so that nothing of an older
+    /// version is left. What is replaced is replaced whole. Gives back what was
+    /// there, but not as it should be, and was replaced.
+    pub fn place(
+        &self,
+        folder: &Path,
+        about: &str,
+        fresh: bool,
+        check: Check,
+    ) -> Result<Vec<PathBuf>, LaunchError> {
         if fresh {
             for name in UNPACKED {
                 let path = folder.join(name);
@@ -164,15 +174,28 @@ impl ServerFolder {
                 }
             }
         }
+        let mut replaced = Vec::new();
         for (from, inside) in &self.files {
             let to = below(folder, inside);
             let size = fs::metadata(from).map_err(error(from))?.len();
             // A jar of the version is always the same size, and one of another
             // was removed above.
-            if fresh || !fs::metadata(&to).is_ok_and(|f| f.is_file() && f.len() == size) {
-                let file = File::open(from).map_err(error(from))?;
-                write(file, size, &to).map_err(error(&to))?;
+            let good = !fresh
+                && fs::metadata(&to).is_ok_and(|f| f.is_file() && f.len() == size)
+                && match check {
+                    Check::Quick => true,
+                    Check::Full => {
+                        has(File::open(from).map_err(error(from))?, &to).map_err(error(from))?
+                    }
+                };
+            if good {
+                continue;
             }
+            if exists(&to) {
+                replaced.push(to.clone());
+            }
+            let file = File::open(from).map_err(error(from))?;
+            write(file, size, &to).map_err(error(&to))?;
         }
         let scripts = [
             ("start.sh".to_owned(), self.start_sh(about).into_bytes()),
@@ -183,9 +206,13 @@ impl ServerFolder {
             if fs::read(&to).is_ok_and(|there| there == *contents) {
                 continue;
             }
+            if exists(&to) {
+                replaced.push(to.clone());
+            }
             write(Cursor::new(contents), contents.len() as u64, &to).map_err(error(&to))?;
         }
-        executable(&folder.join("start.sh"))
+        executable(&folder.join("start.sh"))?;
+        Ok(replaced)
     }
 
     /// Run by the launcher, as the scripts run it: in `folder`, where it was

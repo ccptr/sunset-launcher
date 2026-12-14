@@ -6,7 +6,6 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use sunset_mojang::{FilePath, JavaBuild, JavaEntry, JavaFiles, JavaIndex, JavaVersion, Platform};
-use sunset_net::Download;
 
 use crate::file::{self, error, read};
 use crate::{LaunchCtx, LaunchError, Step};
@@ -88,10 +87,10 @@ fn install(
 ) -> Result<Option<PathBuf>, LaunchError> {
     let name = build.manifest.sha1.to_string();
     let list = folder.join(format!("{name}.json"));
-    ctx.fetch(Step::Java, vec![build.manifest.download(list.clone())], Download::is_intact)?;
+    ctx.fetch(Step::Java, vec![build.manifest.download(list.clone())], true)?;
     let files = JavaFiles::parse(&read(&list)?)?;
     let folder = folder.join(name);
-    ctx.fetch(Step::Java, files.downloads(&folder), Download::is_there)?;
+    ctx.fetch(Step::Java, files.downloads(&folder), false)?;
     for (path, entry) in files.iter() {
         place(&folder, path, entry)?;
     }

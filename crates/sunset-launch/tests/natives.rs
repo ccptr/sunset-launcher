@@ -99,6 +99,19 @@ fn only_what_is_missing_or_cut_off_is_written() {
 }
 
 #[test]
+fn a_full_check_reads_them() {
+    let t = old(&[], &jar(&[("a.so", "aaa"), ("b.so", "bbb")]));
+    let natives = run(&t).unwrap().natives.unwrap();
+    fs::write(natives.join("a.so"), "AAA").unwrap();
+    let game = t.game();
+    let (found, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    found.unwrap();
+    assert_eq!(seen.damaged, [natives.join("a.so")]);
+    let read = |name: &str| fs::read_to_string(natives.join(name)).unwrap();
+    assert_eq!([read("a.so"), read("b.so")], ["aaa", "bbb"]);
+}
+
+#[test]
 fn nothing_is_written_elsewhere() {
     for name in ["../x.so", "a/../../x.so", "/x.so", "C:/x.so", "a\\x.so"] {
         let t = old(&[], &jar(&[(name, "x")]));

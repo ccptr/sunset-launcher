@@ -78,6 +78,13 @@ fn a_bundled_server_is_unpacked_once() {
     assert_eq!(again.unwrap().server.unwrap(), jars);
     assert!(steps.is_empty() && t.server.asked().is_empty(), "works without a network");
     assert_eq!(fs::metadata(&expected[0]).unwrap().modified().unwrap(), modified, "left alone");
+
+    // Read whole, what was written to with its size kept is unpacked again.
+    fs::write(&expected[1], b"LIBRARY").unwrap();
+    let (again, seen) = prepare_with(Check::Full, |ctx| game.prepare(ctx));
+    again.unwrap();
+    assert_eq!(seen.damaged, [expected[1].clone()]);
+    assert_eq!(fs::read(&expected[1]).unwrap(), b"library");
 }
 
 #[test]
@@ -284,7 +291,8 @@ fn a_server_in_a_folder_of_its_own() {
     fs::create_dir_all(to.join("versions/26.8")).unwrap();
     fs::write(to.join("versions/26.8/server-26.8.jar"), "unpacked by an older one").unwrap();
     fs::write(to.join("world.txt"), "the server's").unwrap();
-    folder.place(&to, "Minecraft 26.9", true).unwrap();
+    let replaced = folder.place(&to, "Minecraft 26.9", true, Check::Quick).unwrap();
+    assert!(replaced.is_empty(), "{replaced:?}");
     assert!(!to.join("versions").exists(), "what an older jar unpacked is gone");
     assert_eq!(fs::read_to_string(to.join("world.txt")).unwrap(), "the server's");
     assert_eq!(fs::read(to.join(SERVER_JAR)).unwrap(), bundle(LIBRARY));
@@ -301,9 +309,20 @@ fn a_server_in_a_folder_of_its_own() {
     // What is there as it should be is left alone; what isn't, is put back.
     fs::create_dir_all(to.join("versions/26.9")).unwrap();
     fs::remove_file(to.join(loader_path)).unwrap();
-    folder.place(&to, "Minecraft 26.9", false).unwrap();
+    folder.place(&to, "Minecraft 26.9", false, Check::Quick).unwrap();
     assert!(to.join("versions/26.9").is_dir());
     assert!(to.join(loader_path).is_file());
+
+    // A jar written to with its size kept is only noticed by reading it, which
+    // what the launcher makes always is.
+    let server_jar = fs::read(to.join(SERVER_JAR)).unwrap();
+    fs::write(to.join(SERVER_JAR), vec![b'x'; server_jar.len()]).unwrap();
+    fs::write(to.join("start.sh"), "#!/bin/sh\n").unwrap();
+    let replaced = folder.place(&to, "Minecraft 26.9", false, Check::Quick).unwrap();
+    assert_eq!(replaced, [to.join("start.sh")]);
+    let replaced = folder.place(&to, "Minecraft 26.9", false, Check::Full).unwrap();
+    assert_eq!(replaced, [to.join(SERVER_JAR)]);
+    assert_eq!(fs::read(to.join(SERVER_JAR)).unwrap(), server_jar);
 }
 
 #[test]

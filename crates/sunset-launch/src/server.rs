@@ -4,7 +4,7 @@
 //! unpacked once per version instead, so that a loader can start the server
 //! itself and nothing lands among the server's own files.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -13,8 +13,8 @@ use sunset_types::FileName;
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use crate::LaunchError;
-use crate::file::write;
+use crate::file::{Unpack, unpack};
+use crate::{LaunchCtx, LaunchError};
 
 /// Longest list that is read. Real ones have less than 10 KiB.
 const MAX_LIST: u64 = 1 << 20;
@@ -27,8 +27,13 @@ pub struct ServerJars {
 }
 
 /// Unpacks the server, if it's a bundle. What is there already with the right
-/// size is left alone: a running server may be using it.
-pub fn prepare(id: &FileName, folder: &Folder) -> Result<ServerJars, LaunchError> {
+/// size is left alone, unless `ctx` says to read it and it differs: a running
+/// server may be using it.
+pub fn prepare(
+    id: &FileName,
+    folder: &Folder,
+    ctx: &mut LaunchCtx,
+) -> Result<ServerJars, LaunchError> {
     let jar = folder.server(id);
     let bad = |problem: String| LaunchError::Server { jar: jar.clone(), problem };
     let file = File::open(&jar).map_err(|e| bad(e.to_string()))?;
@@ -58,12 +63,13 @@ pub fn prepare(id: &FileName, folder: &Folder) -> Result<ServerJars, LaunchError
             let path = FilePath::try_from(path.to_owned()).map_err(|e| bad(e.to_string()))?;
             let name = format!("META-INF/{kind}/{path}");
             let target = path.below(&to.join(kind));
-            let entry = zip.by_name(&name).map_err(|e| bad(format!("{name}: {e}")))?;
-            let size = entry.size();
-            if !fs::metadata(&target).is_ok_and(|f| f.is_file() && f.len() == size) {
-                write(entry, size, &target)
-                    .map_err(|source| LaunchError::File { path: target.clone(), source })?;
-            }
+            let index = zip.index_for_name(&name);
+            let index = index.ok_or_else(|| bad(format!("{name}: {}", ZipError::FileNotFound)))?;
+            ctx.stop_if_cancelled()?;
+            unpack(&mut zip, index, &target, ctx).map_err(|e| match e {
+                Unpack::Zip(e) => bad(format!("{name}: {e}")),
+                Unpack::File(path, source) => LaunchError::File { path, source },
+            })?;
             classpath.push(target);
         }
     }

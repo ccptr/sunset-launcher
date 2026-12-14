@@ -10,7 +10,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sunset_instance::Claim;
-use sunset_launch::ServerFolder;
+use sunset_launch::{Check, ServerFolder};
 use sunset_types::{FORMAT, GameVersionId, Loader, Lock, LockedLoader, Side, Spec};
 
 use crate::Launcher;
@@ -87,7 +87,7 @@ pub(crate) fn place(
             _ => {}
         }
     }
-    server.place(folder, &about(lock), fresh)?;
+    server.place(folder, &about(lock), fresh, Check::Quick)?;
     if fresh {
         let text = toml::to_string(&wanted).expect("a record can be written");
         fs::create_dir_all(own).map_err(file)?;

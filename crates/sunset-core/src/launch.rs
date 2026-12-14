@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use sunset_auth::{Accounts, AuthError, Services};
 use sunset_instance::Claim;
-use sunset_launch::{GameFiles, Java, JavaRuntime, LaunchCtx, LaunchEvent, Line, Runtime, Session};
+use sunset_launch::{
+    Check, GameFiles, Java, JavaRuntime, LaunchCtx, LaunchEvent, Line, Runtime, Session,
+};
 use sunset_loader::LoaderError;
 use sunset_mojang::{Folder, Platform};
 use sunset_net::Event as NetEvent;
@@ -362,10 +364,13 @@ pub(crate) fn prepare<T>(
             done += 1;
             ctx.send(EventKind::Progress { done, of });
         }
-        LaunchEvent::Download(_) => {}
+        LaunchEvent::Download(_)
+        | LaunchEvent::Checking { .. }
+        | LaunchEvent::Damaged { .. }
+        | LaunchEvent::Unreplaced { .. } => {}
     };
-    let mut launch_ctx =
-        LaunchCtx { net: launcher.net(), cancel: ctx.cancel(), on_event: &mut on_event };
+    let (net, cancel) = (launcher.net(), ctx.cancel());
+    let mut launch_ctx = LaunchCtx { net, cancel, on_event: &mut on_event, check: Check::Quick };
     match work(&mut launch_ctx) {
         Err(_) if ctx.cancel().is_cancelled() => Err(LaunchError::Cancelled),
         prepared => Ok(prepared?),

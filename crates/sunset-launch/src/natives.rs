@@ -10,15 +10,17 @@ use sunset_mojang::{BadPath, FilePath, Folder, Native, Platform, VersionInfo};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use crate::LaunchError;
-use crate::file::{error, write};
+use crate::file::{Unpack, error, unpack};
+use crate::{LaunchCtx, LaunchError};
 
 /// Where they are, or `None` if the version has none to extract. Those that are
-/// there already are left alone: a running game may be using them.
+/// there already are left alone, unless `ctx` says to read them and they differ:
+/// a running game may be using them.
 pub fn prepare(
     version: &VersionInfo,
     platform: &Platform,
     folder: &Folder,
+    ctx: &mut LaunchCtx,
 ) -> Result<Option<PathBuf>, LaunchError> {
     let natives = version.libraries(platform).natives;
     if natives.is_empty() {
@@ -27,8 +29,9 @@ pub fn prepare(
     let to = folder.natives(&version.id, platform);
     fs::create_dir_all(&to).map_err(error(&to))?;
     for native in &natives {
+        ctx.stop_if_cancelled()?;
         let jar = native.file.place(folder);
-        extract(&jar, native, &to).map_err(|e| match e {
+        extract(&jar, native, &to, ctx).map_err(|e| match e {
             Extract::File(path, source) => LaunchError::File { path, source },
             Extract::Zip(source) => LaunchError::Natives { jar, source },
             Extract::Path(source) => LaunchError::NativesPath { jar, source },
@@ -43,7 +46,7 @@ enum Extract {
     Path(BadPath),
 }
 
-fn extract(jar: &Path, native: &Native, to: &Path) -> Result<(), Extract> {
+fn extract(jar: &Path, native: &Native, to: &Path, ctx: &mut LaunchCtx) -> Result<(), Extract> {
     let file = File::open(jar).map_err(|e| Extract::File(jar.to_owned(), e))?;
     let mut zip = ZipArchive::new(file).map_err(Extract::Zip)?;
     for index in 0..zip.len() {
@@ -52,12 +55,12 @@ fn extract(jar: &Path, native: &Native, to: &Path) -> Result<(), Extract> {
         if entry.is_dir() || native.exclude.iter().any(|start| name.starts_with(start)) {
             continue;
         }
+        drop(entry);
         let path = FilePath::try_from(name).map_err(Extract::Path)?.below(to);
-        let size = entry.size();
-        if fs::metadata(&path).is_ok_and(|f| f.is_file() && f.len() == size) {
-            continue;
-        }
-        write(entry, size, &path).map_err(|e| Extract::File(path, e))?;
+        unpack(&mut zip, index, &path, ctx).map_err(|e| match e {
+            Unpack::Zip(e) => Extract::Zip(e),
+            Unpack::File(path, e) => Extract::File(path, e),
+        })?;
     }
     Ok(())
 }

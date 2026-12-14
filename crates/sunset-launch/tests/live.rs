@@ -79,17 +79,30 @@ fn prepare(runtime: &JavaRuntime, net: &Client) -> Prepared {
             println!("{step:?}: {files} files, {} MiB", bytes >> 20);
         }
         LaunchEvent::Download(sunset_net::Event::Retrying { error, .. }) => println!("{error}"),
-        LaunchEvent::Download(_) => {}
+        LaunchEvent::Download(_) | LaunchEvent::Checking { .. } => {}
+        event => panic!("{event:?}"),
     };
-    let mut ctx = LaunchCtx { net, cancel: &cancel, on_event: &mut on_event };
+    let check = Check::Quick;
+    let mut ctx = LaunchCtx { net, cancel: &cancel, on_event: &mut on_event, check };
     let prepared = runtime.prepare(&mut ctx).unwrap();
 
     // Once everything is there, checking it doesn't take long.
     let start = Instant::now();
     let mut none = |event| panic!("{event:?}, though everything is there");
-    let mut ctx = LaunchCtx { net, cancel: &cancel, on_event: &mut none };
+    let mut ctx = LaunchCtx { net, cancel: &cancel, on_event: &mut none, check };
     assert_eq!(runtime.prepare(&mut ctx).unwrap(), prepared);
     println!("Checked {} in {:?}", runtime.files.entry.id, start.elapsed());
+
+    // Reading all of it finds nothing wrong either.
+    let start = Instant::now();
+    let mut only_reading = |event| match event {
+        LaunchEvent::Checking { .. } => {}
+        event => panic!("{event:?}, though everything is as it should be"),
+    };
+    let check = Check::Full;
+    let mut ctx = LaunchCtx { net, cancel: &cancel, on_event: &mut only_reading, check };
+    assert_eq!(runtime.prepare(&mut ctx).unwrap(), prepared);
+    println!("Read all of {} in {:?}", runtime.files.entry.id, start.elapsed());
     prepared
 }
 
@@ -181,14 +194,15 @@ fn starts_a_server_folder() {
     let fabric = runtime.files.profile.is_some();
     let cancel = Cancel::new();
     let mut quiet = |_| {};
-    let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut quiet };
+    let check = Check::Quick;
+    let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut quiet, check };
     let server = runtime.files.server_folder(&Default::default(), &mut ctx).unwrap();
     let version = runtime.files.prepare(&mut ctx).unwrap().version;
     let platform = &runtime.files.platform;
     let java = runtime.java.prepare(&mut ctx, platform, &version.java_version).unwrap();
 
     let _ = fs::remove_dir_all(&folder);
-    server.place(&folder, &format!("Minecraft {}", version.id), true).unwrap();
+    server.place(&folder, &format!("Minecraft {}", version.id), true, check).unwrap();
     let mut command = if cfg!(windows) {
         let mut command = Command::new("cmd");
         command.arg("/c").arg(folder.join("start.bat"));

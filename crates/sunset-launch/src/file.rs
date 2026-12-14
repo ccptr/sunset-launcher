@@ -6,7 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 use std::{fs, io};
 
-use crate::LaunchError;
+use zip::ZipArchive;
+use zip::result::ZipError;
+
+use crate::context::exists;
+use crate::{Check, LaunchCtx, LaunchError, LaunchEvent, Step};
 
 pub fn error(path: &Path) -> impl FnOnce(io::Error) -> LaunchError {
     move |source| LaunchError::File { path: path.to_owned(), source }
@@ -72,4 +76,72 @@ fn try_write(contents: impl Read, size: u64, part: &Path) -> io::Result<()> {
     }
     // On disk before it gets its name, so a name never stands for half a file.
     file.sync_all()
+}
+
+/// Why an entry of a jar couldn't be unpacked.
+pub enum Unpack {
+    /// The jar can't be read.
+    Zip(ZipError),
+    /// Where it goes can't be written to.
+    File(PathBuf, io::Error),
+}
+
+/// Unpacks entry `index` of `zip` to `path`, unless it's there already: with
+/// the right size, or with [`Check::Full`], the same contents. What is there
+/// otherwise is replaced whole.
+pub fn unpack(
+    zip: &mut ZipArchive<File>,
+    index: usize,
+    path: &Path,
+    ctx: &mut LaunchCtx,
+) -> Result<(), Unpack> {
+    let (size, good) = {
+        let entry = zip.by_index(index).map_err(Unpack::Zip)?;
+        let size = entry.size();
+        let there = fs::metadata(path).is_ok_and(|f| f.is_file() && f.len() == size);
+        let good = match (there, ctx.check) {
+            (false, _) => false,
+            (true, Check::Quick) => true,
+            (true, Check::Full) => has(entry, path).map_err(|e| Unpack::Zip(e.into()))?,
+        };
+        (size, good)
+    };
+    if good {
+        return Ok(());
+    }
+    if exists(path) {
+        ctx.send(LaunchEvent::Damaged { step: Step::Game, path: path.to_owned() });
+    }
+    let entry = zip.by_index(index).map_err(Unpack::Zip)?;
+    match write(entry, size, path) {
+        Ok(()) => Ok(()),
+        Err(e) if ctx.check == Check::Full => {
+            let (step, path, error) = (Step::Game, path.to_owned(), e.to_string());
+            ctx.send(LaunchEvent::Unreplaced { step, path, error });
+            Ok(())
+        }
+        Err(e) => Err(Unpack::File(path.to_owned(), e)),
+    }
+}
+
+/// Whether the file at `path` has what `contents` reads, which is all read
+/// unless they differ. Only `contents`' errors are errors: a file that can't
+/// be read hasn't got them.
+pub fn has(mut contents: impl Read, path: &Path) -> io::Result<bool> {
+    let Ok(mut file) = File::open(path) else { return Ok(false) };
+    let (mut want, mut got) = (vec![0; 64 << 10], vec![0; 64 << 10]);
+    loop {
+        let n = match contents.read(&mut want) {
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if n == 0 {
+            // Then the file has to end too.
+            return Ok(matches!(file.read(&mut got[..1]), Ok(0)));
+        }
+        if file.read_exact(&mut got[..n]).is_err() || want[..n] != got[..n] {
+            return Ok(false);
+        }
+    }
 }

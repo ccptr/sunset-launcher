@@ -108,6 +108,17 @@ impl Store {
     /// the one recorded when it was last found good. A damaged one is left where
     /// it is, as it may be the only copy; downloading it again replaces it.
     pub fn check(&self, hash: &FileHash) -> Result<Health, Error> {
+        self.look(hash, true)
+    }
+
+    /// As [`check`](Self::check), but always reads all of it, whatever its
+    /// stamp says: for what something may have written to while keeping its
+    /// time, or a disk that is failing.
+    pub fn verify(&self, hash: &FileHash) -> Result<Health, Error> {
+        self.look(hash, false)
+    }
+
+    fn look(&self, hash: &FileHash, trust_stamp: bool) -> Result<Health, Error> {
         let path = self.path(hash);
         let before = match fs::metadata(&path) {
             Ok(_) => Stamp::of(&path),
@@ -115,11 +126,17 @@ impl Store {
             Err(e) => return Err(file_error(&path, e)),
         };
         let record = sharded(&self.checked, hash);
-        let recorded = fs::read_to_string(&record).ok().map(Stamp);
-        if before.is_some() && before == recorded {
-            return Ok(Health::Good);
+        if trust_stamp {
+            let recorded = fs::read_to_string(&record).ok().map(Stamp);
+            if before.is_some() && before == recorded {
+                return Ok(Health::Good);
+            }
         }
         if hash_file(&path)? != *hash {
+            if !trust_stamp {
+                // So that `check` reads it too, until a good one replaces it.
+                let _ = fs::remove_file(&record);
+            }
             return Ok(Health::Damaged);
         }
         // Not if it was written to meanwhile.

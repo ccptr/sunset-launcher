@@ -175,18 +175,45 @@ impl Test {
 pub fn prepare<T>(
     f: impl FnOnce(&mut LaunchCtx) -> Result<T, LaunchError>,
 ) -> (Result<T, LaunchError>, Vec<(Step, usize)>) {
+    let (result, seen) = prepare_with(Check::Quick, f);
+    (result, seen.steps)
+}
+
+/// What preparing a launch told.
+#[derive(Debug, Default)]
+pub struct Seen {
+    /// Which steps had files to download, and how many.
+    pub steps: Vec<(Step, usize)>,
+    pub damaged: Vec<PathBuf>,
+    pub unreplaced: Vec<PathBuf>,
+    /// How many files each step read, in turn.
+    pub checked: Vec<(Step, usize)>,
+}
+
+pub fn prepare_with<T>(
+    check: Check,
+    f: impl FnOnce(&mut LaunchCtx) -> Result<T, LaunchError>,
+) -> (Result<T, LaunchError>, Seen) {
     let config = Config { https_only: false, retry_delay: Duration::ZERO, ..Config::default() };
     let (net, cancel) = (Client::new(config), Cancel::new());
-    let (mut steps, mut finished) = (Vec::new(), 0);
+    let (mut seen, mut finished) = (Seen::default(), 0);
     let mut on_event = |event| match event {
-        LaunchEvent::Downloading { step, files, .. } => steps.push((step, files)),
+        LaunchEvent::Downloading { step, files, .. } => seen.steps.push((step, files)),
         LaunchEvent::Download(Event::Finished { .. }) => finished += 1,
         LaunchEvent::Download(_) => {}
+        LaunchEvent::Checking { step, done, of } => {
+            if done == of {
+                seen.checked.push((step, of));
+            }
+        }
+        LaunchEvent::Damaged { path, .. } => seen.damaged.push(path),
+        LaunchEvent::Unreplaced { path, .. } => seen.unreplaced.push(path),
     };
-    let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut on_event };
+    let mut ctx = LaunchCtx { net: &net, cancel: &cancel, on_event: &mut on_event, check };
     let result = f(&mut ctx);
     if result.is_ok() {
-        assert_eq!(finished, steps.iter().map(|(_, files)| files).sum::<usize>());
+        let unreplaced = seen.unreplaced.len();
+        assert_eq!(finished + unreplaced, seen.steps.iter().map(|(_, files)| files).sum::<usize>());
     }
-    (result, steps)
+    (result, seen)
 }

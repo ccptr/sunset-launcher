@@ -21,7 +21,7 @@ use sunset_mojang::{Arch, BadPath, JavaError, Os, VersionError};
 use sunset_net::BatchError;
 use zip::result::ZipError;
 
-pub use context::{LaunchCtx, LaunchEvent, Step};
+pub use context::{Check, LaunchCtx, LaunchEvent, Step};
 pub use files::{Game, GameFiles};
 pub use java::Java;
 pub use jvm::JavaRuntime;

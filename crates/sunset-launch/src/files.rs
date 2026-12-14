@@ -32,30 +32,31 @@ pub struct GameFiles {
 
 impl GameFiles {
     /// Makes sure all of it is on disk. What Mojang changes without renaming it
-    /// is compared with its checksum, the rest only by size: it was checked when
-    /// it was downloaded, and reading all of it would take seconds.
+    /// is compared with its checksum, the rest only by size unless `ctx` says
+    /// [`Check::Full`](crate::Check::Full): it was checked when it was
+    /// downloaded, and reading all of it takes seconds.
     pub fn prepare(&self, ctx: &mut LaunchCtx) -> Result<Game, LaunchError> {
         let mut version = self.version(ctx)?;
         if self.side == Side::Server {
             let jars = version.server_jars(&self.platform, &self.folder)?;
-            ctx.fetch(Step::Game, jars, Download::is_there)?;
-            let server = server::prepare(&version.id, &self.folder)?;
+            ctx.fetch(Step::Game, jars, false)?;
+            let server = server::prepare(&version.id, &self.folder, ctx)?;
             if version.main_class.is_empty() {
                 version.main_class.clone_from(&server.main_class);
             }
             return Ok(Game { version, natives: None, server: Some(server) });
         }
-        ctx.fetch(Step::Game, version.configs(&self.folder), Download::is_intact)?;
-        ctx.fetch(Step::Game, version.jars(&self.platform, &self.folder), Download::is_there)?;
-        ctx.fetch(Step::Assets, self.assets(&version)?, Download::is_there)?;
-        let natives = natives::prepare(&version, &self.platform, &self.folder)?;
+        ctx.fetch(Step::Game, version.configs(&self.folder), true)?;
+        ctx.fetch(Step::Game, version.jars(&self.platform, &self.folder), false)?;
+        ctx.fetch(Step::Assets, self.assets(&version)?, false)?;
+        let natives = natives::prepare(&version, &self.platform, &self.folder, ctx)?;
         Ok(Game { version, natives, server: None })
     }
 
     fn version(&self, ctx: &mut LaunchCtx) -> Result<VersionInfo, LaunchError> {
         let file = self.entry.download(&self.folder);
         let path = file.to.clone();
-        ctx.fetch(Step::Version, vec![file], Download::is_intact)?;
+        ctx.fetch(Step::Version, vec![file], true)?;
         let mut version = VersionInfo::parse(&read(&path)?)?;
         if self.side == Side::Server {
             version.into_server();
