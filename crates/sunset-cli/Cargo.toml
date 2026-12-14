@@ -22,6 +22,7 @@ sunset-instance.workspace = true
 sunset-launch.workspace = true
 sunset-net.workspace = true
 sunset-resolve.workspace = true
+sunset-store.workspace = true
 sunset-types.workspace = true
 
 [lints]

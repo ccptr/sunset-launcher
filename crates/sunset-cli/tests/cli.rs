@@ -168,6 +168,18 @@ fn what_was_never_updated_has_nothing_to_roll_back_to() {
     assert!(f.fails(&["rollback", "nope"]).contains("there is no instance nope"));
 }
 
+#[test]
+fn what_isnt_installed_has_nothing_to_repair() {
+    let f = Folders::new();
+    assert!(f.ok(&["repair"]).contains("There are no instances to repair."));
+    f.ok(&["new", "Fresh"]);
+    let all = f.ok(&["repair", "--check"]);
+    assert!(all.contains("fresh isn't installed yet, so there is nothing to repair."), "{all}");
+    let error = f.fails(&["repair", "fresh"]);
+    assert!(error.contains("fresh can't be repaired: fresh isn't installed yet"), "{error}");
+    assert!(f.fails(&["repair", "nope"]).contains("there is no instance nope"));
+}
+
 /// A server in a folder of its own, named by its path from wherever it's used.
 #[test]
 fn portable_servers_are_paths() {

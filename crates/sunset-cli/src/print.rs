@@ -2,12 +2,15 @@
 //! Results, in words.
 
 use std::fmt::Write;
+use std::path::{Path, PathBuf};
 
 use sunset_core::{
-    Added, Changed, EULA, ExportKind, Exported, LoaderSet, Outcome, Removed, RolledBack, Updated,
+    Added, Changed, EULA, ExportKind, Exported, LoaderSet, Of, Outcome, Removed, Repaired,
+    RolledBack, Updated,
 };
 use sunset_instance::{NotBackedUp, WhySkipped};
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
+use sunset_store::Health;
 use sunset_types::{
     GamePolicy, Loader, LoaderPolicy, LoaderSpec, Lock, PackStatus, Reason, ShadowedBy, Spec,
     Status,
@@ -373,6 +376,91 @@ pub fn exported(id: &str, folder: &str, exported: &Exported, accepted_eula: bool
         }
     }
     text
+}
+
+/// What a repair found, and what it did about it. Paths are shown from the
+/// instance's game folder `game` or the launcher's data folder `data`, if
+/// they're in one.
+pub fn repaired(id: &str, repaired: &Repaired, game: &Path, data: &Path) -> String {
+    let show = |path: &Path| {
+        let short = path.strip_prefix(game).or_else(|_| path.strip_prefix(data));
+        short.unwrap_or(path).display().to_string()
+    };
+    let fix = !repaired.report_only;
+    if repaired.all_good() {
+        return match fix {
+            true => format!("{id} was as it should be."),
+            false => format!("{id} is as it should be."),
+        };
+    }
+    let mut text = match (fix, repaired.is_whole()) {
+        (true, true) => format!("{id} is repaired:"),
+        (true, false) => format!("{id} is only partly repaired:"),
+        (false, _) => format!("{id} isn't as it should be:"),
+    };
+    for file in &repaired.stored {
+        let of = match &file.of {
+            Of::Content(key) => key.to_string(),
+            Of::PackFile(path) => format!("The pack's {path}"),
+        };
+        let health = match file.health {
+            Health::Missing => "missing",
+            _ => "damaged",
+        };
+        let done = match (fix, file.repaired) {
+            (false, _) => "",
+            (true, true) => ", and got back",
+            (true, false) => ", and can't be had again",
+        };
+        let _ = write!(text, "\n  {of}: {health} in the store{done}.");
+    }
+    match &repaired.assembled {
+        Some(assembled) => {
+            let (aside, placed) = match fix {
+                true => ("Set aside, not as placed", "Placed"),
+                false => ("Not as placed, to be set aside", "To be placed"),
+            };
+            list(&mut text, aside, &assembled.set_aside, show);
+            list(&mut text, placed, &assembled.placed, show);
+        }
+        None => text.push_str(
+            "\n  Nothing was placed in mods/ and the other folders, as the store lacks files.",
+        ),
+    }
+    let (damaged, missing) = match fix {
+        true => ("Damaged, and replaced", "Missing, and downloaded"),
+        false => ("Damaged", "Missing"),
+    };
+    let unreplaced: Vec<&PathBuf> = repaired.unreplaced.iter().map(|(path, _)| path).collect();
+    let others = |paths: &[PathBuf]| -> Vec<PathBuf> {
+        paths.iter().filter(|p| !unreplaced.contains(p)).cloned().collect()
+    };
+    list(&mut text, damaged, &others(&repaired.damaged), show);
+    list(&mut text, missing, &others(&repaired.missing), show);
+    for (path, why) in &repaired.unreplaced {
+        let _ = write!(text, "\n  Can't be replaced: {}: {why}", show(path));
+    }
+    if let Some(error) = &repaired.game {
+        let _ = write!(text, "\n  Not all of the game's files and Java could be checked: {error}");
+    }
+    text
+}
+
+/// How many paths are shown before the rest are counted.
+const SHOWN: usize = 10;
+
+/// `paths`, as a line that says what they are, unless there are none.
+fn list(text: &mut String, what: &str, paths: &[PathBuf], show: impl Fn(&Path) -> String) {
+    if paths.is_empty() {
+        return;
+    }
+    let _ = write!(text, "\n  {what}: ");
+    let shown: Vec<String> = paths.iter().take(SHOWN).map(|p| show(p)).collect();
+    text.push_str(&shown.join(", "));
+    if paths.len() > SHOWN {
+        let _ = write!(text, ", and {} more", paths.len() - SHOWN);
+    }
+    text.push('.');
 }
 
 pub fn reason(reason: &Reason) -> String {

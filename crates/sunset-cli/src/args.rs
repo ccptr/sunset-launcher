@@ -52,6 +52,10 @@ pub enum Command {
     /// there. Worlds aren't rolled back, but are backed up first if the game
     /// version changes. Rolling back again goes forward again.
     Rollback(Rollback),
+    /// Read everything instances use, as installed, and put back what isn't as
+    /// it should be: their mods and packs, in the launcher's store and in their
+    /// folders, the game's files, the loader's and Java. It doesn't update them.
+    Repair(Repair),
     /// Let a rolled back instance be updated again.
     Resume {
         /// Its id, or the path to its folder if it has one of its own, as `sunset
@@ -189,6 +193,16 @@ pub struct Update {
     /// before, instead of choosing them in a list. Without a terminal, all are.
     #[arg(long, value_enum, value_name = "WHICH")]
     pub optional: Option<Optional>,
+}
+
+#[derive(Debug, Args)]
+pub struct Repair {
+    /// Their ids, or the paths to their folders if they have folders of their own,
+    /// as `sunset list` shows them. Without any, all it shows that are installed.
+    pub instances: Vec<Target>,
+    /// Only say what isn't as it should be, changing and downloading nothing.
+    #[arg(long)]
+    pub check: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

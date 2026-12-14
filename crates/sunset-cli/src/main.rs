@@ -17,7 +17,7 @@ use clap::Parser;
 use sunset_auth::Accounts;
 use sunset_core::{
     AddError, Chosen, Content, Dirs, ExportError, ExportKind, ExportOptions, LaunchError,
-    LaunchOptions, Launcher, PackError, Player, RolledBack,
+    LaunchOptions, Launcher, PackError, Player, RepairError, RepairOptions, RolledBack,
 };
 use sunset_instance::{Instance, InstanceId};
 use sunset_net::{Client, Config};
@@ -66,6 +66,7 @@ fn run(command: Command, downloads: Option<PathBuf>) -> Result<ExitCode, Fail> {
         Command::Loader(set) => loader(&launcher, set),
         Command::Pack(pack) => self::pack(&launcher, pack),
         Command::Rollback(rollback) => self::rollback(&launcher, rollback),
+        Command::Repair(repair) => self::repair(&launcher, repair),
         Command::Resume { instance } => resume(&launcher, &instance),
         Command::Accounts { action } => accounts::run(&launcher, action),
     }
@@ -292,6 +293,47 @@ fn update(launcher: &Launcher, update: args::Update) -> Result<ExitCode, Fail> {
             Ok(updated) => println!("{}", print::updated(&id, &updated)),
             Err(error) => {
                 eprintln!("error: {id} can't be updated: {error}");
+                failed = true;
+            }
+        }
+    }
+    Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+}
+
+fn repair(launcher: &Launcher, repair: args::Repair) -> Result<ExitCode, Fail> {
+    let every = repair.instances.is_empty();
+    let ids: Vec<InstanceId> = match every {
+        true => all(launcher)?.iter().map(|i| i.id().clone()).collect(),
+        false => repair.instances.iter().map(Target::id).collect::<Result<_, _>>()?,
+    };
+    if ids.is_empty() {
+        println!("There are no instances to repair.");
+    }
+    // One for all, so that what instances share is read once.
+    let options = RepairOptions { report_only: repair.check, ..RepairOptions::default() };
+    let answers = Answers::default();
+    let mut failed = false;
+    // One after another, so that their questions don't mix.
+    for instance in ids {
+        if interrupt::pressed() {
+            break;
+        }
+        let id = typed(&instance);
+        let game = launcher.instances().get(&instance)?.game();
+        let (on_event, events) = events();
+        let job = launcher.repair(instance, options.clone(), on_event);
+        match follow(job, events, &answers)? {
+            Ok(repaired) => {
+                let data = &launcher.dirs().data;
+                println!("{}", print::repaired(&id, &repaired, &game, data));
+                failed |= !repaired.is_whole();
+            }
+            // Asked about them all, one that was never installed has nothing to repair.
+            Err(RepairError::NotInstalled(_)) if every => {
+                println!("{id} isn't installed yet, so there is nothing to repair.");
+            }
+            Err(error) => {
+                eprintln!("error: {id} can't be repaired: {error}");
                 failed = true;
             }
         }

@@ -1079,6 +1079,11 @@ reads the same, and changes and downloads nothing. Repairs of several instances
 share what they've read (`Checked`), so Mojang's files and the store's that
 instances share are read once.
 
+`sunset repair [<instance>…] [--check]` repairs those named, or every installed
+instance, with one `Checked` for them all, one after another. `--check` only
+reports. It fails if anything is still not as it should be afterwards: with
+`--check`, if anything isn't.
+
 ## Jobs and events
 
 A launch in `sunset-core` is one job, which keeps the instance from the moment

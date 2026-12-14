@@ -1228,6 +1228,7 @@ dependencies = [
  "sunset-launch",
  "sunset-net",
  "sunset-resolve",
+ "sunset-store",
  "sunset-types",
 ]
 
