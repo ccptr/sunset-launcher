@@ -459,6 +459,42 @@ fn by_ids() {
 }
 
 #[test]
+fn by_fingerprints() {
+    let mut matches: Value = serde_json::from_str(fixture!("fingerprints")).unwrap();
+    // One that wasn't asked about isn't looked up.
+    let mut other = matches["data"]["exactMatches"][0].clone();
+    other["file"]["id"] = json!(1);
+    other["file"]["fileFingerprint"] = json!(7);
+    matches["data"]["exactMatches"].as_array_mut().unwrap().push(other);
+    let matches: &'static str = matches.to_string().leak();
+    let projects: Value = serde_json::from_str(fixture!("fabric-api")).unwrap();
+    let projects: &'static str = json!({"data": [projects["data"]]}).to_string().leak();
+    let files: Value = serde_json::from_str(fixture!("fabric-api-files")).unwrap();
+    let files: &'static str = json!({"data": files["data"]}).to_string().leak();
+    let server = Server::routes(&[
+        ("/fingerprints/432", matches),
+        ("/mods/files", files),
+        ("/mods", projects),
+    ]);
+
+    let found = server.api().versions_by_fingerprint(&[3830182043, 12345, 12345]).unwrap();
+    assert_eq!(found.keys().collect::<Vec<_>>(), [&3830182043]);
+    let v = &found[&3830182043];
+    assert_eq!((&v.project, v.version.id.as_str()), (&cf("306612"), "10273171"));
+    // As the file says, not as the match does: it's out of date.
+    assert!(!v.version.manual_download);
+    let requests = server.requests();
+    assert_eq!(requests[0].body, r#"{"fingerprints":[12345,3830182043]}"#);
+    assert_eq!(requests[1].body, r#"{"fileIds":[10273171]}"#);
+    assert_eq!(requests.len(), 3);
+
+    let none = r#"{"data": {"isCacheBuilt": true, "exactMatches": null}}"#;
+    let server = Server::routes(&[("/fingerprints/432", none)]);
+    assert!(server.api().versions_by_fingerprint(&[1]).unwrap().is_empty());
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
 fn searches() {
     let server = Server::routes(&[("/mods/search", fixture!("search"))]);
     let search = Search {
@@ -526,6 +562,12 @@ fn live() {
     let results = api.search(&search).unwrap();
     assert!(results.hits.iter().any(|h| h.project.key == sodium.key));
     assert!(results.total >= 5);
+
+    // Fabric API 0.169.4+26.4.1's jar.
+    let found = api.versions_by_fingerprint(&[3830182043, 1]).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[&3830182043].version.id.as_str(), "10273171");
+    assert_eq!(found[&3830182043].project, cf("306612"));
 }
 
 /// Fabulously Optimized's files, with `Fabric` tags replaced by `tag`.

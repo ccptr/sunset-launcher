@@ -136,6 +136,19 @@ pub(crate) struct File {
     dependencies: Vec<Dependency>,
     #[serde(default)]
     is_server_pack: bool,
+    file_fingerprint: Option<u64>,
+}
+
+/// What `fingerprints` found.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Fingerprints {
+    pub exact_matches: Option<Vec<Match>>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Match {
+    pub file: File,
 }
 
 #[derive(Deserialize)]
@@ -164,6 +177,14 @@ const SHA1: u8 = 1;
 impl File {
     pub fn date(&self) -> Timestamp {
         self.file_date
+    }
+
+    pub fn id(&self) -> VersionId {
+        VersionId::from(self.id.to_string())
+    }
+
+    pub fn fingerprint(&self) -> Option<u32> {
+        self.file_fingerprint.and_then(|f| u32::try_from(f).ok())
     }
 
     /// As a version of `project`. `None` if it can't be used: not public, a

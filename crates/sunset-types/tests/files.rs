@@ -41,6 +41,7 @@ enabled = true
 source = "local"
 file = "{HASH}"
 file-name = "mine.jar"
+track = false
 
 [[resource-pack]]
 source = "curseforge"
@@ -74,6 +75,8 @@ fn spec_reads_and_round_trips() {
     assert_eq!(spec.mods[0], ModSpec::new(ModKey::Modrinth("AANobbMI".into())));
     assert_eq!(spec.mods[1].key, ModKey::Local(Box::new(HASH.parse().unwrap())));
     assert_eq!(spec.mods[1].file_name, Some("mine.jar".parse().unwrap()));
+    assert!(spec.mods[0].track);
+    assert!(!spec.mods[1].track);
     assert_eq!(spec.resource_packs[0].policy, VersionPolicy::Range("0.6.x".parse().unwrap()));
     assert_eq!(spec.java.memory, Some(ByteSize(4 << 30)));
     assert_eq!(spec.updates.at_launch, Some(AtLaunch::Ask));
@@ -117,6 +120,12 @@ fn spec_mistakes_are_explained() {
                 "format = 1\nname = \"a\"\n{game}[[mod]]\nsource = \"modrinth\"\nproject = \"x\"\nfile-name = \"x.jar\""
             ),
             "has a file-name",
+        ),
+        (
+            format!(
+                "format = 1\nname = \"a\"\n{game}[[mod]]\nsource = \"modrinth\"\nproject = \"x\"\ntrack = false"
+            ),
+            "has track",
         ),
         (format!("format = 1\nname = \"a\"\n{game}[java]\nmemory = \"4 MiB\""), "at least 512 MiB"),
         (format!("format = 1\nname = \"a\"\n{game}verson = \"1\""), "unknown field"),

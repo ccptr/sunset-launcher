@@ -355,10 +355,10 @@ Supported from v0.1, alongside Modrinth.
   (`26.4-snapshot`), which isn't taken as any game version.
 - **Identifying files.** CurseForge identifies installed files by a Murmur2
   fingerprint (with whitespace stripped), not by SHA-1 or SHA-512 as Modrinth
-  does. That's only needed to look up the user's own jars, which isn't built
-  for either platform yet; until then the launcher doesn't compute it. Files
-  are downloaded and checked by SHA-1, and stored by SHA-512 as all others; the
-  SHA-1 is kept with it, so the file is found again without downloading it.
+  does. The launcher works it out only to look up the user's own files, once
+  for each file in the store. Files are downloaded and checked by SHA-1, and
+  stored by SHA-512 as all others; the SHA-1 is kept with it, so the file is
+  found again without downloading it.
 - **Adding.** `sunset add` takes `curseforge:<id>` or `curseforge:<slug>` (`cf:`
   for short, as `mr:` is for `modrinth:`), or a project's page on
   curseforge.com. A slug is only unique for one kind, which a page says, and so

@@ -9,7 +9,7 @@ use sunset_instance::{NotBackedUp, World};
 use sunset_net::Cancel;
 use sunset_resolve::Change;
 
-use crate::{ManualDownload, WhenToUpdate};
+use crate::{Identified, ManualDownload, Tracking, WhenToUpdate};
 
 /// Something only the user can decide. The job waits for an answer, which any
 /// copy of the question can give. Once every copy is dropped unanswered, or the
@@ -35,6 +35,9 @@ pub enum Question {
     /// it comes ([`EventKind::PickedUp`](crate::EventKind::PickedUp)), until it
     /// has them all. Answer to stop waiting: then nothing changes.
     Downloads(Ask<Wanted, ()>),
+    /// These files the user added are on Modrinth or CurseForge. Answer with
+    /// which follow their projects there from now on, and are updated.
+    Track(Ask<Vec<Identified>, Tracking>),
 }
 
 /// Files that only a person can download, and where they are looked for.

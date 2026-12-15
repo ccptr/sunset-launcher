@@ -1,0 +1,53 @@
+{
+  "data": {
+    "isCacheBuilt": true,
+    "exactMatches": [
+      {
+        "id": 306612,
+        "file": {
+          "id": 10273171,
+          "gameId": 432,
+          "modId": 306612,
+          "isAvailable": false,
+          "displayName": "[26.4.1-rc-1] Fabric API 0.169.4+26.4.1",
+          "fileName": "fabric-api-0.169.4-26.4.1.jar",
+          "releaseType": 2,
+          "fileStatus": 3,
+          "hashes": [
+            {
+              "value": "c379e935b29226cbc2b2f60d9f9d025baaa2c52b",
+              "algo": 1
+            },
+            {
+              "value": "1e592c864e789f90402dffe04ea470e5",
+              "algo": 2
+            }
+          ],
+          "fileDate": "2026-12-13T12:20:32.05Z",
+          "fileLength": 1839490,
+          "downloadUrl": "https://edge.forgecdn.net/files/10273/171/fabric-api-0.169.4-26.4.1.jar",
+          "gameVersions": [
+            "Client",
+            "Fabric",
+            "Server",
+            "26.4-snapshot",
+            "26.4"
+          ],
+          "dependencies": [],
+          "isServerPack": false,
+          "fileFingerprint": 3830182043
+        }
+      }
+    ],
+    "exactFingerprints": [
+      3830182043
+    ],
+    "partialMatches": [],
+    "partialMatchFingerprints": {},
+    "installedFingerprints": [
+      3830182043,
+      12345
+    ],
+    "unmatchedFingerprints": null
+  }
+}

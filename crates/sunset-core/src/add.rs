@@ -15,6 +15,7 @@ use sunset_types::{
 };
 use zip::ZipArchive;
 
+use crate::identify::{self, Candidate, Identified, Tracking};
 use crate::jobs::{EventKind, JobCtx, Step};
 use crate::{Kind, Launcher, Project, Question};
 
@@ -42,6 +43,10 @@ pub struct Added {
     /// A local jar's: the local jar of the same mod it took the place of, by
     /// its file's name, or its key.
     pub replaces: Option<String>,
+    /// A local file's that a platform has, and that follows its project there
+    /// from now on, as the user chose: what the file is called. `key` and
+    /// `title` are the project's.
+    pub from_file: Option<String>,
 }
 
 /// An instance that was made.
@@ -172,6 +177,7 @@ pub(crate) fn add(
         }
         ctx.send(EventKind::Progress { done: done + 1, of: wanted.len() });
     }
+    let (identified, tracking) = offer(launcher, &spec, &found, ctx)?;
     let mut added = Vec::new();
     claim.edit(|spec| {
         for Found { project, content, loader, local } in found {
@@ -202,12 +208,64 @@ pub(crate) fn add(
                     }
                     let (key, title) = (project.key, project.title);
                     let follows = false;
-                    Added { key, title, content, already, loader: None, follows, replaces }
+                    let from_file = None;
+                    Added {
+                        key,
+                        title,
+                        content,
+                        already,
+                        loader: None,
+                        follows,
+                        replaces,
+                        from_file,
+                    }
                 }
             });
         }
+        identify::apply(spec, &identified, &tracking);
     })?;
+    if let Tracking::Chosen(chosen) = &tracking {
+        for file in identified.into_iter().filter(|f| chosen.contains(&f.local)) {
+            if let Some(a) = added.iter_mut().find(|a| a.key == file.local) {
+                a.from_file = Some(std::mem::replace(&mut a.title, file.project.title));
+                a.key = file.project.key;
+                a.already = false;
+            }
+        }
+    }
     Ok(added)
+}
+
+/// Asks whether the local files in `found` that a platform has follow their
+/// projects there. Each is asked about again, if the user chose before to
+/// keep it as it is: adding it again is how to change that.
+fn offer(
+    launcher: &Launcher,
+    spec: &Spec,
+    found: &[Found],
+    ctx: &JobCtx,
+) -> Result<(Vec<Identified>, Tracking), AddError> {
+    let candidates: Vec<Candidate> = found
+        .iter()
+        .filter(|f| f.local.is_some())
+        .map(|f| Candidate {
+            key: f.project.key.clone(),
+            name: f.project.title.clone(),
+            kind: f.project.kind,
+        })
+        .collect();
+    // Offline, they are added as they are, and the next update asks.
+    let identified = match candidates.is_empty() {
+        true => Vec::new(),
+        false => identify::identify(launcher, spec, &candidates).unwrap_or_default(),
+    };
+    if identified.is_empty() {
+        return Ok((identified, Tracking::Later));
+    }
+    match ctx.ask(identified.clone(), Question::Track) {
+        Some(tracking) => Ok((identified, tracking)),
+        None => Err(AddError::Cancelled),
+    }
 }
 
 /// Minecraft's EULA, which a server's player accepts.
@@ -301,7 +359,8 @@ fn put_pack(spec: &mut Spec, project: Project, loader: Option<Loader>) -> Added 
     if spec.pack.as_ref().is_some_and(|p| p.key == key) {
         let content = Content::Pack;
         let (already, follows) = (true, false);
-        return Added { key, title, content, already, loader: None, follows, replaces: None };
+        let (replaces, from_file) = (None, None);
+        return Added { key, title, content, already, loader: None, follows, replaces, from_file };
     }
     spec.pack = Some(PackSpec {
         key: key.clone(),
@@ -320,7 +379,8 @@ fn put_pack(spec: &mut Spec, project: Project, loader: Option<Loader>) -> Added 
     if let Some(kind) = loader {
         spec.loader = Some(LoaderSpec { kind, policy: LoaderPolicy::Latest, version: None });
     }
-    Added { key, title, content: Content::Pack, already: false, loader, follows, replaces: None }
+    let (content, already, replaces, from_file) = (Content::Pack, false, None, None);
+    Added { key, title, content, already, loader, follows, replaces, from_file }
 }
 
 /// `query` as a local file's path: one ending in `.jar` or `.zip`, or one with

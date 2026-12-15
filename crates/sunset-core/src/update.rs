@@ -14,6 +14,7 @@ use sunset_store::Health;
 use sunset_types::{FileHash, Group, Lock, ModKey, PackStatus, Spec, Status, VersionId};
 
 use crate::catalog::Known;
+use crate::identify::{self, Tracking};
 use crate::jobs::{EventKind, JobCtx, Step};
 use crate::launch::LaunchError;
 use crate::pick_up;
@@ -203,6 +204,17 @@ pub(crate) fn plan(
     }
 
     ctx.send(EventKind::Step(Step::Fetching));
+    let found = identify::identify(launcher, &spec, &identify::candidates(&spec))?;
+    if !found.is_empty() {
+        let Some(tracking) = answer(ctx, ctx.ask(found.clone(), Question::Track))? else {
+            let outcome = Outcome::Unanswered;
+            return Ok(Planned::Done(Updated { imported, recovered, outcome }));
+        };
+        if tracking != Tracking::Later {
+            claim.edit(|spec| identify::apply(spec, &found, &tracking))?;
+            spec = claim.spec()?;
+        }
+    }
     let mut known = Known::fetch(launcher, &spec, lock.as_ref(), ctx.cancel())?;
 
     ctx.send(EventKind::Step(Step::Resolving));

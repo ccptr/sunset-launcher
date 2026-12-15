@@ -83,6 +83,12 @@ pub trait Sources: Send + Sync {
     /// file is the one asked about.
     fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error>;
 
+    /// The versions on CurseForge that files with these fingerprints are
+    /// ([`sunset_curseforge::fingerprint`]), for those it knows. Empty if
+    /// CurseForge isn't asked.
+    fn versions_by_fingerprint(&self, fingerprints: &[u32])
+    -> Result<BTreeMap<u32, Remote>, Error>;
+
     /// Projects on one platform that match, best first. `None` if that
     /// platform isn't asked, or can't be searched.
     fn search(&self, on: Source, search: &Search) -> Result<Option<Found>, Error>;
@@ -388,6 +394,15 @@ impl Sources for Online {
     fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error> {
         let found = self.modrinth.versions_by_hash(hashes)?;
         Ok(found.into_iter().map(|(hash, v)| (hash, remote(v))).collect())
+    }
+
+    fn versions_by_fingerprint(
+        &self,
+        fingerprints: &[u32],
+    ) -> Result<BTreeMap<u32, Remote>, Error> {
+        let Some(cf) = &self.curseforge else { return Ok(BTreeMap::new()) };
+        let found = cf.versions_by_fingerprint(fingerprints)?.into_iter();
+        Ok(found.map(|(fingerprint, v)| (fingerprint, curseforge_remote(v))).collect())
     }
 
     fn search(&self, on: Source, search: &Search) -> Result<Option<Found>, Error> {

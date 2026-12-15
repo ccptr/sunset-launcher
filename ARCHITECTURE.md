@@ -38,7 +38,7 @@ a dependency that only some of the tree needs.
 | `sunset-mojang` | Version manifest, version JSON, library rules, asset indexes, Java runtime manifest | types, net |
 | `sunset-auth` | Microsoft → Xbox Live → XSTS → Minecraft auth, device-code flow, refresh, token storage; Prism Launcher's accounts | types, net |
 | `sunset-modrinth` | Modrinth API v2 client | types, net |
-| `sunset-curseforge` | CurseForge API client, build-time key (Murmur2 fingerprints once jars are looked up) | types, net |
+| `sunset-curseforge` | CurseForge API client, build-time key, Murmur2 fingerprints | types, net |
 | `sunset-loader` | Loader installs as version-JSON patches: Fabric (v0.1), NeoForge (1.0) | types, net, mojang |
 | `sunset-store` | The hash-addressed file store, reading mod metadata out of jars (`fabric.mod.json`, `neoforge.mods.toml`) | types |
 | `sunset-pack` | Reading `.mrpack` and CurseForge pack zips into one pack model | types, store |
@@ -153,10 +153,21 @@ Jars in `mods/` that the launcher didn't place, or that changed since (a mod
 that updates itself), are the user's. Before resolving, `sunset-instance`
 **imports** them: each is copied into the store and added to the user group as
 `source = "local"`, so suspending or shadowing it works like for any other mod.
-It's also looked up by hash on Modrinth and CurseForge, and a match is offered
-as a tracked mod. Without one, its jar metadata alone decides compatibility. The
-jar itself stays where it is for now. One that can't be read, or has no metadata
-for a loader we know, isn't imported, only reported.
+Its jar metadata alone decides compatibility. The jar itself stays where it is
+for now. One that can't be read, or has no metadata for a loader we know, isn't
+imported, only reported.
+
+Every update then looks the spec's local files up (jars, and resource and shader
+packs added by path): on Modrinth by SHA-512, then on CurseForge by its Murmur2
+fingerprint for what Modrinth doesn't know. Those found, of a project the spec
+doesn't follow already, are offered in one question: each chosen follows its
+project from then on, keeping its settings, and the rest get `track = false` and
+aren't asked about again. "Later" (what the CLI answers without a terminal)
+changes nothing, so they're asked about at the next update. `sunset add` with a
+file's path asks the same before adding it, even about one kept before; offline,
+it adds the file as it is. CurseForge's fingerprint lookup is only trusted for
+file ids: what it says of a file can be out of date, so the files are read again
+by id.
 
 If the instance already has that mod, the tracked one wins and the new jar is
 shadowed, so a mod that updates itself doesn't stop following its platform. The
@@ -256,6 +267,7 @@ enabled = true
 source = "local"
 file = "sha512:9f2c…"            # a jar the user dropped in
 file-name = "my-mod.jar"         # what it was called
+# track = false                  # keep it as it is, though a platform has it
 
 [[resource-pack]]                # also [[shader-pack]]; always droppable
 source = "modrinth"

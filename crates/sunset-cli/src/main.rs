@@ -216,7 +216,7 @@ fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
     let id = typed(&instance);
     let (on_event, events) = events();
     let job = launcher.add(instance, add.projects, on_event);
-    let answers = Answers::default();
+    let answers = Answers { track: add.track, ..Answers::default() };
     let added = match follow(job, events, &answers)? {
         Err(error @ AddError::NoLoader { .. }) => {
             return Err(format!("{error}, with `sunset loader {id} fabric`").into());
@@ -236,10 +236,17 @@ fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
         match (added.already, added.content) {
             (true, _) => println!("{} ({what}) was already there.", added.title),
             (false, Content::Pack) => println!("{}", print::pack_added(added)),
-            (false, _) => match &added.replaces {
-                Some(old) => println!("Added {} ({what}), in place of {old}.", added.title),
-                None => println!("Added {} ({what}).", added.title),
-            },
+            (false, _) => {
+                let mut text = format!("Added {} ({what})", added.title);
+                if let Some(file) = &added.from_file {
+                    let on = print::platform(added.key.source());
+                    text += &format!(", following it on {on} rather than keeping {file} as it is");
+                }
+                if let Some(old) = &added.replaces {
+                    text += &format!(", in place of {old}");
+                }
+                println!("{text}.");
+            }
         }
     }
     if added.iter().any(|added| !added.already) {
@@ -469,8 +476,12 @@ fn update(launcher: &Launcher, update: args::Update) -> Result<ExitCode, Fail> {
     if ids.is_empty() {
         println!("There are no instances to update.");
     }
-    let answers =
-        Answers { backups: &update.backups, optional: update.optional, ..Answers::default() };
+    let answers = Answers {
+        backups: &update.backups,
+        optional: update.optional,
+        track: update.track,
+        ..Answers::default()
+    };
     let mut failed = false;
     // One after another, so that their questions don't mix.
     for instance in ids {
@@ -561,6 +572,7 @@ fn launch(launcher: &Launcher, launch: args::Launch) -> Result<ExitCode, Fail> {
         backups: &launch.backups,
         update,
         optional: launch.optional,
+        track: launch.track,
         quiet: launch.quiet,
         ..Answers::default()
     };

@@ -255,6 +255,27 @@ impl Sources for Fake {
         Ok(found.map(|r| (r.version.file.unwrap(), r.clone())).collect())
     }
 
+    fn versions_by_fingerprint(&self, prints: &[u32]) -> Result<BTreeMap<u32, Remote>, Error> {
+        self.offline()?;
+        let now = self.now();
+        if now.no_curseforge {
+            return Ok(BTreeMap::new());
+        }
+        let mut found = BTreeMap::new();
+        let curseforge =
+            now.versions.values().flatten().filter(|r| r.key.source() == Source::CurseForge);
+        for remote in curseforge {
+            let Some(bytes) = remote.file.url.as_ref().and_then(|url| now.files.get(url)) else {
+                continue;
+            };
+            let print = sunset_curseforge::fingerprint(Cursor::new(bytes)).unwrap();
+            if prints.contains(&print) {
+                found.entry(print).or_insert_with(|| remote.clone());
+            }
+        }
+        Ok(found)
+    }
+
     fn download(
         &self,
         downloads: &[Download],

@@ -9,12 +9,13 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use sunset_core::{
-    Ask, Event, EventKind, JobHandle, OptionalFile, Panicked, Question, Step, Wanted, WhenToUpdate,
+    Ask, Event, EventKind, Identified, JobHandle, OptionalFile, Panicked, Question, Step, Tracking,
+    Wanted, WhenToUpdate,
 };
 use sunset_instance::{NotBackedUp, World};
 use sunset_launch::Console;
 
-use crate::args::{Backups, Optional};
+use crate::args::{Backups, Optional, Track};
 use crate::choose::{self, Choice};
 use crate::{interrupt, print};
 
@@ -23,6 +24,7 @@ pub struct Answers<'a> {
     pub backups: &'a Backups,
     pub update: Option<WhenToUpdate>,
     pub optional: Option<Optional>,
+    pub track: Option<Track>,
     /// Minecraft's EULA, for a server that is made.
     pub accept_eula: bool,
     /// Leave out what the game prints.
@@ -33,7 +35,14 @@ impl Default for Answers<'_> {
     fn default() -> Self {
         static BACKUPS: Backups =
             Backups { skip: Vec::new(), skip_backups: false, even_without_backups: false };
-        Self { backups: &BACKUPS, update: None, optional: None, accept_eula: false, quiet: true }
+        Self {
+            backups: &BACKUPS,
+            update: None,
+            optional: None,
+            track: None,
+            accept_eula: false,
+            quiet: true,
+        }
     }
 }
 
@@ -257,6 +266,11 @@ fn ask(screen: &mut Screen, question: Question, answers: &Answers) {
             }
         }
         Question::Downloads(_) => unreachable!("waited for in `follow`"),
+        Question::Track(ask) => {
+            if let Some(tracking) = track(screen, ask.about(), answers.track) {
+                ask.answer(tracking);
+            }
+        }
         Question::Update(ask) => {
             screen.say(&format!("There is an update:\n{}", print::change(ask.about())));
             if let Some(when) = answers.update {
@@ -321,6 +335,72 @@ fn optional(
             None
         }
     }
+}
+
+/// Which of the user's files that a platform has follow their projects, chosen
+/// by `--track`, in a list, or none for now if there is nobody to ask. `None`
+/// if the list was stopped.
+fn track(screen: &mut Screen, files: &[Identified], flag: Option<Track>) -> Option<Tracking> {
+    let list: String = files.iter().map(|f| format!("\n  {}", identified(f))).collect();
+    let (these, them) = match files.len() {
+        1 => ("This file is", "it follows its project"),
+        _ => ("These files are", "they follow their projects"),
+    };
+    match flag {
+        Some(Track::All) => {
+            screen.say(&format!("{these} on a platform, so {them}, as --track all says:{list}"));
+            return Some(Tracking::Chosen(files.iter().map(|f| f.local.clone()).collect()));
+        }
+        Some(Track::None) => {
+            let kept = match files.len() {
+                1 => "it's kept as it is",
+                _ => "they are kept as they are",
+            };
+            screen.say(&format!("{these} on a platform, but {kept}, as --track none says:{list}"));
+            return Some(Tracking::Chosen(Vec::new()));
+        }
+        None => {}
+    }
+    if !choose::can_ask() {
+        screen.say(&format!(
+            "{these} on a platform:{list}\n--track all has them follow their projects there, and \
+             --track none keeps them as they are. Until then they stay as they are, and are \
+             asked about again."
+        ));
+        return Some(Tracking::Later);
+    }
+    screen.clear();
+    let title = format!(
+        "{} on Modrinth or CurseForge. Those ticked follow their projects there from now on, and \
+         are updated; the others stay as they are, and aren't asked about again:",
+        print::count(files.len(), "file of yours is", "files of yours are")
+    );
+    let choices = files.iter().map(|f| Choice { label: identified(f), on: true }).collect();
+    match choose::choose(&title, choices) {
+        Ok(Some(on)) => {
+            let chosen: Vec<_> = files
+                .iter()
+                .zip(&on)
+                .filter(|(_, on)| **on)
+                .map(|(f, _)| f.local.clone())
+                .collect();
+            screen.say(&format!("{} of {} follow their projects now.", chosen.len(), files.len()));
+            Some(Tracking::Chosen(chosen))
+        }
+        Ok(None) => None,
+        Err(error) => {
+            screen.say(&format!(
+                "The list can't be shown ({error}), so they stay as they are for now."
+            ));
+            Some(Tracking::Later)
+        }
+    }
+}
+
+/// `sodium.jar: Sodium on Modrinth (0.6.0)`
+fn identified(file: &Identified) -> String {
+    let on = print::platform(file.project.key.source());
+    format!("{}: {} on {on} ({})", file.name, file.project.title, file.version)
 }
 
 /// Where it goes in the game folder.

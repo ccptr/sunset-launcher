@@ -160,6 +160,12 @@ pub struct Add {
     /// and takes the place of a .jar added before that is the same mod.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
+    /// Whether the files of the user's own that Modrinth or CurseForge has
+    /// follow their projects there (all) or stay as they are (none), instead
+    /// of choosing in a list. Without a terminal, they stay as they are for
+    /// now, and are asked about again.
+    #[arg(long, value_enum, value_name = "WHICH")]
+    pub track: Option<Track>,
 }
 
 #[derive(Debug, Args)]
@@ -339,6 +345,12 @@ pub struct Update {
     /// before, instead of choosing them in a list. Without a terminal, all are.
     #[arg(long, value_enum, value_name = "WHICH")]
     pub optional: Option<Optional>,
+    /// Whether the files of the user's own that Modrinth or CurseForge has
+    /// follow their projects there (all) or stay as they are (none), instead
+    /// of choosing in a list. Without a terminal, they stay as they are for
+    /// now, and are asked about again.
+    #[arg(long, value_enum, value_name = "WHICH")]
+    pub track: Option<Track>,
 }
 
 #[derive(Debug, Args)]
@@ -353,6 +365,12 @@ pub struct Repair {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Optional {
+    All,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Track {
     All,
     None,
 }
@@ -399,6 +417,12 @@ pub struct Launch {
     /// before, instead of choosing them in a list. Without a terminal, all are.
     #[arg(long, value_enum, value_name = "WHICH")]
     pub optional: Option<Optional>,
+    /// Whether the files of the user's own that Modrinth or CurseForge has
+    /// follow their projects there (all) or stay as they are (none), instead
+    /// of choosing in a list. Without a terminal, they stay as they are for
+    /// now, and are asked about again.
+    #[arg(long, value_enum, value_name = "WHICH")]
+    pub track: Option<Track>,
 }
 
 #[derive(Debug, Args)]

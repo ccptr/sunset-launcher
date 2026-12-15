@@ -2,9 +2,10 @@
 //! CurseForge's API for Minecraft: looking up projects and their files, and
 //! searching. Reading only. Every request needs an API key.
 
+mod fingerprint;
 mod raw;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use jiff::Timestamp;
@@ -16,6 +17,7 @@ use sunset_types::{
     FileName, GameVersionId, Loader, ModKey, ModVersion, PackVersion, Sha1Hash, VersionId,
 };
 
+pub use fingerprint::fingerprint;
 pub use raw::Kind;
 
 const API: &str = "https://api.curseforge.com/v1";
@@ -260,19 +262,46 @@ impl CurseForge {
             let found: raw::Many<raw::File> = self.post(&url, &json!({ "fileIds": some }))?;
             files.extend(found.data);
         }
-        let projects: Vec<Project> = self
-            .projects_by_number(files.iter().map(|f| f.mod_id).collect())?
-            .into_iter()
-            .filter_map(raw::Project::read)
-            .collect();
-        let project_of = |f: &raw::File| {
-            projects.iter().find(|p| p.key == ModKey::CurseForge(f.mod_id.to_string()))
-        };
-        let read = |f: raw::File| {
-            let project = project_of(&f)?;
-            f.read(project)
-        };
-        Ok(files.into_iter().filter_map(read).collect())
+        let projects = self.projects_of(&files)?;
+        Ok(files.into_iter().filter_map(|f| read(&projects, f)).collect())
+    }
+
+    /// The files that have these [fingerprints](fingerprint), of any
+    /// projects, by fingerprint. Those CurseForge doesn't know, or the
+    /// launcher can't use, are left out.
+    pub fn versions_by_fingerprint(
+        &self,
+        fingerprints: &[u32],
+    ) -> Result<BTreeMap<u32, Version>, Error> {
+        let wanted: BTreeSet<u32> = fingerprints.iter().copied().collect();
+        let mut ids: Vec<(u32, VersionId)> = Vec::new();
+        for some in wanted.iter().collect::<Vec<_>>().chunks(IDS_AT_ONCE) {
+            let url = format!("{}/fingerprints/{GAME}", self.base);
+            let found: raw::One<raw::Fingerprints> =
+                self.post(&url, &json!({ "fingerprints": some }))?;
+            for file in found.data.exact_matches.unwrap_or_default().into_iter().map(|m| m.file) {
+                if let Some(fingerprint) = file.fingerprint().filter(|f| wanted.contains(f))
+                    // The same file in two projects: the first CurseForge gives.
+                    && !ids.iter().any(|(f, _)| *f == fingerprint)
+                {
+                    ids.push((fingerprint, file.id()));
+                }
+            }
+        }
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        // What it says of the files themselves can be out of date: a file
+        // still under review, long after it was released.
+        let ask: Vec<VersionId> = ids.iter().map(|(_, id)| id.clone()).collect();
+        let mut versions = self.versions_by_id(&ask)?;
+        let mut found = BTreeMap::new();
+        for (fingerprint, id) in ids {
+            if let Some(at) = versions.iter().position(|v| v.version.id == id) {
+                found.insert(fingerprint, versions.swap_remove(at));
+            }
+        }
+        Ok(found)
     }
 
     pub fn search(&self, search: &Search) -> Result<SearchResults, Error> {
@@ -296,6 +325,12 @@ impl CurseForge {
         let page: raw::Page<raw::Project> = self.get(&url)?;
         let hits = page.data.into_iter().filter_map(raw::Project::hit).collect();
         Ok(SearchResults { hits, total: page.pagination.total_count })
+    }
+
+    /// The projects of `files`, that are Minecraft's.
+    fn projects_of(&self, files: &[raw::File]) -> Result<Vec<Project>, Error> {
+        let found = self.projects_by_number(files.iter().map(|f| f.mod_id).collect())?;
+        Ok(found.into_iter().filter_map(raw::Project::read).collect())
     }
 
     fn projects_by_number(&self, ids: BTreeSet<u64>) -> Result<Vec<raw::Project>, Error> {
@@ -323,6 +358,13 @@ impl CurseForge {
             Err(e) => Err(e),
         }
     }
+}
+
+/// As a version of its project, one of `projects`.
+fn read(projects: &[Project], file: raw::File) -> Option<Version> {
+    let key = ModKey::CurseForge(file.mod_id.to_string());
+    let project = projects.iter().find(|p| p.key == key)?;
+    file.read(project)
 }
 
 /// A project's or file's number. Nothing else is put in a URL.

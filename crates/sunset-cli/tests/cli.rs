@@ -33,6 +33,10 @@ impl Folders {
             .env("HOME", self.0.join("home"))
             .env("XDG_DATA_HOME", self.0.join("home/data"))
             .env("APPDATA", self.0.join("home/appdata"))
+            // Whatever would ask a platform finds it unreachable, as offline.
+            .env("ALL_PROXY", "http://127.0.0.1:9")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
             .output()
             .unwrap()
     }

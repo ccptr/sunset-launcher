@@ -85,6 +85,10 @@ pub struct ModSpec {
     pub version: Option<VersionId>,
     pub droppable: Droppable,
     pub enabled: bool,
+    /// A local file's: `false` once the user chose to keep it as it is rather
+    /// than follow its project on a platform that has it. Until then, updates
+    /// look it up, and offer that.
+    pub track: bool,
 }
 
 impl ModSpec {
@@ -96,6 +100,7 @@ impl ModSpec {
             version: None,
             droppable: Droppable::Auto,
             enabled: true,
+            track: true,
         }
     }
 }
@@ -173,6 +178,8 @@ pub enum SpecError {
     LocalFile,
     #[error("only source = \"local\" has a file-name")]
     LocalName,
+    #[error("only source = \"local\" has track")]
+    LocalTrack,
     #[error("source = \"modrinth\" and source = \"curseforge\" need project")]
     NoProject,
     #[error("{0} is listed twice")]
@@ -355,6 +362,8 @@ struct RawMod {
     droppable: Droppable,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     enabled: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    track: bool,
 }
 
 impl TryFrom<RawMod> for ModSpec {
@@ -363,6 +372,9 @@ impl TryFrom<RawMod> for ModSpec {
     fn try_from(raw: RawMod) -> Result<Self, SpecError> {
         if raw.file_name.is_some() && raw.source != Source::Local {
             return Err(SpecError::LocalName);
+        }
+        if !raw.track && raw.source != Source::Local {
+            return Err(SpecError::LocalTrack);
         }
         Ok(Self {
             key: match (raw.source, raw.project, raw.file) {
@@ -377,6 +389,7 @@ impl TryFrom<RawMod> for ModSpec {
             version: raw.version,
             droppable: raw.droppable,
             enabled: raw.enabled,
+            track: raw.track,
         })
     }
 }
@@ -397,6 +410,7 @@ impl From<ModSpec> for RawMod {
             version: spec.version,
             droppable: spec.droppable,
             enabled: spec.enabled,
+            track: spec.track,
         }
     }
 }

@@ -98,11 +98,7 @@ pub fn searched(searched: &Searched, fits: Option<&str>) -> String {
     }
     let mut any = false;
     for (on, found) in &searched.found {
-        let platform = match on {
-            Source::Modrinth => "Modrinth",
-            Source::CurseForge => "CurseForge",
-            Source::Local => "this computer",
-        };
+        let platform = platform(*on);
         let found = match found {
             Ok(found) => found,
             Err(error) => {
@@ -738,6 +734,15 @@ pub fn installed(lock: &Lock) -> String {
         parts.push("held".to_owned());
     }
     parts.join(" · ")
+}
+
+/// Where a project is.
+pub fn platform(on: Source) -> &'static str {
+    match on {
+        Source::Modrinth => "Modrinth",
+        Source::CurseForge => "CurseForge",
+        Source::Local => "this computer",
+    }
 }
 
 #[cfg(test)]
