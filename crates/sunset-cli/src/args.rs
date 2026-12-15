@@ -48,6 +48,10 @@ pub enum Command {
     /// Show an instance's modpack, choose its optional files again, or take it
     /// away. `sunset add` gives an instance a modpack.
     Pack(Pack),
+    /// Delete an instance for good, its worlds and their backups with it. A
+    /// server in a folder of its own only loses the launcher's files, and keeps
+    /// its own. What it would delete is said, and asked about first.
+    Delete(Delete),
     /// Check instances for updates, and make them.
     Update(Update),
     /// Play an instance, or run a server in the foreground, updating it first or
@@ -148,6 +152,16 @@ pub struct Remove {
     /// another needs them, can't be taken off. If one can't be, none are.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct Delete {
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
+    /// Delete it without asking, which is needed without a terminal.
+    #[arg(short, long)]
+    pub yes: bool,
 }
 
 #[derive(Debug, Args)]

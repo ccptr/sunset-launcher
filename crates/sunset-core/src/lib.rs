@@ -260,6 +260,23 @@ impl Launcher {
         })
     }
 
+    /// Deletes an instance for good: its folder, worlds and all, and the
+    /// backups of its worlds. A portable one only loses the launcher's files,
+    /// backups among them, and the server's own stay. The files of the store
+    /// that it used stay there. Once its `instance.toml` is gone, so is the
+    /// instance: what is left of it, if anything couldn't be removed, is
+    /// returned.
+    pub fn delete(
+        &self,
+        id: InstanceId,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Vec<PathBuf>, sunset_instance::Error>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |_| {
+            launcher.instances().get(&id)?.claim(launcher.store())?.delete()
+        })
+    }
+
     /// Reads everything the instance uses, as installed, and replaces what
     /// isn't as it should be (ARCHITECTURE.md, Repairing): the files of the
     /// store that the lock has, what was placed in `game/` from them, the

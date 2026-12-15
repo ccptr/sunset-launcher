@@ -63,6 +63,7 @@ fn run(command: Command, downloads: Option<PathBuf>) -> Result<ExitCode, Fail> {
         Command::Show { instance } => show(&launcher, &instance),
         Command::Add(add) => self::add(&launcher, add),
         Command::Remove(remove) => self::remove(&launcher, remove),
+        Command::Delete(delete) => self::delete(&launcher, &delete),
         Command::Update(update) => self::update(&launcher, update),
         Command::Launch(launch) => self::launch(&launcher, launch),
         Command::Export(export) => self::export(&launcher, export),
@@ -232,6 +233,39 @@ fn remove(launcher: &Launcher, remove: args::Remove) -> Result<ExitCode, Fail> {
     }
     if installed && !taken.is_empty() {
         println!("`sunset update {id}` takes their files out.");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn delete(launcher: &Launcher, delete: &args::Delete) -> Result<ExitCode, Fail> {
+    let instance = launcher.instances().get(&delete.instance.id()?)?;
+    let id = typed(instance.id());
+    if !delete.yes {
+        eprintln!("{}", print::to_delete(&id, &instance));
+        match follow::ask_yes(&format!("Delete {id}? [y/N] ")) {
+            Some(true) => {}
+            Some(false) => {
+                println!("Nothing was deleted.");
+                return Ok(ExitCode::FAILURE);
+            }
+            None => {
+                return Err("there is no terminal to ask in, so nothing was deleted: --yes \
+                            deletes it without asking"
+                    .into());
+            }
+        }
+    }
+    let (on_event, events) = events();
+    let job = launcher.delete(instance.id().clone(), on_event);
+    let left = follow(job, events, &Answers::default())??;
+    match instance.is_portable() {
+        true => println!("{id} has no launcher files any more: it's a server folder of its own."),
+        false => println!("Deleted {id}."),
+    }
+    if !left.is_empty() {
+        let paths: Vec<String> = left.iter().map(|p| p.display().to_string()).collect();
+        println!("These couldn't be removed, and are left over: {}.", paths.join(", "));
+        return Ok(ExitCode::FAILURE);
     }
     Ok(ExitCode::SUCCESS)
 }

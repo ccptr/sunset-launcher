@@ -1084,6 +1084,19 @@ instance, with one `Checked` for them all, one after another. `--check` only
 reports. It fails if anything is still not as it should be afterwards: with
 `--check`, if anything isn't.
 
+### Deleting
+
+Deleting (`Claim::delete`, through a job on the instance, so not while it's
+played) removes `instance.toml` first: from then on there is no instance, and
+nothing can claim it. Then the rest of its folder goes, worlds and all, and the
+backups of its worlds, with the claim still held; last, once the claim's file
+is closed (Windows doesn't remove an open file), the folder itself. What can't
+be removed is said, and left. A portable instance only loses `sunset/`, its
+backups among them: the server's own files, its world among them, stay, and it
+can be made an instance again. The store keeps the files the instance used.
+`sunset delete` says what goes, worlds and backups by name and size, and asks
+first, unless `--yes` is given, which is needed without a terminal.
+
 ## Jobs and events
 
 A launch in `sunset-core` is one job, which keeps the instance from the moment

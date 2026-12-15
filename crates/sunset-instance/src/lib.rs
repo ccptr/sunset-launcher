@@ -5,6 +5,7 @@
 mod assemble;
 mod backup;
 mod claim;
+mod delete;
 mod edit;
 mod export;
 mod file;

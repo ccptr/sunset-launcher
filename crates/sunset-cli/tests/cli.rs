@@ -176,6 +176,26 @@ fn what_an_instance_has_is_removed_by_its_key() {
 }
 
 #[test]
+fn deleting_is_asked_about_or_said_with_yes() {
+    let f = Folders::new();
+    f.ok(&["new", "x"]);
+    let error = f.fails(&["delete", "x"]);
+    assert!(error.contains("no terminal to ask in, so nothing was deleted: --yes"), "{error}");
+    assert!(f.ok(&["list"]).starts_with("x "));
+    assert_eq!(f.ok(&["delete", "x", "--yes"]), "Deleted x.\n");
+    assert!(f.ok(&["list"]).contains("There are no instances"));
+    assert!(!f.0.join("data/instances/x").exists());
+    assert!(f.fails(&["delete", "x", "-y"]).contains("there is no instance x"));
+
+    // A server in a folder of its own keeps its own files.
+    let mine = f.0.join("mine");
+    f.ok(&["new", "Mine", "--server", "--accept-eula", "--in", mine.to_str().unwrap()]);
+    let deleted = f.ok_in(&mine, &["delete", ".", "-y"]);
+    assert!(deleted.starts_with(". has no launcher files any more"), "{deleted}");
+    assert!(!mine.join("sunset").exists() && mine.join("eula.txt").is_file());
+}
+
+#[test]
 fn unknown_instances_are_errors() {
     let f = Folders::new();
     assert!(f.fails(&["launch", "nope"]).contains("there is no instance nope"));

@@ -361,6 +361,22 @@ fn prompt_when(screen: &mut Screen) -> Option<WhenToUpdate> {
     }
 }
 
+/// Asks a yes-or-no question in the terminal, outside of any job. No answer is
+/// no. `None` if there is nobody to ask.
+pub fn ask_yes(question: &str) -> Option<bool> {
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return None;
+    }
+    eprint!("{question}");
+    let _ = io::stderr().flush();
+    let _asking = interrupt::asking();
+    let mut answer = String::new();
+    match io::stdin().lock().read_line(&mut answer) {
+        Ok(0) | Err(_) => Some(false),
+        Ok(_) => Some(is_yes(answer.trim())),
+    }
+}
+
 fn is_yes(answer: &str) -> bool {
     answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes")
 }

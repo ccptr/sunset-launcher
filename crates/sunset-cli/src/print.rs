@@ -8,7 +8,7 @@ use sunset_core::{
     Added, Changed, EULA, ExportKind, Exported, LoaderSet, Of, Outcome, Removed, Repaired,
     RolledBack, Updated,
 };
-use sunset_instance::{NotBackedUp, WhySkipped};
+use sunset_instance::{Instance, NotBackedUp, OURS, WhySkipped};
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
 use sunset_store::Health;
 use sunset_types::{
@@ -22,6 +22,61 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
         1 => format!("1 {one}"),
         n => format!("{n} {many}"),
     }
+}
+
+/// A size to read, to two or three digits: "5 B", "340 KiB", "1.2 GiB".
+pub fn size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut size = bytes as f64;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    match (unit, size < 10.0) {
+        (0, _) => format!("{bytes} B"),
+        (_, true) => format!("{size:.1} {}", UNITS[unit]),
+        (_, false) => format!("{size:.0} {}", UNITS[unit]),
+    }
+}
+
+/// What deleting an instance named `id` takes away, to say before asking.
+pub fn to_delete(id: &str, instance: &Instance) -> String {
+    let backups = instance.all_backups().unwrap_or_default();
+    let backups = match backups.len() {
+        0 => None,
+        n => {
+            let size = size(backups.iter().map(|b| b.size).sum());
+            Some(format!("{} ({size})", count(n, "backup of a world", "backups of worlds")))
+        }
+    };
+    if instance.is_portable() {
+        let mut text = format!("This takes the launcher's files out of {id} for good: its {OURS}/");
+        if let Some(backups) = backups {
+            let _ = write!(text, ", with {backups}");
+        }
+        text.push_str(". The server's own files stay, its world among them.");
+        return text;
+    }
+    let name = match instance.spec() {
+        Ok(spec) => format!("{} ({id})", spec.name),
+        Err(_) => id.to_owned(),
+    };
+    let mut text =
+        format!("This deletes {name} for good: everything in {}", instance.folder().display());
+    let worlds = instance.worlds().unwrap_or_default();
+    if !worlds.is_empty() {
+        let names: Vec<_> = worlds.iter().map(|w| w.name.to_string_lossy()).collect();
+        let _ = match names.as_slice() {
+            [one] => write!(text, ", with its world {one}"),
+            all => write!(text, ", with its {} worlds ({})", all.len(), all.join(", ")),
+        };
+    }
+    if let Some(backups) = backups {
+        let _ = write!(text, ", and {backups}");
+    }
+    text.push('.');
+    text
 }
 
 /// What adding a pack did.
@@ -513,6 +568,15 @@ pub fn installed(lock: &Lock) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_are_short() {
+        assert_eq!(size(5), "5 B");
+        assert_eq!(size(1023), "1023 B");
+        assert_eq!(size(1024), "1.0 KiB");
+        assert_eq!(size(340 * 1024 + 100), "340 KiB");
+        assert_eq!(size(1288490189), "1.2 GiB");
+    }
 
     #[test]
     fn counts_agree() {
