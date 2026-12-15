@@ -159,6 +159,23 @@ fn an_instance_is_shown_before_it_is_installed() {
 }
 
 #[test]
+fn what_an_instance_has_is_removed_by_its_key() {
+    let f = Folders::new();
+    f.ok(&["new", "x", "--loader", "fabric"]);
+    let spec = f.0.join("data/instances/x/instance.toml");
+    let mut text = fs::read_to_string(&spec).unwrap();
+    text.push_str("\n[[mod]]\nsource = \"modrinth\"\nproject = \"AANobbMI\"\n");
+    fs::write(&spec, text).unwrap();
+    assert!(f.ok(&["show", "x"]).contains("modrinth:AANobbMI  not installed yet"));
+    let removed = f.ok(&["remove", "x", "mr:AANobbMI"]);
+    assert_eq!(removed, "Removed modrinth:AANobbMI (mod).\n", "nothing to take out yet");
+    assert!(!fs::read_to_string(&spec).unwrap().contains("AANobbMI"));
+    let local = format!("local:{}", "0".repeat(128));
+    let error = f.fails(&["remove", "x", &local]);
+    assert!(error.contains("isn't in the instance"), "{error}");
+}
+
+#[test]
 fn unknown_instances_are_errors() {
     let f = Folders::new();
     assert!(f.fails(&["launch", "nope"]).contains("there is no instance nope"));

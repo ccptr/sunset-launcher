@@ -39,6 +39,9 @@ pub enum Command {
     /// Add mods, resource packs, shader packs or a modpack from Modrinth or
     /// CurseForge to an instance. The next update installs them.
     Add(Add),
+    /// Take mods, resource packs, shader packs or the modpack off an instance.
+    /// The next update removes their files.
+    Remove(Remove),
     /// Give an instance a mod loader, change it, or take it away. The next
     /// update installs it.
     Loader(SetLoader),
@@ -130,6 +133,19 @@ pub struct Add {
     /// (`m`, `mp`, `rp`, `sp`); without one, a mod is looked for first. An
     /// instance has one modpack at most; it gives a vanilla instance its loader,
     /// and the game version follows it unless it's pinned.
+    #[arg(required = true, value_name = "PROJECT")]
+    pub projects: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct Remove {
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
+    /// Each as `sunset add` takes it, or as `sunset show` lists it: by its key,
+    /// its file's name, or a mod's id. What the instance has is found without
+    /// looking it up. The modpack's own mods, and mods that are there because
+    /// another needs them, can't be taken off. If one can't be, none are.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
 }

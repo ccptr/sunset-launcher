@@ -62,6 +62,7 @@ fn run(command: Command, downloads: Option<PathBuf>) -> Result<ExitCode, Fail> {
         Command::List => list(&launcher),
         Command::Show { instance } => show(&launcher, &instance),
         Command::Add(add) => self::add(&launcher, add),
+        Command::Remove(remove) => self::remove(&launcher, remove),
         Command::Update(update) => self::update(&launcher, update),
         Command::Launch(launch) => self::launch(&launcher, launch),
         Command::Export(export) => self::export(&launcher, export),
@@ -205,6 +206,32 @@ fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
     }
     if added.iter().any(|added| !added.already) {
         println!("`sunset update {id}` installs them.");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn remove(launcher: &Launcher, remove: args::Remove) -> Result<ExitCode, Fail> {
+    let instance = remove.instance.id()?;
+    let id = typed(&instance);
+    let installed = launcher.instances().get(&instance)?.lock()?.is_some();
+    let (on_event, events) = events();
+    let job = launcher.remove(instance, remove.projects, on_event);
+    let answers = Answers::default();
+    let taken = follow(job, events, &answers)??;
+    for taken in &taken {
+        let what = match taken.content {
+            Content::Mod => "mod",
+            Content::ResourcePack => "resource pack",
+            Content::ShaderPack => "shader pack",
+            Content::Pack => "modpack",
+        };
+        match &taken.pack {
+            Some(removed) => println!("{}", print::pack_taken(&taken.name, removed)),
+            None => println!("Removed {} ({what}).", taken.name),
+        }
+    }
+    if installed && !taken.is_empty() {
+        println!("`sunset update {id}` takes their files out.");
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -75,6 +75,17 @@ pub fn pack_removed(id: &str, removed: &Removed) -> String {
     text
 }
 
+/// What taking a pack away with `sunset remove` did; `name` is what it's called.
+pub fn pack_taken(name: &str, removed: &Removed) -> String {
+    let mut text = format!("Removed the modpack {name}.");
+    let _ = match &removed.pinned {
+        Some(Some(game)) => write!(text, " The game version stays on {game}."),
+        Some(None) => write!(text, " The game version follows the latest release."),
+        None => Ok(()),
+    };
+    text
+}
+
 /// What an update did to an instance.
 pub fn updated(id: &str, updated: &Updated) -> String {
     let mut text = String::new();

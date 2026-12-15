@@ -5,7 +5,7 @@
 use sunset_instance::Claim;
 use sunset_net::{Checksum, Event as NetEvent};
 use sunset_store::Health;
-use sunset_types::{GamePolicy, GameVersionId, ModKey};
+use sunset_types::{GamePolicy, GameVersionId, ModKey, Spec};
 
 use crate::catalog::{Fetch, Known};
 use crate::jobs::{EventKind, JobCtx, Step};
@@ -157,21 +157,24 @@ pub(crate) fn remove(claim: &Claim) -> Result<Option<Removed>, PackError> {
     if claim.spec()?.pack.is_none() {
         return Ok(None);
     }
-    let lock = claim.lock()?;
-    let installed = lock.map(|l| l.game.version);
+    let installed = claim.lock()?.map(|l| l.game.version);
     let mut removed = None;
-    claim.edit(|spec| {
-        let Some(pack) = spec.pack.take() else { return };
-        let mut pinned = None;
-        if spec.game.policy == GamePolicy::FollowPack {
-            spec.game.policy = match &installed {
-                Some(_) => GamePolicy::Exact,
-                None => GamePolicy::LatestRelease,
-            };
-            spec.game.version.clone_from(&installed);
-            pinned = Some(installed.clone());
-        }
-        removed = Some(Removed { key: pack.key, pinned });
-    })?;
+    claim.edit(|spec| removed = take(spec, installed.as_ref()))?;
     Ok(removed)
+}
+
+/// Takes the pack out of `spec`, where `installed` is the game version
+/// installed. A game version that followed it stays on that one.
+pub(crate) fn take(spec: &mut Spec, installed: Option<&GameVersionId>) -> Option<Removed> {
+    let pack = spec.pack.take()?;
+    let mut pinned = None;
+    if spec.game.policy == GamePolicy::FollowPack {
+        spec.game.policy = match installed {
+            Some(_) => GamePolicy::Exact,
+            None => GamePolicy::LatestRelease,
+        };
+        spec.game.version = installed.cloned();
+        pinned = Some(installed.cloned());
+    }
+    Some(Removed { key: pack.key, pinned })
 }

@@ -14,6 +14,7 @@ mod pack;
 mod pack_edit;
 mod pick_up;
 mod question;
+mod remove;
 mod repair;
 mod rollback;
 mod settings;
@@ -33,6 +34,7 @@ pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use loader::{LoaderSet, SetLoaderError};
 pub use pack_edit::{Chosen, PackError, Removed};
 pub use question::{Ask, OptionalFile, Question, Wanted};
+pub use remove::{RemoveError, Taken};
 pub use repair::{Of, RepairError, RepairOptions, Repaired, StoredFile};
 pub use rollback::RolledBack;
 pub use settings::{Backups, CurseForgeSettings, Settings};
@@ -160,6 +162,26 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             add::add(&launcher, &claim, &wanted, ctx)
+        })
+    }
+
+    /// Takes mods, resource packs, shader packs or the pack out of an
+    /// instance's `instance.toml`, named as [`add`](Self::add) names them, or by
+    /// their keys, installed files' names or mod ids. What the instance has
+    /// isn't looked up. If one can't be taken out, none are: the pack's own
+    /// mods and other mods' dependencies can't be. The next update takes their
+    /// files out. Taking the pack out leaves a game version that followed it
+    /// on the one installed.
+    pub fn remove(
+        &self,
+        id: InstanceId,
+        wanted: Vec<String>,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Vec<Taken>, RemoveError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            remove::remove(&launcher, &claim, &wanted, ctx)
         })
     }
 

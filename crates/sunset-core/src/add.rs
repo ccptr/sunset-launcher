@@ -257,7 +257,7 @@ fn put_pack(spec: &mut Spec, project: Project, loader: Option<Loader>) -> Added 
     Added { key, title, content: Content::Pack, already: false, loader, follows }
 }
 
-fn find(launcher: &Launcher, query: &str) -> Result<Project, AddError> {
+pub(crate) fn find(launcher: &Launcher, query: &str) -> Result<Project, AddError> {
     let sources = launcher.sources();
     let lookup = lookup(query)?;
     if matches!(lookup, Lookup::Key(ModKey::CurseForge(_)) | Lookup::Kind(..) | Lookup::Slug(..))
