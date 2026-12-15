@@ -136,7 +136,7 @@ pub(crate) fn remove(
 
 /// What `query` names in the instance, without asking any platform: a key it
 /// has, a file's name, or a mod id.
-fn here(spec: &Spec, lock: Option<&Lock>, query: &str) -> Option<ModKey> {
+pub(crate) fn here(spec: &Spec, lock: Option<&Lock>, query: &str) -> Option<ModKey> {
     let query = query.trim();
     if let Ok(key) = query.parse::<ModKey>()
         && (listed(spec, &key) || locked(lock, &key).is_some())
@@ -167,7 +167,7 @@ fn here(spec: &Spec, lock: Option<&Lock>, query: &str) -> Option<ModKey> {
 }
 
 /// Whether the user put it in `instance.toml`, the pack among them.
-fn listed(spec: &Spec, key: &ModKey) -> bool {
+pub(crate) fn listed(spec: &Spec, key: &ModKey) -> bool {
     let pack = spec.pack.as_ref().is_some_and(|pack| pack.key == *key);
     let lists = [&spec.mods, &spec.resource_packs, &spec.shader_packs];
     pack || lists.iter().any(|list| list.iter().any(|m| m.key == *key))
@@ -175,7 +175,7 @@ fn listed(spec: &Spec, key: &ModKey) -> bool {
 
 /// The group it's installed in, and its file's name, if the lock has it.
 /// Resource and shader packs, and the pack, are the user's.
-fn locked(lock: Option<&Lock>, key: &ModKey) -> Option<(Group, Option<String>)> {
+pub(crate) fn locked(lock: Option<&Lock>, key: &ModKey) -> Option<(Group, Option<String>)> {
     let lock = lock?;
     if let Some(m) = lock.mods.iter().find(|m| m.key == *key) {
         return Some((m.group, m.file_name.as_ref().map(|f| f.to_string())));
@@ -189,7 +189,7 @@ fn locked(lock: Option<&Lock>, key: &ModKey) -> Option<(Group, Option<String>)> 
 }
 
 /// What it's called in the instance: its file's name, if it's installed.
-fn name(lock: Option<&Lock>, key: &ModKey) -> Option<String> {
+pub(crate) fn name(lock: Option<&Lock>, key: &ModKey) -> Option<String> {
     locked(lock, key).and_then(|(_, file)| file)
 }
 

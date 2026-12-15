@@ -45,6 +45,13 @@ pub enum Command {
     /// Take mods, resource packs, shader packs or the modpack off an instance.
     /// The next update removes their files.
     Remove(Remove),
+    /// Turn mods, resource packs or shader packs off without taking them off
+    /// the instance, the modpack's own mods among them. The next update takes
+    /// their files out.
+    Disable(Toggle),
+    /// Turn mods, resource packs or shader packs back on, the modpack's own
+    /// mods among them. The next update puts their files back.
+    Enable(Toggle),
     /// Give an instance a mod loader, change it, or take it away. The next
     /// update installs it.
     Loader(SetLoader),
@@ -189,6 +196,20 @@ pub struct Remove {
     /// its file's name, or a mod's id. What the instance has is found without
     /// looking it up. The modpack's own mods, and mods that are there because
     /// another needs them, can't be taken off. If one can't be, none are.
+    #[arg(required = true, value_name = "PROJECT")]
+    pub projects: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct Toggle {
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
+    /// Each as `sunset remove` takes it: as `sunset add` takes it, or by its key,
+    /// its file's name, or a mod's id. A mod is turned off or on wherever the
+    /// instance has it, in the modpack and among the mods added to it. The
+    /// modpack itself, and mods that are there because another needs them,
+    /// can't be. If one can't be, none are.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
 }

@@ -21,6 +21,7 @@ mod search;
 mod settings;
 mod sources;
 mod standalone;
+mod toggle;
 mod update;
 
 use std::io;
@@ -47,6 +48,7 @@ use sunset_instance::{InstanceId, Instances};
 use sunset_net::Client;
 use sunset_store::Store;
 use sunset_types::{LoaderSpec, Spec};
+pub use toggle::{ToggleError, Toggled};
 pub use update::{Changed, ManualDownload, Outcome, UnreadablePack, UpdateError, Updated};
 
 /// How many jobs run at once.
@@ -186,6 +188,26 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             remove::remove(&launcher, &claim, &wanted, ctx)
+        })
+    }
+
+    /// Turns mods, resource packs or shader packs off, or with `on` back on, in
+    /// an instance's `instance.toml`, named as [`remove`](Self::remove) names
+    /// them. The pack's own mods can be too: they go into `[pack] disabled`. A
+    /// mod goes by its mod id where that's known, so that every copy of it is
+    /// turned off or on. If one can't be, none are: the pack itself and other
+    /// mods' dependencies can't be. The next update does what it says.
+    pub fn set_enabled(
+        &self,
+        id: InstanceId,
+        wanted: Vec<String>,
+        on: bool,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Vec<Toggled>, ToggleError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            toggle::toggle(&launcher, &claim, &wanted, on, ctx)
         })
     }
 

@@ -176,6 +176,28 @@ fn what_an_instance_has_is_removed_by_its_key() {
 }
 
 #[test]
+fn what_an_instance_has_is_turned_off_and_on_by_its_key() {
+    let f = Folders::new();
+    f.ok(&["new", "x", "--loader", "fabric"]);
+    let spec = f.0.join("data/instances/x/instance.toml");
+    let mut text = fs::read_to_string(&spec).unwrap();
+    text.push_str("\n[[mod]]\nsource = \"modrinth\"\nproject = \"AANobbMI\"\n");
+    fs::write(&spec, text).unwrap();
+    let off = f.ok(&["disable", "x", "mr:AANobbMI"]);
+    assert_eq!(off, "Turned off modrinth:AANobbMI (mod).\n", "nothing to take out yet");
+    assert!(fs::read_to_string(&spec).unwrap().contains("enabled = false"));
+    assert!(f.ok(&["show", "x"]).contains("modrinth:AANobbMI  turned off"));
+    let again = f.ok(&["disable", "x", "mr:AANobbMI"]);
+    assert_eq!(again, "modrinth:AANobbMI (mod) was already off.\n");
+    let on = f.ok(&["enable", "x", "mr:AANobbMI"]);
+    assert_eq!(on, "Turned on modrinth:AANobbMI (mod).\n");
+    assert!(!fs::read_to_string(&spec).unwrap().contains("enabled = false"));
+    let local = format!("local:{}", "0".repeat(128));
+    let error = f.fails(&["enable", "x", &local]);
+    assert!(error.contains("isn't in the instance"), "{error}");
+}
+
+#[test]
 fn deleting_is_asked_about_or_said_with_yes() {
     let f = Folders::new();
     f.ok(&["new", "x"]);

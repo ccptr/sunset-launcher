@@ -367,3 +367,21 @@ fn a_portable_server_runs_in_its_folder() {
     assert!(!folder.join("logs").exists(), "the server's own, if it writes any");
     assert!(!t.folder.join("data/instances/server").exists());
 }
+
+#[test]
+fn a_mod_turned_off_isnt_placed_and_turned_on_is_again() {
+    let (t, _server) = playable();
+    let zoom = t.instance.game().join("mods/zoom-1.jar");
+    launch(&t, None).0.unwrap();
+    assert!(zoom.is_file());
+    let toggle = |on| {
+        let job = t.launcher.set_enabled(t.id(), vec!["zoom".into()], on, |_| {});
+        job.wait().unwrap().unwrap();
+    };
+    toggle(false);
+    launch(&t, Some(WhenToUpdate::Before)).0.unwrap();
+    assert!(!zoom.exists());
+    toggle(true);
+    launch(&t, Some(WhenToUpdate::Before)).0.unwrap();
+    assert!(zoom.is_file());
+}

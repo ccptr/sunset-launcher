@@ -18,8 +18,8 @@ use clap::Parser;
 use sunset_auth::Accounts;
 use sunset_core::{
     AddError, Chosen, Content, Dirs, ExportError, ExportKind, ExportOptions, Kind, LaunchError,
-    LaunchOptions, Launcher, PackError, Player, RepairError, RepairOptions, RolledBack,
-    SearchOptions,
+    LaunchOptions, Launcher, PackError, Player, RemoveError, RepairError, RepairOptions,
+    RolledBack, SearchOptions,
 };
 use sunset_instance::{Instance, InstanceId};
 use sunset_net::{Client, Config};
@@ -65,6 +65,8 @@ fn run(command: Command, downloads: Option<PathBuf>) -> Result<ExitCode, Fail> {
         Command::Search(search) => self::search(&launcher, search),
         Command::Add(add) => self::add(&launcher, add),
         Command::Remove(remove) => self::remove(&launcher, remove),
+        Command::Disable(toggle) => self::toggle(&launcher, toggle, false),
+        Command::Enable(toggle) => self::toggle(&launcher, toggle, true),
         Command::Delete(delete) => self::delete(&launcher, &delete),
         Command::Update(update) => self::update(&launcher, update),
         Command::Launch(launch) => self::launch(&launcher, launch),
@@ -245,7 +247,12 @@ fn remove(launcher: &Launcher, remove: args::Remove) -> Result<ExitCode, Fail> {
     let (on_event, events) = events();
     let job = launcher.remove(instance, remove.projects, on_event);
     let answers = Answers::default();
-    let taken = follow(job, events, &answers)??;
+    let taken = match follow(job, events, &answers)? {
+        Err(error @ RemoveError::InPack(_)) => {
+            return Err(format!("{error}; `sunset disable` can turn it off").into());
+        }
+        taken => taken?,
+    };
     for taken in &taken {
         let what = match taken.content {
             Content::Mod => "mod",
@@ -260,6 +267,36 @@ fn remove(launcher: &Launcher, remove: args::Remove) -> Result<ExitCode, Fail> {
     }
     if installed && !taken.is_empty() {
         println!("`sunset update {id}` takes their files out.");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn toggle(launcher: &Launcher, toggle: args::Toggle, on: bool) -> Result<ExitCode, Fail> {
+    let instance = toggle.instance.id()?;
+    let id = typed(&instance);
+    let installed = launcher.instances().get(&instance)?.lock()?.is_some();
+    let (on_event, events) = events();
+    let job = launcher.set_enabled(instance, toggle.projects, on, on_event);
+    let toggled = follow(job, events, &Answers::default())??;
+    let state = if on { "on" } else { "off" };
+    for toggled in &toggled {
+        let what = match (toggled.in_pack, toggled.content) {
+            (true, _) => "the modpack's mod",
+            (false, Content::Mod) => "mod",
+            (false, Content::ResourcePack) => "resource pack",
+            (false, Content::ShaderPack) => "shader pack",
+            (false, Content::Pack) => "modpack",
+        };
+        match toggled.already {
+            true => println!("{} ({what}) was already {state}.", toggled.name),
+            false => println!("Turned {state} {} ({what}).", toggled.name),
+        }
+    }
+    if installed && toggled.iter().any(|t| !t.already) {
+        match on {
+            true => println!("`sunset update {id}` puts their files back."),
+            false => println!("`sunset update {id}` takes their files out."),
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
