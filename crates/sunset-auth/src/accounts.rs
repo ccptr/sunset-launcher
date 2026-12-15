@@ -3,15 +3,18 @@
 //! secrets in it: a Prism account's token stays in Prism's file.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvError};
 
 use jiff::Timestamp;
+use notify::{Config, Event, EventKind as Change, EventKindMask, RecommendedWatcher, Watcher};
+use notify::{RecursiveMode, event::AccessKind, event::AccessMode};
 use serde::{Deserialize, Serialize};
 use sunset_net::Cancel;
 use sunset_types::{Session, Token};
 
-use crate::{AuthError, Check, PrismAccount, PrismKind, Services, file, read_prism};
+use crate::{AuthError, Check, PrismAccount, PrismKind, Services, file, prism, read_prism};
 
 const FORMAT: u32 = 1;
 const MAX_FILE: u64 = 1 << 20;
@@ -199,15 +202,27 @@ impl Accounts {
     }
 
     /// Waits for Prism to renew the token of `id`: until its file has one that
-    /// hasn't expired and that Mojang hasn't refused. Prism's file is read
-    /// again every `every`.
-    pub fn wait_for_prism(
-        &self,
-        id: &str,
-        cancel: &Cancel,
-        every: Duration,
-    ) -> Result<(), AuthError> {
+    /// hasn't expired and that Mojang hasn't refused. Prism's folder is watched,
+    /// and the file read again whenever it changes.
+    pub fn wait_for_prism(&self, id: &str, cancel: &Cancel) -> Result<(), AuthError> {
         let account = self.existing(id)?;
+        let name = account.name.clone();
+        let Some(folder) = &account.prism else { return Err(AuthError::SignedOut { name }) };
+        let unwatched = |source| AuthError::Unwatched { folder: folder.clone(), source };
+
+        // Watched before it's read, so that nothing comes in between unseen.
+        let (tx, rx) = mpsc::channel();
+        let cancelled = tx.clone();
+        let _woken = cancel.on_cancel(move || drop(cancelled.send(Wake::Cancelled)));
+        let changed = tx.clone();
+        let on_change = move |event| drop(changed.send(Wake::Changed(event)));
+        let kinds = EventKindMask::CREATE
+            | EventKindMask::MODIFY_DATA
+            | EventKindMask::MODIFY_NAME
+            | EventKindMask::ACCESS_CLOSE;
+        let config = Config::default().with_event_kinds(kinds);
+        let mut watcher = RecommendedWatcher::new(on_change, config).map_err(unwatched)?;
+        watcher.watch(folder, RecursiveMode::NonRecursive).map_err(unwatched)?;
         loop {
             match self.in_prism(account) {
                 Ok(in_prism) => {
@@ -226,7 +241,16 @@ impl Accounts {
                 // A file that is being moved, say.
                 Err(_) => {}
             }
-            sleep(cancel, every)?;
+            // Until Prism's file changes.
+            loop {
+                match rx.recv() {
+                    Ok(Wake::Changed(Ok(event))) if is_written(&event) => break,
+                    Ok(Wake::Changed(Ok(_))) => {}
+                    Ok(Wake::Changed(Err(e))) => return Err(unwatched(e)),
+                    // `tx` is still here, so it's never disconnected.
+                    Ok(Wake::Cancelled) | Err(RecvError) => return Err(AuthError::Cancelled),
+                }
+            }
         }
     }
 
@@ -304,9 +328,19 @@ fn is_refusal(e: &sunset_net::Error) -> bool {
     matches!(e, sunset_net::Error::Status { code: 401 | 403, .. })
 }
 
-fn sleep(cancel: &Cancel, time: Duration) -> Result<(), AuthError> {
-    match cancel.sleep(time) {
-        true => Err(AuthError::Cancelled),
-        false => Ok(()),
-    }
+enum Wake {
+    Changed(notify::Result<Event>),
+    Cancelled,
+}
+
+/// Whether Prism's file may have been written. Reading it, as this does,
+/// doesn't count.
+fn is_written(event: &Event) -> bool {
+    let ours = event.paths.iter().any(|path| path.file_name() == Some(OsStr::new(prism::FILE)));
+    let written = match &event.kind {
+        Change::Access(AccessKind::Close(AccessMode::Write)) => true,
+        Change::Access(_) | Change::Remove(_) => false,
+        _ => true,
+    };
+    ours && written
 }

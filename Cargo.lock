@@ -1207,6 +1207,7 @@ name = "sunset-auth"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "notify",
  "serde",
  "serde_json",
  "sunset-net",

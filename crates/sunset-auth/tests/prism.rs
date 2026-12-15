@@ -335,7 +335,7 @@ fn an_account_signed_out_in_prism_cant_be_used() {
         let error = accounts.login(&services, STEVE).unwrap_err();
         assert!(matches!(error, AuthError::SignedOut { .. }), "{error}");
     }
-    let error = accounts.wait_for_prism(STEVE, &Cancel::new(), Duration::ZERO).unwrap_err();
+    let error = accounts.wait_for_prism(STEVE, &Cancel::new()).unwrap_err();
     assert!(matches!(error, AuthError::SignedOut { .. }), "{error}");
 }
 
@@ -361,16 +361,23 @@ fn waits_for_prism_to_renew_a_refused_token() {
             std::thread::sleep(Duration::from_millis(300));
             cancel.cancel();
         });
-        let error = accounts.wait_for_prism(STEVE, &cancel, Duration::from_millis(20)).unwrap_err();
+        let error = accounts.wait_for_prism(STEVE, &cancel).unwrap_err();
         assert!(matches!(error, AuthError::Cancelled), "{error}");
     });
 
+    // Prism writes a new file beside it and moves that over it.
     std::thread::scope(|scope| {
         scope.spawn(|| {
             std::thread::sleep(Duration::from_millis(300));
-            dir.write_prism(&[microsoft(STEVE, "Steve", "renewed", tomorrow())]);
+            let renewed = microsoft(STEVE, "Steve", "renewed", tomorrow());
+            let text = json!({ "accounts": [renewed], "formatVersion": 3 }).to_string();
+            let new = dir.prism().join("accounts.json.new");
+            fs::write(&new, text).unwrap();
+            fs::write(dir.prism().join("prismlauncher.cfg"), "").unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            fs::rename(&new, dir.prism().join("accounts.json")).unwrap();
         });
-        accounts.wait_for_prism(STEVE, &Cancel::new(), Duration::from_millis(20)).unwrap();
+        accounts.wait_for_prism(STEVE, &Cancel::new()).unwrap();
     });
     server.answer("/minecraft/profile", 200, json!({ "id": STEVE, "name": "Steve" }));
     assert!(accounts.login(&server.services(), STEVE).unwrap().online);

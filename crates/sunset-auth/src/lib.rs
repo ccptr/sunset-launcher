@@ -48,6 +48,8 @@ pub enum AuthError {
     NeverChecked { name: String, source: sunset_net::Error },
     #[error(transparent)]
     Net(#[from] sunset_net::Error),
+    #[error("Prism Launcher's folder {} can't be watched for a new sign-in: {source}", folder.display())]
+    Unwatched { folder: PathBuf, source: notify::Error },
     #[error("cancelled")]
     Cancelled,
 }

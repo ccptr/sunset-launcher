@@ -26,8 +26,6 @@ use crate::standalone;
 use crate::update::{self, Outcome, Planned, UpdateError, Updated};
 use crate::{Launcher, Question};
 
-/// How often Prism Launcher's file is read while its sign-in has expired.
-const PRISM_EVERY: Duration = Duration::from_secs(2);
 /// How often a running game is looked at, for whether it has ended or the job
 /// is cancelled.
 const LOOK: Duration = Duration::from_millis(100);
@@ -272,7 +270,7 @@ fn sign_in(
             Ok(login) => return Ok((login.session, login.online)),
             Err(AuthError::Expired { name }) => {
                 ctx.send(EventKind::Expired { name });
-                match accounts.wait_for_prism(&id, ctx.cancel(), PRISM_EVERY) {
+                match accounts.wait_for_prism(&id, ctx.cancel()) {
                     Ok(()) => ctx.send(EventKind::Step(Step::SigningIn)),
                     Err(AuthError::Cancelled) => return Err(LaunchError::Cancelled),
                     Err(e) => return Err(e.into()),

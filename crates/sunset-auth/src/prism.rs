@@ -13,7 +13,7 @@ use crate::{AuthError, file};
 
 /// The only format of Prism's file that is read: 11.1.1's.
 pub const PRISM_FORMAT: i64 = 3;
-const FILE: &str = "accounts.json";
+pub(crate) const FILE: &str = "accounts.json";
 /// Far more than any list of accounts.
 const MAX_FILE: u64 = 16 << 20;
 

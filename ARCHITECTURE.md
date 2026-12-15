@@ -1189,8 +1189,8 @@ source, 11.1.1, 2026-12-01).
   be acting as Prism.
 - **Refreshing is Prism's job.** A token lasts 24 hours. Prism gets a new one whenever
   it starts, and while open once less than 12 hours are left. When the token has
-  expired, the launcher says to open Prism, and continues by itself once the file has
-  a new one. It can't tell Prism that a game is running, so starting Prism then may
+  expired, the launcher says to open Prism, watches Prism's folder, and continues by
+  itself once the file has a new one. It can't tell Prism that a game is running, so starting Prism then may
   end that game's session; the launcher says so when the account is added.
 - **Which accounts.** Only those of type `MSA`. Prism's offline accounts are refused,
   and what the file says about owning the game isn't believed: the launcher asks
