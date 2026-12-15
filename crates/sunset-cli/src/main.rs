@@ -236,7 +236,10 @@ fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {
         match (added.already, added.content) {
             (true, _) => println!("{} ({what}) was already there.", added.title),
             (false, Content::Pack) => println!("{}", print::pack_added(added)),
-            (false, _) => println!("Added {} ({what}).", added.title),
+            (false, _) => match &added.replaces {
+                Some(old) => println!("Added {} ({what}), in place of {old}.", added.title),
+                None => println!("Added {} ({what}).", added.title),
+            },
         }
     }
     if added.iter().any(|added| !added.already) {

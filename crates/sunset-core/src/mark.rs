@@ -80,13 +80,13 @@ pub(crate) fn mark(
         }
         let (key, name) = match here(&spec, lock.as_ref(), query) {
             Some(key) => {
-                let name = name(lock.as_ref(), &key).unwrap_or_else(|| key.to_string());
+                let name = name(&spec, lock.as_ref(), &key).unwrap_or_else(|| key.to_string());
                 (key, name)
             }
             None => {
                 ctx.send(EventKind::Step(Step::Fetching));
                 let project = add::find(launcher, query).map_err(|e| lookup_error(e, query))?;
-                let name = name(lock.as_ref(), &project.key).unwrap_or(project.title);
+                let name = name(&spec, lock.as_ref(), &project.key).unwrap_or(project.title);
                 (project.key, name)
             }
         };

@@ -29,10 +29,10 @@ sunset-store.workspace = true
 sunset-types.workspace = true
 thiserror.workspace = true
 toml = { workspace = true, features = ["serde"] }
+zip.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true
-zip.workspace = true
 
 [lints]
 workspace = true

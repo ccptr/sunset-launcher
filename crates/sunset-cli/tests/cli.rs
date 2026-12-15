@@ -197,6 +197,35 @@ fn what_an_instance_has_is_turned_off_and_on_by_its_key() {
     assert!(error.contains("isn't in the instance"), "{error}");
 }
 
+/// A Fabric mod's jar, with nothing in it but its metadata.
+fn jar(id: &str) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+    let json = format!(r#"{{"schemaVersion":1,"id":"{id}","version":"1.0"}}"#);
+    zip.write_all(json.as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_local_jar_is_added_by_its_path() {
+    let f = Folders::new();
+    f.ok(&["new", "x", "--loader", "fabric"]);
+    let here = f.0.join("here");
+    fs::create_dir_all(&here).unwrap();
+    fs::write(here.join("mine.jar"), jar("mine")).unwrap();
+    let added = f.ok_in(&here, &["add", "x", "mine.jar"]);
+    assert_eq!(added, "Added mine.jar (mod).\n`sunset update x` installs them.\n");
+    let spec = fs::read_to_string(f.0.join("data/instances/x/instance.toml")).unwrap();
+    assert!(spec.contains("source = \"local\"") && spec.contains("file-name = \"mine.jar\""));
+    assert!(f.ok(&["show", "x"]).contains("mine.jar"));
+    let marked = f.ok(&["mark", "x", "required", "mine.jar"]);
+    assert_eq!(marked, "mine.jar (mod) is marked required now.\n");
+    fs::write(here.join("readme.zip"), jar("mine")).unwrap();
+    let error = f.fails_in(&here, &["add", "x", "readme.zip"]);
+    assert!(error.contains("neither a mod"), "{error}");
+}
+
 #[test]
 fn a_mod_is_marked_by_its_key() {
     let f = Folders::new();

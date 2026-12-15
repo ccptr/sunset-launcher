@@ -25,5 +25,8 @@ sunset-resolve.workspace = true
 sunset-store.workspace = true
 sunset-types.workspace = true
 
+[dev-dependencies]
+zip.workspace = true
+
 [lints]
 workspace = true

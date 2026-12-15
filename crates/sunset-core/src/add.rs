@@ -2,14 +2,18 @@
 //! Adding mods, resource packs, shader packs and a pack to an instance's
 //! `instance.toml`, and making instances. The next update installs them.
 
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use sunset_instance::{Claim, InstanceId};
+use sunset_store::{JarError, Store, read_jar};
 use sunset_types::{
-    Droppable, GamePolicy, Loader, LoaderPolicy, LoaderSpec, ModKey, ModSpec, PackPolicy, PackSpec,
-    Side, Spec,
+    Droppable, FileName, GamePolicy, Group, Jar, Loader, LoaderPolicy, LoaderSpec, ModKey, ModSpec,
+    PackPolicy, PackSpec, Side, Spec,
 };
+use zip::ZipArchive;
 
 use crate::jobs::{EventKind, JobCtx, Step};
 use crate::{Kind, Launcher, Project, Question};
@@ -35,6 +39,9 @@ pub struct Added {
     pub loader: Option<Loader>,
     /// A pack's: the game version now follows the pack's, instead of the latest.
     pub follows: bool,
+    /// A local jar's: the local jar of the same mod it took the place of, by
+    /// its file's name, or its key.
+    pub replaces: Option<String>,
 }
 
 /// An instance that was made.
@@ -85,6 +92,26 @@ pub enum AddError {
     Eula,
     #[error("only a server can be made in a folder of its own, for now")]
     PortableClient,
+    #[error(transparent)]
+    Store(#[from] sunset_store::Error),
+    #[error("{}: {source}", .file.display())]
+    File { file: PathBuf, source: std::io::Error },
+    #[error("{} can't be read: {source}", .file.display())]
+    Unreadable { file: PathBuf, source: sunset_store::JarError },
+    #[error("{} isn't a Fabric mod: it has no fabric.mod.json", .file.display())]
+    NotAMod { file: PathBuf },
+    #[error(
+        "{} is neither a mod (a .jar) nor a resource or shader pack (a .zip with pack.mcmeta or \
+         shaders/ in it)",
+        .file.display()
+    )]
+    UnknownFile { file: PathBuf },
+    #[error(
+        "{} is {mod_id}, which the instance has already as {has}: `sunset remove` takes that \
+         off first",
+        .file.display()
+    )]
+    SameMod { file: PathBuf, mod_id: String, has: String },
     #[error("adding was cancelled")]
     Cancelled,
 }
@@ -95,12 +122,22 @@ struct Found {
     content: Content,
     /// A pack's: the loader its newest version runs on.
     loader: Option<Loader>,
+    /// A local file's.
+    local: Option<Local>,
+}
+
+/// A local file, read and stored.
+struct Local {
+    file_name: Option<FileName>,
+    /// The local jar of the same mod it takes the place of, and its name.
+    replaces: Option<(ModKey, String)>,
 }
 
 /// Looks every one of `wanted` up first, so that if any can't be added, nothing
 /// is. Each is a Modrinth project's slug or id, `modrinth:<id>`, a CurseForge
-/// project's `curseforge:<id or slug>`, or the project's page on either site.
-/// `mr:` and `cf:` do for `modrinth:` and `curseforge:`.
+/// project's `curseforge:<id or slug>`, the project's page on either site, or a
+/// local file's path (see [`local_path`]). `mr:` and `cf:` do for `modrinth:`
+/// and `curseforge:`.
 pub(crate) fn add(
     launcher: &Launcher,
     claim: &Claim,
@@ -114,30 +151,58 @@ pub(crate) fn add(
         if ctx.cancel().is_cancelled() {
             return Err(AddError::Cancelled);
         }
-        let project = find(launcher, query)?;
-        let content = content(&project, &spec)?;
+        let (project, content, local) = match local_path(query) {
+            Some(path) => {
+                let (project, content, local) = self::local(launcher, claim, &spec, path)?;
+                (project, content, Some(local))
+            }
+            None => {
+                let project = find(launcher, query)?;
+                let content = content(&project, &spec)?;
+                (project, content, None)
+            }
+        };
         // The same one, asked for twice, is added once.
         if !found.iter().any(|f| f.project.key == project.key) {
             let loader = match content {
                 Content::Pack => check_pack(&spec, &found, &project, launcher)?,
                 _ => None,
             };
-            found.push(Found { project, content, loader });
+            found.push(Found { project, content, loader, local });
         }
         ctx.send(EventKind::Progress { done: done + 1, of: wanted.len() });
     }
     let mut added = Vec::new();
     claim.edit(|spec| {
-        for Found { project, content, loader } in found {
+        for Found { project, content, loader, local } in found {
             added.push(match content {
                 Content::Pack => put_pack(spec, project, loader),
                 _ => {
                     let already = has(spec, &project.key);
+                    let (file_name, replaced) = match local {
+                        Some(local) => (local.file_name, local.replaces),
+                        None => (None, None),
+                    };
+                    let mut replaces = None;
                     if !already && let Some(list) = list(spec, content) {
-                        list.push(ModSpec::new(project.key.clone()));
+                        let new = ModSpec { file_name, ..ModSpec::new(project.key.clone()) };
+                        let old = replaced.and_then(|(key, name)| {
+                            let at = list.iter().position(|m| m.key == key)?;
+                            Some((at, name))
+                        });
+                        match old {
+                            // With the settings it had.
+                            Some((at, name)) => {
+                                list[at].key = new.key;
+                                list[at].file_name = new.file_name;
+                                replaces = Some(name);
+                            }
+                            None => list.push(new),
+                        }
                     }
                     let (key, title) = (project.key, project.title);
-                    Added { key, title, content, already, loader: None, follows: false }
+                    let follows = false;
+                    Added { key, title, content, already, loader: None, follows, replaces }
                 }
             });
         }
@@ -235,7 +300,8 @@ fn put_pack(spec: &mut Spec, project: Project, loader: Option<Loader>) -> Added 
     let (key, title) = (project.key, project.title);
     if spec.pack.as_ref().is_some_and(|p| p.key == key) {
         let content = Content::Pack;
-        return Added { key, title, content, already: true, loader: None, follows: false };
+        let (already, follows) = (true, false);
+        return Added { key, title, content, already, loader: None, follows, replaces: None };
     }
     spec.pack = Some(PackSpec {
         key: key.clone(),
@@ -254,7 +320,108 @@ fn put_pack(spec: &mut Spec, project: Project, loader: Option<Loader>) -> Added 
     if let Some(kind) = loader {
         spec.loader = Some(LoaderSpec { kind, policy: LoaderPolicy::Latest, version: None });
     }
-    Added { key, title, content: Content::Pack, already: false, loader, follows }
+    Added { key, title, content: Content::Pack, already: false, loader, follows, replaces: None }
+}
+
+/// `query` as a local file's path: one ending in `.jar` or `.zip`, or one with
+/// a path separator in it that isn't a project's page.
+pub(crate) fn local_path(query: &str) -> Option<&Path> {
+    let lower = query.trim().to_ascii_lowercase();
+    if lower.ends_with(".jar") || lower.ends_with(".zip") {
+        return Some(Path::new(query));
+    }
+    let sites = ["modrinth.com/", "www.modrinth.com/", "curseforge.com/", "www.curseforge.com/"];
+    let page = lower.contains("://") || sites.iter().any(|site| lower.starts_with(site));
+    let path = query.contains('/') || query.contains(std::path::MAIN_SEPARATOR);
+    (path && !page).then_some(Path::new(query))
+}
+
+/// Reads a local file to know what it is, and copies it into the store: a
+/// `.jar` that is a Fabric mod, or a `.zip` that is a resource pack
+/// (`pack.mcmeta`) or shader pack (`shaders/`).
+fn local(
+    launcher: &Launcher,
+    claim: &Claim,
+    spec: &Spec,
+    path: &Path,
+) -> Result<(Project, Content, Local), AddError> {
+    let file = || path.to_owned();
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let title = name.to_string_lossy().into_owned();
+    let lower = title.to_ascii_lowercase();
+    let open = || File::open(path).map_err(|source| AddError::File { file: file(), source });
+    let (content, mod_id) = if lower.ends_with(".jar") {
+        let jar = read_jar(BufReader::new(open()?));
+        match jar.map_err(|source| AddError::Unreadable { file: file(), source })? {
+            Jar::Read(meta) => (Content::Mod, Some(meta.id)),
+            _ => return Err(AddError::NotAMod { file: file() }),
+        }
+    } else if lower.ends_with(".zip") {
+        let zip = ZipArchive::new(BufReader::new(open()?));
+        let zip =
+            zip.map_err(|e| AddError::Unreadable { file: file(), source: JarError::Zip(e) })?;
+        let mut names = zip.file_names();
+        match () {
+            _ if zip.index_for_name("pack.mcmeta").is_some() => (Content::ResourcePack, None),
+            _ if names.any(|n| n.is_ok_and(|n| n.starts_with("shaders/"))) => {
+                (Content::ShaderPack, None)
+            }
+            _ => return Err(AddError::UnknownFile { file: file() }),
+        }
+    } else {
+        return Err(AddError::UnknownFile { file: file() });
+    };
+    match content {
+        Content::Mod if spec.loader.is_none() => return Err(AddError::NoLoader { title }),
+        Content::ResourcePack | Content::ShaderPack if spec.game.side == Side::Server => {
+            return Err(AddError::ServerContent { title });
+        }
+        _ => {}
+    }
+    let store = launcher.store();
+    let replaces = match &mod_id {
+        Some(id) => same_mod(store, claim, spec, id, path)?,
+        None => None,
+    };
+    let hash = store.import(path)?;
+    let key = ModKey::Local(Box::new(hash));
+    let kind = match content {
+        Content::Mod => Kind::Mod,
+        Content::ResourcePack => Kind::ResourcePack,
+        _ => Kind::ShaderPack,
+    };
+    let file_name = name.to_str().and_then(|n| n.parse().ok());
+    let project = Project { key, slug: String::new(), title, kind };
+    Ok((project, content, Local { file_name, replaces }))
+}
+
+/// The local jar the user added of the mod `id`, if there is one. Another of
+/// theirs, from a platform, can't be added alongside.
+fn same_mod(
+    store: &Store,
+    claim: &Claim,
+    spec: &Spec,
+    id: &str,
+    path: &Path,
+) -> Result<Option<(ModKey, String)>, AddError> {
+    for m in spec.mods.iter() {
+        let ModKey::Local(hash) = &m.key else { continue };
+        // One that's gone from the store can't be told.
+        let Ok(jar) = store.jar(hash) else { continue };
+        if jar.meta().is_some_and(|meta| meta.id == id) {
+            let name = m.file_name.as_ref().map_or_else(|| m.key.to_string(), |f| f.to_string());
+            return Ok(Some((m.key.clone(), name)));
+        }
+    }
+    let lock = claim.lock()?;
+    let user = lock.iter().flat_map(|l| &l.mods).filter(|m| m.group == Group::User);
+    let added = |key: &ModKey| spec.mods.iter().any(|m| m.key == *key);
+    if let Some(m) = user.into_iter().find(|m| m.mod_id.as_deref() == Some(id) && added(&m.key)) {
+        let has = m.file_name.as_ref().map_or_else(|| m.key.to_string(), |f| f.to_string());
+        let (file, mod_id) = (path.to_owned(), id.to_owned());
+        return Err(AddError::SameMod { file, mod_id, has });
+    }
+    Ok(None)
 }
 
 pub(crate) fn find(launcher: &Launcher, query: &str) -> Result<Project, AddError> {
@@ -290,7 +457,8 @@ fn lookup(query: &str) -> Result<Lookup, AddError> {
     if let Ok(key) = query.parse::<ModKey>() {
         return match key {
             ModKey::CurseForge(id) => curseforge(query, &id),
-            ModKey::Local(_) => Err(AddError::NotYet("a local file")),
+            // A local file is added by its path, and its key is the file's hash.
+            ModKey::Local(_) => Err(AddError::NotFound(query.to_owned())),
             key => Ok(Lookup::Key(key)),
         };
     }
@@ -395,6 +563,23 @@ mod tests {
 
     fn curseforge(query: &str) -> Option<Lookup> {
         lookup(query).ok().filter(|l| !matches!(l, Lookup::Key(ModKey::Modrinth(_))))
+    }
+
+    #[test]
+    fn files_are_told_by_their_paths() {
+        for file in ["./sodium.jar", "mods/x", "Faithful.ZIP", "a.jar", "/tmp/shady"] {
+            assert!(local_path(file).is_some(), "{file}");
+        }
+        for project in [
+            "sodium",
+            "mr:AANobbMI",
+            "cf:mod:jei",
+            "https://modrinth.com/mod/sodium",
+            "modrinth.com/mod/sodium",
+            "www.curseforge.com/minecraft/mc-mods/jei",
+        ] {
+            assert!(local_path(project).is_none(), "{project}");
+        }
     }
 
     #[test]

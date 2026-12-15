@@ -40,7 +40,8 @@ pub enum Command {
     /// shader packs, and say how to add each.
     Search(Search),
     /// Add mods, resource packs, shader packs or a modpack from Modrinth or
-    /// CurseForge to an instance. The next update installs them.
+    /// CurseForge, or files of your own, to an instance. The next update
+    /// installs them.
     Add(Add),
     /// Take mods, resource packs, shader packs or the modpack off an instance.
     /// The next update removes their files.
@@ -153,7 +154,10 @@ pub struct Add {
     /// be said: `cf:mod:<slug>`, or `modpack`, `resourcepack`, `shaderpack`
     /// (`m`, `mp`, `rp`, `sp`); without one, a mod is looked for first. An
     /// instance has one modpack at most; it gives a vanilla instance its loader,
-    /// and the game version follows it unless it's pinned.
+    /// and the game version follows it unless it's pinned. Or a file's path
+    /// (one ending in .jar or .zip, or with a / in it): a Fabric mod's .jar, or
+    /// a resource or shader pack's .zip. It's copied into the launcher's store,
+    /// and takes the place of a .jar added before that is the same mod.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
 }

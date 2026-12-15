@@ -80,13 +80,13 @@ pub(crate) fn toggle(
         }
         let (key, name) = match here(&spec, lock.as_ref(), query) {
             Some(key) => {
-                let name = name(lock.as_ref(), &key).unwrap_or_else(|| key.to_string());
+                let name = name(&spec, lock.as_ref(), &key).unwrap_or_else(|| key.to_string());
                 (key, name)
             }
             None => {
                 ctx.send(EventKind::Step(Step::Fetching));
                 let project = add::find(launcher, query).map_err(|e| lookup_error(e, query))?;
-                let name = name(lock.as_ref(), &project.key).unwrap_or(project.title);
+                let name = name(&spec, lock.as_ref(), &project.key).unwrap_or(project.title);
                 (project.key, name)
             }
         };
@@ -102,7 +102,7 @@ pub(crate) fn toggle(
         }
         for key in copies {
             if !found.iter().any(|(k, _)| *k == key) {
-                let name = self::name(lock.as_ref(), &key).unwrap_or_else(|| name.clone());
+                let name = self::name(&spec, lock.as_ref(), &key).unwrap_or_else(|| name.clone());
                 found.push((key, name));
             }
         }

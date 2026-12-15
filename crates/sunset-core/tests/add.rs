@@ -314,3 +314,101 @@ fn a_server_is_made_in_a_folder_of_its_own() {
     assert_eq!(instance.spec().unwrap().game.side, Side::Server);
     assert_eq!(t.launcher.instances().list().unwrap().len(), 1, "it isn't in the data folder");
 }
+
+/// A zip with these files in it, empty.
+fn zip_with(names: &[&str]) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in names {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"{}").unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn local_files_are_added_by_their_paths() {
+    let t = on_26_1();
+    t.changed();
+    let file = |name: &str, bytes: Vec<u8>| {
+        let path = t.folder.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let mine = file("mine-1.jar", jar("mine", "1.0", &[]));
+    let resource = file("Pack.ZIP", zip_with(&["pack.mcmeta", "assets/x.png"]));
+    let shader = file("shady.zip", zip_with(&["shaders/final.fsh"]));
+    let added = t.add(&[&mine, &resource, &shader]).unwrap();
+    let said: Vec<_> = added.iter().map(|a| (a.title.as_str(), a.content, a.already)).collect();
+    assert_eq!(
+        said,
+        [
+            ("mine-1.jar", Content::Mod, false),
+            ("Pack.ZIP", Content::ResourcePack, false),
+            ("shady.zip", Content::ShaderPack, false),
+        ]
+    );
+    let spec = t.spec();
+    let local = &spec.mods[1];
+    assert!(matches!(local.key, ModKey::Local(_)) && local.key == added[0].key);
+    assert_eq!(local.file_name.as_ref().unwrap().as_str(), "mine-1.jar");
+    assert_eq!(spec.resource_packs[0].file_name.as_ref().unwrap().as_str(), "Pack.ZIP");
+    let ModKey::Local(hash) = &local.key else { unreachable!() };
+    assert!(t.launcher.store().path(hash).is_file(), "it's in the store");
+    // Again, it's there already.
+    assert!(t.add(&[&mine]).unwrap()[0].already);
+
+    t.changed();
+    let installed = t.lock();
+    let mine_locked = installed.mods.iter().find(|m| m.key == added[0].key).unwrap();
+    assert_eq!(mine_locked.status, Status::Active);
+    t.instance.claim(t.launcher.store()).unwrap().assemble(t.launcher.store()).unwrap();
+    assert!(t.instance.game().join("mods/mine-1.jar").is_file());
+    assert!(t.instance.game().join("resourcepacks/Pack.ZIP").is_file());
+
+    // A newer jar of the same mod takes the old one's place, with its settings.
+    let claim = t.instance.claim(t.launcher.store()).unwrap();
+    claim.edit(|s| s.mods[1].droppable = Droppable::No).unwrap();
+    drop(claim);
+    let newer = file("mine-2.jar", jar("mine", "2.0", &[]));
+    let added = t.add(&[&newer]).unwrap();
+    assert_eq!(added[0].replaces.as_deref(), Some("mine-1.jar"));
+    let spec = t.spec();
+    assert_eq!(spec.mods.len(), 2);
+    assert_eq!(spec.mods[1].key, added[0].key);
+    assert_eq!(spec.mods[1].file_name.as_ref().unwrap().as_str(), "mine-2.jar");
+    assert_eq!(spec.mods[1].droppable, Droppable::No);
+}
+
+#[test]
+fn a_local_file_has_to_be_something_the_launcher_knows() {
+    let t = on_26_1();
+    t.changed();
+    let file = |name: &str, bytes: Vec<u8>| {
+        let path = t.folder.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let zoom = file("zoom-mine.jar", jar("zoom", "9.0", &[]));
+    let error = t.add(&[&zoom]).unwrap_err();
+    assert!(matches!(&error, AddError::SameMod { has, .. } if has == "zoom-1.jar"), "{error:?}");
+    let plain = file("plain.jar", zip_with(&["a.class"]));
+    assert!(matches!(t.add(&[&plain]), Err(AddError::NotAMod { .. })));
+    let other = file("other.zip", zip_with(&["readme.txt"]));
+    assert!(matches!(t.add(&[&other]), Err(AddError::UnknownFile { .. })));
+    let text = file("notes", b"hi".to_vec());
+    assert!(matches!(t.add(&[&text]), Err(AddError::UnknownFile { .. })));
+    let broken = file("broken.zip", b"not a zip".to_vec());
+    assert!(matches!(t.add(&[&broken]), Err(AddError::Unreadable { .. })));
+    let missing = t.folder.join("missing.jar");
+    let error = t.add(&[missing.to_str().unwrap()]).unwrap_err();
+    assert!(matches!(error, AddError::File { .. }), "{error:?}");
+    assert_eq!(t.spec().mods.len(), 1, "nothing was added");
+
+    // A mod, with no loader.
+    let claim = t.instance.claim(t.launcher.store()).unwrap();
+    claim.edit(|s| s.loader = None).unwrap();
+    drop(claim);
+    let mine = file("mine.jar", jar("mine", "1.0", &[]));
+    assert!(matches!(t.add(&[&mine]), Err(AddError::NoLoader { .. })));
+}

@@ -88,14 +88,14 @@ pub(crate) fn remove(
                         None => RemoveError::NotThere(title),
                     });
                 }
-                let name = name(lock.as_ref(), &project.key).unwrap_or(title);
+                let name = name(&spec, lock.as_ref(), &project.key).unwrap_or(title);
                 if !found.iter().any(|(k, _)| *k == project.key) {
                     found.push((project.key, name));
                 }
                 continue;
             }
         };
-        let name = name(lock.as_ref(), &key).unwrap_or_else(|| key.to_string());
+        let name = name(&spec, lock.as_ref(), &key).unwrap_or_else(|| key.to_string());
         if !listed(&spec, &key) {
             return Err(match locked(lock.as_ref(), &key).map(|(group, _)| group) {
                 Some(Group::Pack) => RemoveError::InPack(name),
@@ -188,9 +188,13 @@ pub(crate) fn locked(lock: Option<&Lock>, key: &ModKey) -> Option<(Group, Option
     Some((Group::User, found.file_name.as_ref().map(|f| f.to_string())))
 }
 
-/// What it's called in the instance: its file's name, if it's installed.
-pub(crate) fn name(lock: Option<&Lock>, key: &ModKey) -> Option<String> {
-    locked(lock, key).and_then(|(_, file)| file)
+/// What it's called in the instance: its file's name, if it's installed or a
+/// local file.
+pub(crate) fn name(spec: &Spec, lock: Option<&Lock>, key: &ModKey) -> Option<String> {
+    let installed = locked(lock, key).and_then(|(_, file)| file);
+    let lists = [&spec.mods, &spec.resource_packs, &spec.shader_packs];
+    let mut listed = lists.into_iter().flatten().filter(|m| m.key == *key);
+    installed.or_else(|| listed.find_map(|m| Some(m.file_name.as_ref()?.to_string())))
 }
 
 fn lookup_error(error: AddError, query: &str) -> RemoveError {

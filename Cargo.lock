@@ -1231,6 +1231,7 @@ dependencies = [
  "sunset-resolve",
  "sunset-store",
  "sunset-types",
+ "zip",
 ]
 
 [[package]]
