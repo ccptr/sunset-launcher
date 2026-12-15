@@ -17,9 +17,9 @@ use std::process::ExitCode;
 use clap::Parser;
 use sunset_auth::Accounts;
 use sunset_core::{
-    AddError, Chosen, Content, Dirs, ExportError, ExportKind, ExportOptions, Kind, LaunchError,
-    LaunchOptions, Launcher, PackError, Player, RemoveError, RepairError, RepairOptions,
-    RolledBack, SearchOptions,
+    AddError, Chosen, Content, Dirs, ExportError, ExportKind, ExportOptions, GameChoice, Kind,
+    LaunchError, LaunchOptions, Launcher, PackError, Player, RemoveError, RepairError,
+    RepairOptions, RolledBack, SearchOptions,
 };
 use sunset_instance::{Instance, InstanceId};
 use sunset_net::{Client, Config};
@@ -72,6 +72,7 @@ fn run(command: Command, downloads: Option<PathBuf>) -> Result<ExitCode, Fail> {
         Command::Launch(launch) => self::launch(&launcher, launch),
         Command::Export(export) => self::export(&launcher, export),
         Command::Loader(set) => loader(&launcher, set),
+        Command::Game(set) => game(&launcher, set),
         Command::Pack(pack) => self::pack(&launcher, pack),
         Command::Rollback(rollback) => self::rollback(&launcher, rollback),
         Command::Repair(repair) => self::repair(&launcher, repair),
@@ -129,6 +130,9 @@ fn make(launcher: &Launcher, new: args::New) -> Result<ExitCode, Fail> {
     }
     if let Some(pack) = &made.pack {
         println!("{}", print::pack_added(pack));
+    }
+    if new.snapshots {
+        println!("{}", print::SNAPSHOTS);
     }
     match new.server {
         true => println!(
@@ -353,6 +357,22 @@ fn loader(launcher: &Launcher, set: args::SetLoader) -> Result<ExitCode, Fail> {
     let answers = Answers::default();
     let set = follow(job, events, &answers)??;
     println!("{}", print::loader_set(&id, &set));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn game(launcher: &Launcher, set: args::SetGame) -> Result<ExitCode, Fail> {
+    let instance = set.instance.id()?;
+    let id = typed(&instance);
+    let choice = match set.game.trim() {
+        "latest" | "release" => GameChoice::LatestRelease,
+        "snapshot" | "snapshots" => GameChoice::LatestSnapshot,
+        "pack" | "modpack" => GameChoice::FollowPack,
+        version => GameChoice::Exact(version.into()),
+    };
+    let (on_event, events) = events();
+    let job = launcher.set_game(instance, choice, on_event);
+    let set = follow(job, events, &Answers::default())??;
+    println!("{}", print::game_set(&id, &set));
     Ok(ExitCode::SUCCESS)
 }
 

@@ -198,6 +198,22 @@ fn what_an_instance_has_is_turned_off_and_on_by_its_key() {
 }
 
 #[test]
+fn the_game_version_is_changed_and_snapshots_are_warned_about() {
+    let f = Folders::new();
+    let made = f.ok(&["new", "x", "--snapshots"]);
+    assert!(made.contains("Few mods support snapshots"), "{made}");
+    let spec = f.0.join("data/instances/x/instance.toml");
+    let same = f.ok(&["game", "x", "snapshot"]);
+    assert_eq!(same, "x already follows the latest snapshot: nothing changed.\n");
+    let latest = f.ok(&["game", "x", "latest"]);
+    assert!(latest.starts_with("x follows the latest release from its next update."));
+    assert!(!latest.contains("snapshots"), "{latest}");
+    assert!(fs::read_to_string(&spec).unwrap().contains("policy = \"latest-release\""));
+    let error = f.fails(&["game", "x", "pack"]);
+    assert!(error.contains("no modpack to follow"), "{error}");
+}
+
+#[test]
 fn deleting_is_asked_about_or_said_with_yes() {
     let f = Folders::new();
     f.ok(&["new", "x"]);

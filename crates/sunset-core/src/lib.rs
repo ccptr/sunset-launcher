@@ -6,6 +6,7 @@ mod add;
 mod catalog;
 mod dirs;
 mod export;
+mod game;
 mod jobs;
 mod launch;
 mod loader;
@@ -31,6 +32,7 @@ use std::sync::Arc;
 pub use add::{AddError, Added, Content, EULA, Made};
 pub use dirs::Dirs;
 pub use export::{ExportError, ExportKind, ExportOptions, Exported};
+pub use game::{GameChoice, GameSet, SetGameError};
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use loader::{LoaderSet, SetLoaderError};
@@ -224,6 +226,22 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             loader::set_loader(&launcher, &claim, loader, ctx)
+        })
+    }
+
+    /// Makes `choice` the Minecraft version an instance plays. An exact version
+    /// is checked with Mojang first. The next update installs it, backing the
+    /// worlds up first, as for any other new version.
+    pub fn set_game(
+        &self,
+        id: InstanceId,
+        choice: GameChoice,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<GameSet, SetGameError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            game::set_game(&launcher, &claim, choice, ctx)
         })
     }
 

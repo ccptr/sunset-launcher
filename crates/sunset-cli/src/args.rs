@@ -55,6 +55,9 @@ pub enum Command {
     /// Give an instance a mod loader, change it, or take it away. The next
     /// update installs it.
     Loader(SetLoader),
+    /// Change the Minecraft version an instance plays, or follows. The next
+    /// update installs it, backing its worlds up first.
+    Game(SetGame),
     /// Show an instance's modpack, choose its optional files again, or take it
     /// away. `sunset add` gives an instance a modpack.
     Pack(Pack),
@@ -236,6 +239,18 @@ pub struct SetLoader {
     /// Stay on this loader version, instead of following the latest.
     #[arg(long, value_name = "VERSION")]
     pub version: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct SetGame {
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
+    /// `latest` to follow the latest release, `snapshot` to follow the latest
+    /// snapshot, `pack` to follow its modpack, or a version to stay on, such as
+    /// `1.21.4`.
+    #[arg(value_name = "VERSION")]
+    pub game: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

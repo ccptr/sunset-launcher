@@ -5,8 +5,8 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use sunset_core::{
-    Added, Changed, EULA, ExportKind, Exported, Kind, LoaderSet, Of, Outcome, Project, Removed,
-    Repaired, RolledBack, Searched, Updated,
+    Added, Changed, EULA, ExportKind, Exported, GameSet, Kind, LoaderSet, Of, Outcome, Project,
+    Removed, Repaired, RolledBack, Searched, Updated,
 };
 use sunset_instance::{Instance, NotBackedUp, OURS, WhySkipped};
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
@@ -333,6 +333,43 @@ pub fn loader_set(id: &str, set: &LoaderSet) -> String {
     if set.new.is_none() && set.mods > 0 {
         let mods = count(set.mods, "mod is", "mods are");
         let _ = write!(text, " Its {mods} kept, for when it has a loader again.");
+    }
+    let _ = match set.held {
+        true => write!(text, "\nIt's held by a rollback: `sunset resume {id}` lets it update."),
+        false => write!(text, "\n`sunset update {id}` makes it now, or its next launch does."),
+    };
+    text
+}
+
+/// Said when snapshots are chosen.
+pub const SNAPSHOTS: &str = "Snapshots change how worlds are saved more often than releases do, \
+    and a world opened in a newer version can't go back: keep the backups made before each new \
+    one. Few mods support snapshots, so mods will often be suspended until they catch up.";
+
+/// What the game version was set to.
+pub fn game_set(id: &str, set: &GameSet) -> String {
+    let plays = match (set.new.policy, &set.new.version) {
+        (GamePolicy::LatestRelease, _) => "follows the latest release".to_owned(),
+        (GamePolicy::LatestSnapshot, _) => "follows the latest snapshot".to_owned(),
+        (GamePolicy::FollowPack, _) => "follows its modpack's game version".to_owned(),
+        (GamePolicy::Exact, Some(version)) => format!("stays on Minecraft {version}"),
+        (GamePolicy::Exact, None) => "stays on the version it has".to_owned(),
+    };
+    if !set.changed() {
+        return format!("{id} already {plays}: nothing changed.");
+    }
+    let mut text = format!("{id} {plays} from its next update.");
+    if set.older
+        && let Some(installed) = &set.installed
+    {
+        let _ = write!(
+            text,
+            "\nThat's older than {installed}, which it has now. A world opened in {installed} may \
+             not open in an older version: launching warns about those, and offers their backups."
+        );
+    }
+    if set.snapshot {
+        let _ = write!(text, "\n{SNAPSHOTS}");
     }
     let _ = match set.held {
         true => write!(text, "\nIt's held by a rollback: `sunset resume {id}` lets it update."),
