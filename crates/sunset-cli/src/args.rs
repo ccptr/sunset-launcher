@@ -36,6 +36,9 @@ pub enum Command {
         /// list` shows it.
         instance: Target,
     },
+    /// Search Modrinth and CurseForge for mods, modpacks, resource packs and
+    /// shader packs, and say how to add each.
+    Search(Search),
     /// Add mods, resource packs, shader packs or a modpack from Modrinth or
     /// CurseForge to an instance. The next update installs them.
     Add(Add),
@@ -139,6 +142,42 @@ pub struct Add {
     /// and the game version follows it unless it's pinned.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct Search {
+    /// What to look for.
+    #[arg(required = true, value_name = "WORDS")]
+    pub words: Vec<String>,
+    /// Only this kind of project.
+    #[arg(long, value_enum)]
+    pub kind: Option<KindArg>,
+    /// Only what fits this instance (its id, or the path to its folder): what
+    /// has a version for its game version, and for mods and modpacks, runs on
+    /// its loader.
+    #[arg(long = "for", value_name = "INSTANCE")]
+    pub fits: Option<Target>,
+    /// Only search Modrinth.
+    #[arg(long, conflicts_with = "curseforge")]
+    pub modrinth: bool,
+    /// Only search CurseForge.
+    #[arg(long)]
+    pub curseforge: bool,
+    /// How many to show from each, at most.
+    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..=50))]
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum KindArg {
+    #[value(alias = "m")]
+    Mod,
+    #[value(alias = "mp")]
+    Modpack,
+    #[value(name = "resourcepack", alias = "rp")]
+    ResourcePack,
+    #[value(name = "shaderpack", aliases = ["shader", "sp"])]
+    ShaderPack,
 }
 
 #[derive(Debug, Args)]
@@ -427,6 +466,17 @@ mod tests {
         let cli = Cli::try_parse_from(["sunset", "new", "x", "--server", "--in", "here"]);
         let Command::New(new) = cli.unwrap().command else { panic!() };
         assert_eq!(new.folder.as_deref(), Some(std::path::Path::new("here")));
+    }
+
+    #[test]
+    fn searches_name_kinds_shortly() {
+        let cli = Cli::try_parse_from(["sunset", "search", "fresh", "anim", "--kind", "rp"]);
+        let Command::Search(search) = cli.unwrap().command else { panic!() };
+        assert_eq!(search.words, ["fresh", "anim"]);
+        assert_eq!((search.kind, search.limit), (Some(KindArg::ResourcePack), 10));
+        let both = ["sunset", "search", "x", "--modrinth", "--curseforge"];
+        assert!(Cli::try_parse_from(both).is_err());
+        assert!(Cli::try_parse_from(["sunset", "search", "x", "--limit", "0"]).is_err());
     }
 
     #[test]

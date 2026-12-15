@@ -57,6 +57,9 @@ pub struct SearchHit {
     pub slug: String,
     pub title: String,
     pub description: String,
+    /// What it is, by its versions: anything that has a mod among them is a mod.
+    #[serde(rename = "project_type")]
+    pub kind: Kind,
     #[serde(default)]
     pub author: String,
     pub downloads: u64,

@@ -17,6 +17,7 @@ mod question;
 mod remove;
 mod repair;
 mod rollback;
+mod search;
 mod settings;
 mod sources;
 mod standalone;
@@ -37,8 +38,11 @@ pub use question::{Ask, OptionalFile, Question, Wanted};
 pub use remove::{RemoveError, Taken};
 pub use repair::{Of, RepairError, RepairOptions, Repaired, StoredFile};
 pub use rollback::RolledBack;
+pub use search::{SearchError, SearchOptions, Searched};
 pub use settings::{Backups, CurseForgeSettings, Settings};
-pub use sources::{Kind, Online, Project, Remote, RemoteFile, RemotePack, Sources};
+pub use sources::{
+    Found, Hit, Kind, Online, Project, Remote, RemoteFile, RemotePack, Search, Sources,
+};
 use sunset_instance::{InstanceId, Instances};
 use sunset_net::Client;
 use sunset_store::Store;
@@ -258,6 +262,19 @@ impl Launcher {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             claim.resume(launcher.store())
         })
+    }
+
+    /// Searches the platforms for projects that can be added, each platform
+    /// on its own: one that fails, or that can't be asked, doesn't keep the
+    /// others from being searched. Narrowed to what fits an instance if
+    /// [`SearchOptions::fits`] says, which waits for no job on it.
+    pub fn search(
+        &self,
+        options: SearchOptions,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Searched, sunset_instance::Error>> {
+        let launcher = self.clone();
+        self.jobs().spawn(None, on_event, move |ctx| search::search(&launcher, &options, ctx))
     }
 
     /// Deletes an instance for good: its folder, worlds and all, and the

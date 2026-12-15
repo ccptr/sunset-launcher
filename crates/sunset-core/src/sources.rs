@@ -10,7 +10,7 @@ use sunset_mojang::{Entry, JavaIndex, Manifest, Mojang};
 use sunset_net::{BatchError, Cancel, Checksum, Client, Download, Error, Event, download_all};
 use sunset_types::{
     FileHash, FileName, GameVersion, GameVersionId, Loader, ModKey, ModVersion, PackVersion, Side,
-    VersionId,
+    Source, VersionId,
 };
 
 use crate::meta::Meta;
@@ -83,6 +83,10 @@ pub trait Sources: Send + Sync {
     /// file is the one asked about.
     fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error>;
 
+    /// Projects on one platform that match, best first. `None` if that
+    /// platform isn't asked, or can't be searched.
+    fn search(&self, on: Source, search: &Search) -> Result<Option<Found>, Error>;
+
     /// As [`download_all`].
     fn download(
         &self,
@@ -90,6 +94,38 @@ pub trait Sources: Send + Sync {
         cancel: &Cancel,
         on_event: &mut dyn FnMut(Event),
     ) -> Result<(), BatchError>;
+}
+
+/// What to search for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Search {
+    pub query: String,
+    /// [`Kind::Other`] looks for every kind.
+    pub kind: Kind,
+    /// Only what runs on this loader, if given.
+    pub loader: Option<Loader>,
+    /// Only what has a version for this game version, if given.
+    pub game: Option<GameVersionId>,
+    /// How many at most.
+    pub limit: u32,
+}
+
+/// What a search found on a platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub hits: Vec<Hit>,
+    /// How many match, of which `hits` are the first.
+    pub total: u64,
+}
+
+/// A project that a search found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    pub project: Project,
+    pub description: String,
+    /// Empty if the platform doesn't say.
+    pub author: String,
+    pub downloads: u64,
 }
 
 /// A mod, pack, resource pack or shader pack on a platform.
@@ -281,14 +317,7 @@ impl Sources for Online {
 
     fn project_by_slug(&self, slug: &str, kind: Kind) -> Result<Option<Project>, Error> {
         let Some(curseforge) = &self.curseforge else { return Ok(None) };
-        let kind = match kind {
-            Kind::Mod => curseforge::Kind::Mod,
-            Kind::Modpack => curseforge::Kind::Modpack,
-            Kind::ResourcePack => curseforge::Kind::ResourcePack,
-            Kind::ShaderPack => curseforge::Kind::ShaderPack,
-            Kind::Other => curseforge::Kind::Other,
-        };
-        Ok(curseforge.project_by_slug(slug, kind)?.map(curseforge_project))
+        Ok(curseforge.project_by_slug(slug, curseforge_kind(kind))?.map(curseforge_project))
     }
 
     fn versions_by_id(&self, ids: &[(ModKey, VersionId)]) -> Result<Vec<Remote>, Error> {
@@ -361,6 +390,52 @@ impl Sources for Online {
         Ok(found.into_iter().map(|(hash, v)| (hash, remote(v))).collect())
     }
 
+    fn search(&self, on: Source, search: &Search) -> Result<Option<Found>, Error> {
+        let limit = search.limit;
+        match (on, &self.curseforge) {
+            (Source::Modrinth, _) => {
+                let found = self.modrinth.search(&sunset_modrinth::Search {
+                    query: search.query.clone(),
+                    kind: modrinth_kind(search.kind),
+                    loader: search.loader,
+                    game: search.game.clone(),
+                    offset: 0,
+                    limit,
+                })?;
+                let hits = found.hits.into_iter().map(|hit| Hit {
+                    project: Project {
+                        key: hit.key,
+                        slug: hit.slug,
+                        title: hit.title,
+                        kind: modrinth_project_kind(hit.kind),
+                    },
+                    description: hit.description,
+                    author: hit.author,
+                    downloads: hit.downloads,
+                });
+                Ok(Some(Found { hits: hits.collect(), total: found.total }))
+            }
+            (Source::CurseForge, Some(curseforge)) => {
+                let found = curseforge.search(&curseforge::Search {
+                    query: search.query.clone(),
+                    kind: curseforge_kind(search.kind),
+                    loader: search.loader,
+                    game: search.game.clone(),
+                    offset: 0,
+                    limit,
+                })?;
+                let hits = found.hits.into_iter().map(|hit| Hit {
+                    description: hit.project.description.clone(),
+                    project: curseforge_project(hit.project),
+                    author: hit.author,
+                    downloads: hit.downloads,
+                });
+                Ok(Some(Found { hits: hits.collect(), total: found.total }))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn download(
         &self,
         downloads: &[Download],
@@ -394,15 +469,41 @@ fn curseforge_remote(v: curseforge::Version) -> Remote {
 }
 
 fn modrinth_project(p: sunset_modrinth::Project) -> Project {
+    let kind = modrinth_project_kind(p.kind);
+    Project { key: p.key, slug: p.slug, title: p.title, kind }
+}
+
+fn modrinth_project_kind(kind: sunset_modrinth::Kind) -> Kind {
     use sunset_modrinth::Kind as K;
-    let kind = match p.kind {
+    match kind {
         K::Mod => Kind::Mod,
         K::Modpack => Kind::Modpack,
         K::ResourcePack => Kind::ResourcePack,
         K::ShaderPack => Kind::ShaderPack,
         K::Other => Kind::Other,
-    };
-    Project { key: p.key, slug: p.slug, title: p.title, kind }
+    }
+}
+
+fn modrinth_kind(kind: Kind) -> sunset_modrinth::Kind {
+    use sunset_modrinth::Kind as K;
+    match kind {
+        Kind::Mod => K::Mod,
+        Kind::Modpack => K::Modpack,
+        Kind::ResourcePack => K::ResourcePack,
+        Kind::ShaderPack => K::ShaderPack,
+        Kind::Other => K::Other,
+    }
+}
+
+fn curseforge_kind(kind: Kind) -> curseforge::Kind {
+    use curseforge::Kind as K;
+    match kind {
+        Kind::Mod => K::Mod,
+        Kind::Modpack => K::Modpack,
+        Kind::ResourcePack => K::ResourcePack,
+        Kind::ShaderPack => K::ShaderPack,
+        Kind::Other => K::Other,
+    }
 }
 
 fn curseforge_project(p: curseforge::Project) -> Project {

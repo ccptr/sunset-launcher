@@ -513,6 +513,7 @@ fn searches() {
     let hit = &results.hits[0];
     assert_eq!(hit.key, modrinth("AANobbMI"));
     assert_eq!((hit.slug.as_str(), hit.title.as_str()), ("sodium", "Sodium"));
+    assert_eq!(hit.kind, Kind::Mod);
     assert_eq!(hit.downloads, 258050739);
 
     let server = Server::new(200, fixture!("search"));

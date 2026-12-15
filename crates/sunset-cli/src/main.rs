@@ -17,17 +17,18 @@ use std::process::ExitCode;
 use clap::Parser;
 use sunset_auth::Accounts;
 use sunset_core::{
-    AddError, Chosen, Content, Dirs, ExportError, ExportKind, ExportOptions, LaunchError,
+    AddError, Chosen, Content, Dirs, ExportError, ExportKind, ExportOptions, Kind, LaunchError,
     LaunchOptions, Launcher, PackError, Player, RepairError, RepairOptions, RolledBack,
+    SearchOptions,
 };
 use sunset_instance::{Instance, InstanceId};
 use sunset_net::{Client, Config};
 use sunset_types::{
-    BackupSpec, GamePolicy, GameSpec, JavaSpec, Loader, LoaderPolicy, LoaderSpec, Side, Spec,
-    UpdateSpec,
+    BackupSpec, GamePolicy, GameSpec, JavaSpec, Loader, LoaderPolicy, LoaderSpec, Side, Source,
+    Spec, UpdateSpec,
 };
 
-use crate::args::{Cli, Command, LoaderArg, LoaderChoice, PackAction};
+use crate::args::{Cli, Command, KindArg, LoaderArg, LoaderChoice, PackAction};
 use crate::follow::{Answers, events, follow};
 use crate::target::{Target, typed};
 
@@ -61,6 +62,7 @@ fn run(command: Command, downloads: Option<PathBuf>) -> Result<ExitCode, Fail> {
         Command::New(new) => make(&launcher, new),
         Command::List => list(&launcher),
         Command::Show { instance } => show(&launcher, &instance),
+        Command::Search(search) => self::search(&launcher, search),
         Command::Add(add) => self::add(&launcher, add),
         Command::Remove(remove) => self::remove(&launcher, remove),
         Command::Delete(delete) => self::delete(&launcher, &delete),
@@ -175,6 +177,31 @@ fn show(launcher: &Launcher, target: &Target) -> Result<ExitCode, Fail> {
     let (spec, lock) = (instance.spec()?, instance.lock()?);
     println!("{}", show::shown(&id, instance.folder(), &spec, lock.as_ref()));
     Ok(ExitCode::SUCCESS)
+}
+
+fn search(launcher: &Launcher, search: args::Search) -> Result<ExitCode, Fail> {
+    let fits = search.fits.as_ref().map(Target::id).transpose()?;
+    let shown = fits.as_ref().map(typed);
+    let on = match (search.modrinth, search.curseforge) {
+        (true, _) => vec![Source::Modrinth],
+        (_, true) => vec![Source::CurseForge],
+        _ => vec![Source::Modrinth, Source::CurseForge],
+    };
+    let kind = match search.kind {
+        None => Kind::Other,
+        Some(KindArg::Mod) => Kind::Mod,
+        Some(KindArg::Modpack) => Kind::Modpack,
+        Some(KindArg::ResourcePack) => Kind::ResourcePack,
+        Some(KindArg::ShaderPack) => Kind::ShaderPack,
+    };
+    let options =
+        SearchOptions { query: search.words.join(" "), kind, on, fits, limit: search.limit };
+    let (on_event, events) = events();
+    let job = launcher.search(options, on_event);
+    let searched = follow(job, events, &Answers::default())??;
+    println!("{}", print::searched(&searched, shown.as_deref()));
+    let failed = searched.found.iter().all(|(_, found)| found.is_err());
+    Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }
 
 fn add(launcher: &Launcher, add: args::Add) -> Result<ExitCode, Fail> {

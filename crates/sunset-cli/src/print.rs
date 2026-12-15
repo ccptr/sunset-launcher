@@ -5,15 +5,15 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use sunset_core::{
-    Added, Changed, EULA, ExportKind, Exported, LoaderSet, Of, Outcome, Removed, Repaired,
-    RolledBack, Updated,
+    Added, Changed, EULA, ExportKind, Exported, Kind, LoaderSet, Of, Outcome, Project, Removed,
+    Repaired, RolledBack, Searched, Updated,
 };
 use sunset_instance::{Instance, NotBackedUp, OURS, WhySkipped};
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
 use sunset_store::Health;
 use sunset_types::{
-    GamePolicy, Loader, LoaderPolicy, LoaderSpec, Lock, PackStatus, Reason, ShadowedBy, Spec,
-    Status,
+    GamePolicy, Loader, LoaderPolicy, LoaderSpec, Lock, ModKey, PackStatus, Reason, ShadowedBy,
+    Source, Spec, Status,
 };
 
 /// "1 world is", "2 worlds are".
@@ -77,6 +77,135 @@ pub fn to_delete(id: &str, instance: &Instance) -> String {
     }
     text.push('.');
     text
+}
+
+/// What a search found on each platform, and how to add it. `fits` names the
+/// instance it was narrowed to.
+pub fn searched(searched: &Searched, fits: Option<&str>) -> String {
+    let mut text = String::new();
+    if let Some(id) = fits {
+        let mut narrowed = Vec::new();
+        if let Some(game) = &searched.game {
+            narrowed.push(format!("Minecraft {game}"));
+        }
+        if let Some(kind) = searched.loader {
+            narrowed.push(loader(kind).to_owned());
+        }
+        let _ = match narrowed.is_empty() {
+            true => writeln!(text, "{id} has no game version yet to narrow it to.\n"),
+            false => writeln!(text, "Only what fits {id}: {}.\n", narrowed.join(", ")),
+        };
+    }
+    let mut any = false;
+    for (on, found) in &searched.found {
+        let platform = match on {
+            Source::Modrinth => "Modrinth",
+            Source::CurseForge => "CurseForge",
+            Source::Local => "this computer",
+        };
+        let found = match found {
+            Ok(found) => found,
+            Err(error) => {
+                let _ = writeln!(text, "{platform} couldn't be searched: {error}.\n");
+                continue;
+            }
+        };
+        let _ = match (found.total, found.hits.len() as u64) {
+            (0, _) => writeln!(text, "{platform} has nothing that matches.\n"),
+            (total, shown) if total > shown => {
+                writeln!(text, "{platform}, {} found; the first {shown}:", thousands(total))
+            }
+            (total, _) => writeln!(text, "{platform}, {total} found:"),
+        };
+        let typed: Vec<String> = found.hits.iter().map(|hit| to_add(&hit.project)).collect();
+        let width = typed.iter().map(|t| t.chars().count()).max().unwrap_or(0);
+        for (hit, typed) in found.hits.iter().zip(&typed) {
+            any = true;
+            let mut about = format!("{}, {}", hit.project.title, kind_word(hit.project.kind));
+            if !hit.author.is_empty() {
+                let _ = write!(about, " by {}", hit.author);
+            }
+            let _ = write!(about, " ({} downloads)", short_count(hit.downloads));
+            let _ = writeln!(text, "  {typed:width$}  {about}");
+            let description = one_line(&hit.description, 100);
+            if !description.is_empty() {
+                let _ = writeln!(text, "  {:width$}  {description}", "");
+            }
+        }
+        if !found.hits.is_empty() {
+            text.push('\n');
+        }
+    }
+    if any {
+        let id = fits.unwrap_or("<instance>");
+        let _ = write!(text, "`sunset add {id} <what's on the left>` adds one.");
+    }
+    text.trim_end().to_owned()
+}
+
+/// What `sunset add` takes for a project, as short as it can be and still
+/// name only that one.
+fn to_add(project: &Project) -> String {
+    let slug = &project.slug;
+    let plain = !slug.is_empty() && !slug.contains([':', '/', '\\']) && slug != "." && slug != "..";
+    match (&project.key, project.kind) {
+        (ModKey::Modrinth(_), _) if plain => slug.clone(),
+        (ModKey::Modrinth(id), _) => format!("mr:{id}"),
+        // A CurseForge slug is only unique for its kind, and a mod is looked
+        // for first.
+        (ModKey::CurseForge(_), Kind::Mod) if plain => format!("cf:{slug}"),
+        (ModKey::CurseForge(_), Kind::ResourcePack) if plain => format!("cf:rp:{slug}"),
+        (ModKey::CurseForge(_), Kind::ShaderPack) if plain => format!("cf:sp:{slug}"),
+        (ModKey::CurseForge(_), Kind::Modpack) if plain => format!("cf:mp:{slug}"),
+        (ModKey::CurseForge(id), _) => format!("cf:{id}"),
+        (key, _) => key.to_string(),
+    }
+}
+
+fn kind_word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Mod => "a mod",
+        Kind::Modpack => "a modpack",
+        Kind::ResourcePack => "a resource pack",
+        Kind::ShaderPack => "a shader pack",
+        Kind::Other => "something else, which can't be added",
+    }
+}
+
+/// "999", "12k", "1.2M", "258M".
+fn short_count(n: u64) -> String {
+    let (n, unit) = match n {
+        0..1_000 => return n.to_string(),
+        1_000..1_000_000 => (n as f64 / 1e3, "k"),
+        1_000_000..1_000_000_000 => (n as f64 / 1e6, "M"),
+        _ => (n as f64 / 1e9, "G"),
+    };
+    match n < 10.0 {
+        true => format!("{n:.1}{unit}"),
+        false => format!("{n:.0}{unit}"),
+    }
+}
+
+/// "1,234,567".
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut text = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// `text` on one line, cut to `most` characters.
+fn one_line(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.chars().count() > most {
+        true => format!("{}…", line.chars().take(most - 1).collect::<String>().trim_end()),
+        false => line,
+    }
 }
 
 /// What adding a pack did.
@@ -567,7 +696,75 @@ pub fn installed(lock: &Lock) -> String {
 
 #[cfg(test)]
 mod tests {
+    use sunset_core::{Found, Hit, SearchError};
+
     use super::*;
+
+    #[test]
+    fn numbers_are_short() {
+        assert_eq!(short_count(999), "999");
+        assert_eq!(short_count(12_345), "12k");
+        assert_eq!(short_count(1_234_567), "1.2M");
+        assert_eq!(short_count(258_050_739), "258M");
+        assert_eq!(thousands(90), "90");
+        assert_eq!(thousands(1_234_567), "1,234,567");
+        assert_eq!(one_line("a\n b  c", 10), "a b c");
+        assert_eq!(one_line("abcdef ghij", 8), "abcdef…");
+    }
+
+    #[test]
+    fn what_to_add_names_only_that_one() {
+        let project = |key: &str, slug: &str, kind| Project {
+            key: key.parse().unwrap(),
+            slug: slug.into(),
+            title: String::new(),
+            kind,
+        };
+        assert_eq!(to_add(&project("mr:AANobbMI", "sodium", Kind::Mod)), "sodium");
+        assert_eq!(to_add(&project("mr:AANobbMI", "", Kind::Mod)), "mr:AANobbMI");
+        assert_eq!(to_add(&project("cf:394468", "sodium", Kind::Mod)), "cf:sodium");
+        assert_eq!(to_add(&project("cf:12", "fresh", Kind::ResourcePack)), "cf:rp:fresh");
+        assert_eq!(to_add(&project("cf:13", "bsl", Kind::ShaderPack)), "cf:sp:bsl");
+        assert_eq!(to_add(&project("cf:14", "atm", Kind::Modpack)), "cf:mp:atm");
+        assert_eq!(to_add(&project("cf:15", "world", Kind::Other)), "cf:15");
+    }
+
+    #[test]
+    fn searches_say_how_to_add_and_what_failed() {
+        let hit = Hit {
+            project: Project {
+                key: "mr:AANobbMI".parse().unwrap(),
+                slug: "sodium".into(),
+                title: "Sodium".into(),
+                kind: Kind::Mod,
+            },
+            description: "Fast.\nVery.".into(),
+            author: "jellysquid3".into(),
+            downloads: 258_050_739,
+        };
+        let searched = Searched {
+            game: Some("26.1".into()),
+            loader: Some(Loader::Fabric),
+            found: vec![
+                (Source::Modrinth, Ok(Found { hits: vec![hit], total: 1200 })),
+                (Source::CurseForge, Err(SearchError::NoKey("settings.toml".into()))),
+            ],
+        };
+        assert_eq!(
+            searched_text(&searched),
+            "Only what fits x: Minecraft 26.1, Fabric.\n\n\
+             Modrinth, 1,200 found; the first 1:\n  \
+             sodium  Sodium, a mod by jellysquid3 (258M downloads)\n          \
+             Fast. Very.\n\n\
+             CurseForge couldn't be searched: it needs an API key, and this build has none: \
+             give one as `api-key` under `[curseforge]` in settings.toml.\n\n\
+             `sunset add x <what's on the left>` adds one."
+        );
+    }
+
+    fn searched_text(searched: &Searched) -> String {
+        self::searched(searched, Some("x"))
+    }
 
     #[test]
     fn sizes_are_short() {

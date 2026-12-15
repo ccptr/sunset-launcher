@@ -78,6 +78,29 @@ impl Fake {
 }
 
 impl Sources for Fake {
+    fn search(&self, on: Source, search: &Search) -> Result<Option<Found>, Error> {
+        self.offline()?;
+        let now = self.now();
+        if on == Source::CurseForge && now.no_curseforge {
+            return Ok(None);
+        }
+        let query = search.query.to_lowercase();
+        let hits: Vec<Hit> = now
+            .projects
+            .iter()
+            .filter(|p| p.key.source() == on && p.title.to_lowercase().contains(&query))
+            .filter(|p| search.kind == Kind::Other || p.kind == search.kind)
+            .map(|p| Hit {
+                project: p.clone(),
+                description: format!("About {}.", p.title),
+                author: String::new(),
+                downloads: 0,
+            })
+            .collect();
+        let total = hits.len() as u64;
+        Ok(Some(Found { hits: hits.into_iter().take(search.limit as usize).collect(), total }))
+    }
+
     fn game_versions(&self) -> Result<Vec<GameVersion>, Error> {
         self.offline()?;
         let games = self.now().games.clone();
