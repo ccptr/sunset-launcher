@@ -51,9 +51,8 @@ pub(crate) struct Waiting {
     pub id: VersionId,
 }
 
-/// Looks up what a pack names: its jars on Modrinth by their hashes, and what
-/// it lists on CurseForge by id, each in one request. The jars no platform
-/// knows are keyed by their hash. The inner `Err` says why the pack version
+/// Looks up what a pack names: its jars by their contents, and what it lists
+/// on CurseForge by id. The jars no platform knows are keyed by their hash. The inner `Err` says why the pack version
 /// can't be installed.
 pub(crate) fn look_up(
     sources: &dyn Sources,
@@ -64,7 +63,7 @@ pub(crate) fn look_up(
     let jars: Vec<FileHash> = pack.mods.iter().map(|m| m.hash).collect();
     let found = match jars.is_empty() {
         true => BTreeMap::new(),
-        false => sources.versions_by_hash(&jars)?,
+        false => sources.versions_by_file(store, &jars)?,
     };
     let ids: Vec<(ModKey, VersionId)> =
         pack.listed.iter().map(|l| (l.project.clone(), l.file.clone())).collect();
@@ -100,12 +99,15 @@ fn read(
         let jar = stored_jar(store, &entry.hash);
         let (key, version) = match found.remove(&entry.hash) {
             Some(remote) => {
-                // The pack says what it's called.
-                let file_name = Some(entry.to.clone());
-                (
-                    remote.key,
-                    ModVersion { file: Some(entry.hash), file_name, jar, ..remote.version },
-                )
+                // The pack brings it, and says what it's called.
+                let version = ModVersion {
+                    file: Some(entry.hash),
+                    file_name: Some(entry.to.clone()),
+                    manual_download: false,
+                    jar,
+                    ..remote.version
+                };
+                (remote.key, version)
             }
             None => (ModKey::Local(Box::new(entry.hash)), local(&entry, jar)),
         };

@@ -159,7 +159,9 @@ imported, only reported.
 
 Every update then looks the spec's local files up (jars, and resource and shader
 packs added by path): on Modrinth by SHA-512, then on CurseForge by its Murmur2
-fingerprint for what Modrinth doesn't know. Those found, of a project the spec
+fingerprint for what Modrinth doesn't know. Each platform is a module of
+`sources/` behind one `Platform` trait, which says how it knows a file; the
+order they're asked in is `Online`'s alone. Those found, of a project the spec
 doesn't follow already, are offered in one question: each chosen follows its
 project from then on, keeping its settings, and the rest get `track = false` and
 aren't asked about again. "Later" (what the CLI answers without a terminal)
@@ -439,8 +441,10 @@ them through a `Sources` trait, so the update is tested without a network.
 
 A pack's versions are listed, but none is read until resolving asks for it.
 Then its file is downloaded and read (see [Reading packs](#reading-packs)), and
-its jars are looked up on Modrinth by hash, all in one request: those it knows
-are its versions, whatever the pack calls the file. What a CurseForge pack names
+its jars are looked up as the user's own files are, Modrinth then CurseForge,
+one request each: those found are their projects' versions, whatever the pack
+calls the file, and never wait for a person to download them, as the pack
+brings them. What a CurseForge pack names
 is looked up on CurseForge by file id, in one request too. The pack's mods aren't asked
 about one by one, as a pack can have hundreds; only what they require and the
 pack doesn't have is fetched, as for the user's mods. What a pack's file was read

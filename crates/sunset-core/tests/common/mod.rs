@@ -18,6 +18,7 @@ use sunset_core::*;
 use sunset_instance::{Instance, InstanceId};
 use sunset_loader::{FabricVersions, LoaderError, Profile, ProfileLibrary};
 use sunset_mojang::{Entry, JavaIndex};
+use sunset_store::Store;
 use sunset_net::{
     BatchError, Cancel, Checksum, Client, Config, Download, Error, Event as NetEvent,
 };
@@ -247,33 +248,25 @@ impl Sources for Fake {
         Ok(all.filter(wanted).map(|r| (kind(r), r.clone())).collect())
     }
 
-    fn versions_by_hash(&self, hashes: &[FileHash]) -> Result<BTreeMap<FileHash, Remote>, Error> {
+    /// Modrinth by the hash a version gives, then CurseForge by the file's
+    /// contents, as [`Online`] asks.
+    fn versions_by_file(
+        &self,
+        store: &Store,
+        hashes: &[FileHash],
+    ) -> Result<BTreeMap<FileHash, Remote>, Error> {
         self.offline()?;
         let now = self.now();
-        let all = now.versions.values().flatten();
-        let found = all.filter(|r| r.version.file.is_some_and(|h| hashes.contains(&h)));
-        Ok(found.map(|r| (r.version.file.unwrap(), r.clone())).collect())
-    }
-
-    fn versions_by_fingerprint(&self, prints: &[u32]) -> Result<BTreeMap<u32, Remote>, Error> {
-        self.offline()?;
-        let now = self.now();
-        if now.no_curseforge {
-            return Ok(BTreeMap::new());
-        }
-        let mut found = BTreeMap::new();
-        let curseforge =
-            now.versions.values().flatten().filter(|r| r.key.source() == Source::CurseForge);
-        for remote in curseforge {
-            let Some(bytes) = remote.file.url.as_ref().and_then(|url| now.files.get(url)) else {
-                continue;
-            };
-            let print = sunset_curseforge::fingerprint(Cursor::new(bytes)).unwrap();
-            if prints.contains(&print) {
-                found.entry(print).or_insert_with(|| remote.clone());
-            }
-        }
-        Ok(found)
+        let mut all: Vec<&Remote> = now.versions.values().flatten().collect();
+        all.sort_by_key(|r| r.key.source());
+        let is = |r: &Remote, hash: &FileHash| match r.key.source() {
+            Source::CurseForge if now.no_curseforge => false,
+            Source::CurseForge => fs::read(store.path(hash))
+                .is_ok_and(|bytes| r.file.checksum == Checksum::Sha1(sha1(&bytes))),
+            _ => r.version.file == Some(*hash),
+        };
+        let found = hashes.iter().filter_map(|h| Some((*h, all.iter().find(|r| is(r, h))?)));
+        Ok(found.map(|(h, r)| (h, (*r).clone())).collect())
     }
 
     fn download(

@@ -84,6 +84,26 @@ fn a_pack_installs_its_mods_and_files() {
     assert!(matches!(t.update().unwrap().outcome, Outcome::UpToDate { .. }));
 }
 
+/// A jar the pack brings that only CurseForge has, and whose author lets only
+/// people download it.
+#[test]
+fn a_packs_own_jar_curseforge_has_is_known_as_its() {
+    let t = Test::new(&[]);
+    t.follow_pack("pack");
+    let mut now = t.fake.now();
+    now.games = vec!["26.1"];
+    now.add_curseforge(7, 1, "26.1", true, false);
+    let bytes = now.files["https://example.com/cf7-1.jar"].clone();
+    now.add_pack("pack", 1, "26.1", vec![InPack::inside("mods/cf7-1.jar", bytes)]);
+    drop(now);
+    let (result, _) = t.update_answering(|q| panic!("nothing to ask: {q:?}"));
+    result.unwrap();
+    let lock = t.lock();
+    let cf7 = lock.mods.iter().find(|m| m.mod_id.as_deref() == Some("cf7")).unwrap();
+    assert_eq!(cf7.key, ModKey::CurseForge("7".into()));
+    assert_eq!(cf7.status, Status::Active);
+}
+
 #[test]
 fn a_server_gets_the_packs_server_files() {
     let t = with_pack(vec![

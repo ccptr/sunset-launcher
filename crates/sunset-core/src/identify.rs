@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Finding the user's own files on Modrinth and CurseForge, so that they can
-//! follow their projects there instead of staying as they are: Modrinth by
-//! SHA-512, then CurseForge by fingerprint for what Modrinth doesn't know.
+//! follow their projects there instead of staying as they are.
 
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::BufReader;
 
-use sunset_store::Store;
 use sunset_types::{FileHash, ModKey, ModSpec, Spec};
 
-use crate::{Kind, Launcher, Project, Remote};
+use crate::{Kind, Launcher, Project};
 
 /// A file of the user's that a platform has.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,10 +41,6 @@ pub(crate) struct Candidate {
     pub name: String,
     pub kind: Kind,
 }
-
-/// Fingerprints are worked out once for each file in the store.
-const FINGERPRINTS: &str = "curseforge-fingerprints";
-const FINGERPRINT_FORMAT: u32 = 1;
 
 /// The spec's local files that the user hasn't chosen to keep as they are.
 pub(crate) fn candidates(spec: &Spec) -> Vec<Candidate> {
@@ -87,24 +79,7 @@ pub(crate) fn identify(
         return Ok(Vec::new());
     }
     let sources = launcher.sources();
-    let mut found: BTreeMap<FileHash, Remote> = sources.versions_by_hash(&hashes)?;
-    if sources.curseforge() {
-        let store = launcher.store();
-        let rest: Vec<(FileHash, u32)> = hashes
-            .iter()
-            .filter(|h| !found.contains_key(h))
-            .filter_map(|h| Some((*h, fingerprint(store, h)?)))
-            .collect();
-        if !rest.is_empty() {
-            let prints: Vec<u32> = rest.iter().map(|(_, f)| *f).collect();
-            let mut by_print = sources.versions_by_fingerprint(&prints)?;
-            for (hash, print) in rest {
-                if let Some(remote) = by_print.remove(&print) {
-                    found.insert(hash, remote);
-                }
-            }
-        }
-    }
+    let mut found = sources.versions_by_file(launcher.store(), &hashes)?;
     let mut projects: BTreeMap<ModKey, Option<Project>> = BTreeMap::new();
     let mut identified: Vec<Identified> = Vec::new();
     for file in files {
@@ -136,18 +111,6 @@ pub(crate) fn identify(
         });
     }
     Ok(identified)
-}
-
-/// A file in the store's CurseForge fingerprint. `None` if it can't be read:
-/// then it isn't looked up there.
-fn fingerprint(store: &Store, hash: &FileHash) -> Option<u32> {
-    if let Some(kept) = store.derived(FINGERPRINTS, hash, FINGERPRINT_FORMAT) {
-        return Some(kept);
-    }
-    let file = File::open(store.path(hash)).ok()?;
-    let fingerprint = sunset_curseforge::fingerprint(BufReader::new(file)).ok()?;
-    store.keep_derived(FINGERPRINTS, hash, FINGERPRINT_FORMAT, &fingerprint);
-    Some(fingerprint)
 }
 
 fn has(spec: &Spec, key: &ModKey) -> bool {
