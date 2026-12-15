@@ -109,9 +109,7 @@ fn loader_line(spec: &Spec, lock: Option<&Lock>) -> Option<String> {
 fn pack(id: &str, spec: &Spec, lock: Option<&Lock>) -> Option<String> {
     let installed = lock.and_then(|l| l.pack.as_ref());
     let Some(wanted) = &spec.pack else {
-        return installed.map(|was| {
-            format!("The modpack {} goes with its next update.", was.key)
-        });
+        return installed.map(|was| format!("The modpack {} goes with its next update.", was.key));
     };
     let more = format!("`sunset pack {id}` says more.");
     Some(match installed.filter(|l| l.key == wanted.key) {
