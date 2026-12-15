@@ -12,8 +12,8 @@ use sunset_instance::{Instance, NotBackedUp, OURS, WhySkipped};
 use sunset_resolve::{Blocker, Change, ChangeKind, ContentChange, Diff};
 use sunset_store::Health;
 use sunset_types::{
-    GamePolicy, Loader, LoaderPolicy, LoaderSpec, Lock, ModKey, PackStatus, Reason, ShadowedBy,
-    Source, Spec, Status,
+    Droppable, GamePolicy, Loader, LoaderPolicy, LoaderSpec, Lock, ModKey, PackStatus, Reason,
+    ShadowedBy, Source, Spec, Status,
 };
 
 /// "1 world is", "2 worlds are".
@@ -339,6 +339,15 @@ pub fn loader_set(id: &str, set: &LoaderSet) -> String {
         false => write!(text, "\n`sunset update {id}` makes it now, or its next launch does."),
     };
     text
+}
+
+/// What a mark says, but the guess.
+pub fn droppable(droppable: Droppable) -> &'static str {
+    match droppable {
+        Droppable::Yes => "marked droppable",
+        Droppable::No => "marked required",
+        Droppable::Auto => "guessed about",
+    }
 }
 
 /// Said when snapshots are chosen.

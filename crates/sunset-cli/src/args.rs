@@ -52,6 +52,10 @@ pub enum Command {
     /// Turn mods, resource packs or shader packs back on, the modpack's own
     /// mods among them. The next update puts their files back.
     Enable(Toggle),
+    /// Mark mods, or the modpack, as droppable or required, over the guess made
+    /// from what their platforms say. An instance that follows the latest
+    /// version never moves to one that a required mod doesn't run on yet.
+    Mark(Mark),
     /// Give an instance a mod loader, change it, or take it away. The next
     /// update installs it.
     Loader(SetLoader),
@@ -215,6 +219,32 @@ pub struct Toggle {
     /// can't be. If one can't be, none are.
     #[arg(required = true, value_name = "PROJECT")]
     pub projects: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct Mark {
+    /// Its id, or the path to its folder if it has one of its own, as `sunset list`
+    /// shows it.
+    pub instance: Target,
+    /// `droppable`: it can be left out while it has no version for the game,
+    /// as it changes nothing in the worlds. `required`: it can't, as it adds
+    /// blocks, items or anything else the worlds keep. `auto`: guessed again.
+    #[arg(value_enum)]
+    pub how: MarkArg,
+    /// Each as `sunset remove` takes it: as `sunset add` takes it, or by its key,
+    /// its file's name, or a mod's id. The modpack's own mods and mods that are
+    /// there because another needs them can't be marked, but the modpack can.
+    /// If one can't be, none are.
+    #[arg(required = true, value_name = "PROJECT")]
+    pub projects: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MarkArg {
+    Droppable,
+    Required,
+    #[value(alias = "guess")]
+    Auto,
 }
 
 #[derive(Debug, Args)]

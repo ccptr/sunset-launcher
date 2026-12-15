@@ -198,6 +198,25 @@ fn what_an_instance_has_is_turned_off_and_on_by_its_key() {
 }
 
 #[test]
+fn a_mod_is_marked_by_its_key() {
+    let f = Folders::new();
+    f.ok(&["new", "x", "--loader", "fabric"]);
+    let spec = f.0.join("data/instances/x/instance.toml");
+    let mut text = fs::read_to_string(&spec).unwrap();
+    text.push_str("\n[[mod]]\nsource = \"modrinth\"\nproject = \"AANobbMI\"\n");
+    fs::write(&spec, text).unwrap();
+    let required = f.ok(&["mark", "x", "required", "mr:AANobbMI"]);
+    assert_eq!(required, "modrinth:AANobbMI (mod) is marked required now.\n");
+    assert!(fs::read_to_string(&spec).unwrap().contains("droppable = \"no\""));
+    assert!(f.ok(&["show", "x"]).contains("modrinth:AANobbMI  not installed yet; marked required"));
+    let again = f.ok(&["mark", "x", "required", "mr:AANobbMI"]);
+    assert_eq!(again, "modrinth:AANobbMI (mod) was already marked required.\n");
+    let auto = f.ok(&["mark", "x", "auto", "mr:AANobbMI"]);
+    assert_eq!(auto, "modrinth:AANobbMI (mod) is guessed about again.\n");
+    assert!(!fs::read_to_string(&spec).unwrap().contains("droppable"));
+}
+
+#[test]
 fn the_game_version_is_changed_and_snapshots_are_warned_about() {
     let f = Folders::new();
     let made = f.ok(&["new", "x", "--snapshots"]);

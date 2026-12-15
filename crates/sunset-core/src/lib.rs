@@ -10,6 +10,7 @@ mod game;
 mod jobs;
 mod launch;
 mod loader;
+mod mark;
 mod meta;
 mod pack;
 mod pack_edit;
@@ -36,6 +37,7 @@ pub use game::{GameChoice, GameSet, SetGameError};
 pub use jobs::{Event, EventKind, JobCtx, JobHandle, JobId, Jobs, OnEvent, Panicked, Step};
 pub use launch::{LaunchError, LaunchOptions, Played, Player, WhenToUpdate};
 pub use loader::{LoaderSet, SetLoaderError};
+pub use mark::{MarkError, Marked};
 pub use pack_edit::{Chosen, PackError, Removed};
 pub use question::{Ask, OptionalFile, Question, Wanted};
 pub use remove::{RemoveError, Taken};
@@ -49,7 +51,7 @@ pub use sources::{
 use sunset_instance::{InstanceId, Instances};
 use sunset_net::Client;
 use sunset_store::Store;
-use sunset_types::{LoaderSpec, Spec};
+use sunset_types::{Droppable, LoaderSpec, Spec};
 pub use toggle::{ToggleError, Toggled};
 pub use update::{Changed, ManualDownload, Outcome, UnreadablePack, UpdateError, Updated};
 
@@ -210,6 +212,26 @@ impl Launcher {
         self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
             let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
             toggle::toggle(&launcher, &claim, &wanted, on, ctx)
+        })
+    }
+
+    /// Marks mods, or the pack, as droppable or required, or with
+    /// [`Droppable::Auto`] leaves it to the guess again, named as
+    /// [`remove`](Self::remove) names them. The pack's own mods can't be, nor
+    /// other mods' dependencies, nor resource or shader packs, which never keep
+    /// the game version from moving. If one can't be, none are. The next update
+    /// goes by it.
+    pub fn mark(
+        &self,
+        id: InstanceId,
+        wanted: Vec<String>,
+        droppable: Droppable,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
+    ) -> JobHandle<Result<Vec<Marked>, MarkError>> {
+        let launcher = self.clone();
+        self.jobs().spawn(Some(id.clone()), on_event, move |ctx| {
+            let claim = launcher.instances().get(&id)?.claim(launcher.store())?;
+            mark::mark(&launcher, &claim, &wanted, droppable, ctx)
         })
     }
 

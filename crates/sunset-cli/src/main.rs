@@ -24,11 +24,11 @@ use sunset_core::{
 use sunset_instance::{Instance, InstanceId};
 use sunset_net::{Client, Config};
 use sunset_types::{
-    BackupSpec, GamePolicy, GameSpec, JavaSpec, Loader, LoaderPolicy, LoaderSpec, Side, Source,
-    Spec, UpdateSpec,
+    BackupSpec, Droppable, GamePolicy, GameSpec, JavaSpec, Loader, LoaderPolicy, LoaderSpec, Side,
+    Source, Spec, UpdateSpec,
 };
 
-use crate::args::{Cli, Command, KindArg, LoaderArg, LoaderChoice, PackAction};
+use crate::args::{Cli, Command, KindArg, LoaderArg, LoaderChoice, MarkArg, PackAction};
 use crate::follow::{Answers, events, follow};
 use crate::target::{Target, typed};
 
@@ -67,6 +67,7 @@ fn run(command: Command, downloads: Option<PathBuf>) -> Result<ExitCode, Fail> {
         Command::Remove(remove) => self::remove(&launcher, remove),
         Command::Disable(toggle) => self::toggle(&launcher, toggle, false),
         Command::Enable(toggle) => self::toggle(&launcher, toggle, true),
+        Command::Mark(mark) => self::mark(&launcher, mark),
         Command::Delete(delete) => self::delete(&launcher, &delete),
         Command::Update(update) => self::update(&launcher, update),
         Command::Launch(launch) => self::launch(&launcher, launch),
@@ -301,6 +302,38 @@ fn toggle(launcher: &Launcher, toggle: args::Toggle, on: bool) -> Result<ExitCod
             true => println!("`sunset update {id}` puts their files back."),
             false => println!("`sunset update {id}` takes their files out."),
         }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn mark(launcher: &Launcher, mark: args::Mark) -> Result<ExitCode, Fail> {
+    let instance = mark.instance.id()?;
+    let id = typed(&instance);
+    let installed = launcher.instances().get(&instance)?.lock()?.is_some();
+    let droppable = match mark.how {
+        MarkArg::Droppable => Droppable::Yes,
+        MarkArg::Required => Droppable::No,
+        MarkArg::Auto => Droppable::Auto,
+    };
+    let (on_event, events) = events();
+    let job = launcher.mark(instance, mark.projects, droppable, on_event);
+    let marked = follow(job, events, &Answers::default())??;
+    for marked in &marked {
+        let what = match marked.content {
+            Content::Pack => "modpack",
+            _ => "mod",
+        };
+        let name = &marked.name;
+        let line = match (marked.now, marked.was == marked.now) {
+            (Droppable::Auto, true) => format!("{name} ({what}) was already guessed about."),
+            (Droppable::Auto, false) => format!("{name} ({what}) is guessed about again."),
+            (now, true) => format!("{name} ({what}) was already {}.", print::droppable(now)),
+            (now, false) => format!("{name} ({what}) is {} now.", print::droppable(now)),
+        };
+        println!("{line}");
+    }
+    if installed && marked.iter().any(|m| m.was != m.now) {
+        println!("`sunset update {id}` goes by it.");
     }
     Ok(ExitCode::SUCCESS)
 }

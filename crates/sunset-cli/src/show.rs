@@ -6,11 +6,11 @@ use std::fmt::Write;
 use std::path::Path;
 
 use sunset_types::{
-    GamePolicy, Group, LoaderPolicy, Lock, LockedContent, LockedMod, ModKey, ModSpec, PackStatus,
-    ShadowedBy, Side, Spec, Status, VersionPolicy,
+    Droppable, GamePolicy, Group, LoaderPolicy, Lock, LockedContent, LockedMod, ModKey, ModSpec,
+    PackStatus, ShadowedBy, Side, Spec, Status, VersionPolicy,
 };
 
-use crate::print::{count, loader, reason};
+use crate::print::{count, droppable, loader, reason};
 
 /// Everything about an instance, the one named `id` in `folder`.
 pub fn shown(id: &str, folder: &Path, spec: &Spec, lock: Option<&Lock>) -> String {
@@ -111,7 +111,11 @@ fn pack(id: &str, spec: &Spec, lock: Option<&Lock>) -> Option<String> {
     let Some(wanted) = &spec.pack else {
         return installed.map(|was| format!("The modpack {} goes with its next update.", was.key));
     };
-    let more = format!("`sunset pack {id}` says more.");
+    let marked = match wanted.droppable {
+        Droppable::Auto => String::new(),
+        how => format!("It's {}. ", droppable(how)),
+    };
+    let more = format!("{marked}`sunset pack {id}` says more.");
     Some(match installed.filter(|l| l.key == wanted.key) {
         Some(l) => {
             let files = match l.files.len() {
@@ -194,14 +198,16 @@ impl Row {
     }
 }
 
-/// What a version policy other than the latest says.
-fn policy(m: &ModSpec) -> Option<String> {
-    match (&m.policy, &m.version) {
+/// What a version policy other than the latest says, and a mark.
+fn policy(m: &ModSpec) -> Vec<String> {
+    let policy = match (&m.policy, &m.version) {
         (VersionPolicy::Latest, _) => None,
         (VersionPolicy::Exact, Some(version)) => Some(format!("pinned to {version}")),
         (VersionPolicy::Exact, None) => Some("pinned".to_owned()),
         (VersionPolicy::Range(range), _) => Some(format!("only {range}")),
-    }
+    };
+    let marked = (m.droppable != Droppable::Auto).then(|| droppable(m.droppable).to_owned());
+    policy.into_iter().chain(marked).collect()
 }
 
 fn status(
@@ -383,7 +389,11 @@ mod tests {
         assert!(text.contains("  Fabric 0.20.1, following the latest.\n"));
         assert!(text.contains("  Held by a rollback: `sunset resume my-world` lets it update."));
         assert!(text.contains("Mods (3):\n"));
-        assert!(text.contains("  sodium.jar      1.0  modrinth:AANobbMI  pinned to v\n"));
+        assert!(
+            text.contains(
+                "  sodium.jar      1.0  modrinth:AANobbMI  pinned to v; marked droppable\n"
+            )
+        );
         assert!(text.contains(
             "  lithium.jar     1.0  modrinth:gvQqBUqZ  suspended: no version for Minecraft 26.3\n"
         ));
