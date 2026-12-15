@@ -29,6 +29,13 @@ pub enum Command {
     New(New),
     /// Show the instances.
     List,
+    /// Show what an instance has: its game, loader, modpack, mods, resource
+    /// packs and shader packs, with their versions, and why any isn't running.
+    Show {
+        /// Its id, or the path to its folder if it has one of its own, as `sunset
+        /// list` shows it.
+        instance: Target,
+    },
     /// Add mods, resource packs, shader packs or a modpack from Modrinth or
     /// CurseForge to an instance. The next update installs them.
     Add(Add),

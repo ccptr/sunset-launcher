@@ -147,6 +147,18 @@ fn the_loader_is_set_for_the_next_update() {
 }
 
 #[test]
+fn an_instance_is_shown_before_it_is_installed() {
+    let f = Folders::new();
+    f.ok(&["new", "Snaps", "--snapshots", "--loader", "fabric"]);
+    let shown = f.ok(&["show", "snaps"]);
+    assert!(shown.starts_with("Snaps (snaps)\n  In "), "{shown}");
+    assert!(shown.contains("  Minecraft, not installed yet, following the latest snapshot.\n"));
+    assert!(shown.contains("  Fabric, not installed yet, following the latest.\n"));
+    assert!(shown.contains("It has no mods or packs. `sunset add snaps <project>` adds them."));
+    assert!(f.fails(&["show", "nope"]).contains("there is no instance nope"));
+}
+
+#[test]
 fn unknown_instances_are_errors() {
     let f = Folders::new();
     assert!(f.fails(&["launch", "nope"]).contains("there is no instance nope"));

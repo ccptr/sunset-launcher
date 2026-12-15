@@ -7,6 +7,7 @@ mod choose;
 mod follow;
 mod interrupt;
 mod print;
+mod show;
 mod target;
 
 use std::error::Error;
@@ -59,6 +60,7 @@ fn run(command: Command, downloads: Option<PathBuf>) -> Result<ExitCode, Fail> {
     match command {
         Command::New(new) => make(&launcher, new),
         Command::List => list(&launcher),
+        Command::Show { instance } => show(&launcher, &instance),
         Command::Add(add) => self::add(&launcher, add),
         Command::Update(update) => self::update(&launcher, update),
         Command::Launch(launch) => self::launch(&launcher, launch),
@@ -162,6 +164,14 @@ fn list(launcher: &Launcher) -> Result<ExitCode, Fail> {
         };
         println!("{id:<20} {about}");
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn show(launcher: &Launcher, target: &Target) -> Result<ExitCode, Fail> {
+    let instance = launcher.instances().get(&target.id()?)?;
+    let id = typed(instance.id());
+    let (spec, lock) = (instance.spec()?, instance.lock()?);
+    println!("{}", show::shown(&id, instance.folder(), &spec, lock.as_ref()));
     Ok(ExitCode::SUCCESS)
 }
 
